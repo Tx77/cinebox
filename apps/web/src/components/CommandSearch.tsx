@@ -8,9 +8,10 @@ import { api, resolveMediaUrl } from '../lib/api';
 import { getDisplayTitles } from '../lib/clipboard';
 import { useApp } from '../context/AppContext';
 import { MODAL_SPRING } from '../lib/motion';
+import { CinemaImage } from './CinemaImage';
 
 export function CommandSearch() {
-  const { searchOpen, setSearchOpen, lang, toast } = useApp();
+  const { searchOpen, setSearchOpen, lang, toast, readOnly } = useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -35,7 +36,7 @@ export function CommandSearch() {
   const tmdbQuery = useQuery({
     queryKey: ['tmdb-search', trimmed],
     queryFn: () => api.searchTmdb(trimmed),
-    enabled: searchOpen && onlineMode && trimmed.length > 0,
+    enabled: !readOnly && searchOpen && onlineMode && trimmed.length > 0,
   });
 
   const importMutation = useMutation({
@@ -85,9 +86,11 @@ export function CommandSearch() {
               setOnlineMode(false);
             }}
             placeholder={
-              lang === 'zh'
-                ? '搜片名、影人，或粘贴 TMDB 链接 / IMDb ID (tt...)'
-                : 'Search titles, people, or paste TMDB URL / IMDb ID...'
+              readOnly
+                ? lang === 'zh' ? '搜片名或影人...' : 'Search titles or people...'
+                : lang === 'zh'
+                  ? '搜片名、影人，或粘贴 TMDB 链接 / IMDb ID (tt...)'
+                  : 'Search titles, people, or paste TMDB URL / IMDb ID...'
             }
             className="w-full bg-transparent text-[15px] text-white placeholder-zinc-500 outline-none"
           />
@@ -111,9 +114,13 @@ export function CommandSearch() {
         <div className="max-h-[60vh] overflow-y-auto p-2">
           {!trimmed ? (
             <div className="px-4 py-10 text-center text-sm text-zinc-500">
-              {lang === 'zh'
-                ? '输入关键词毫秒级搜索本地片库，也支持一键向 TMDB 联网入库。'
-                : 'Search your local library instantly, or query TMDB online to import.'}
+              {readOnly
+                ? lang === 'zh'
+                  ? '输入关键词毫秒级搜索片库中的影片与影人。'
+                  : 'Search titles and people in the library.'
+                : lang === 'zh'
+                  ? '输入关键词毫秒级搜索本地片库，也支持一键向 TMDB 联网入库。'
+                  : 'Search your local library instantly, or query TMDB online to import.'}
             </div>
           ) : (
             <>
@@ -144,7 +151,14 @@ export function CommandSearch() {
                       >
                         <div className="h-14 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-800">
                           {m.posterUrl && (
-                            <img src={resolveMediaUrl(m.posterUrl) ?? ''} alt={primary} className="h-full w-full object-cover" />
+                            <CinemaImage
+                              src={resolveMediaUrl(m.posterUrl)}
+                              alt={primary}
+                              blurhash={m.blurhash}
+                              dominantColor={m.dominantColor}
+                              className="h-full w-full"
+                              imgClassName="object-cover"
+                            />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
@@ -191,10 +205,11 @@ export function CommandSearch() {
                     >
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800">
                         {p.profileUrl ? (
-                          <img
-                            src={resolveMediaUrl(p.profileUrl) ?? ''}
+                          <CinemaImage
+                            src={resolveMediaUrl(p.profileUrl)}
                             alt={p.nameZh || p.nameOriginal}
-                            className="h-full w-full object-cover object-top"
+                            className="h-full w-full"
+                            imgClassName="object-cover object-top"
                           />
                         ) : (
                           <User className="h-4 w-4 text-zinc-500" />
@@ -218,6 +233,7 @@ export function CommandSearch() {
               )}
 
               {/* Online TMDB Search Trigger */}
+              {!readOnly && (
               <div className="mt-1 border-t border-white/[0.08] pt-2">
                 {!onlineMode ? (
                   <button
@@ -290,12 +306,17 @@ export function CommandSearch() {
                   </div>
                 )}
               </div>
+              )}
             </>
           )}
         </div>
 
         <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-2 text-[11px] text-zinc-500">
-          <span>{lang === 'zh' ? '支持 TMDB 链接与 tt IMDb ID 直接检索' : 'Supports TMDB URLs & IMDb tt IDs'}</span>
+          <span>
+            {readOnly
+              ? lang === 'zh' ? '支持中文名、原名与影人检索' : 'Search by title or person'
+              : lang === 'zh' ? '支持 TMDB 链接与 tt IMDb ID 直接检索' : 'Supports TMDB URLs & IMDb tt IDs'}
+          </span>
           <span>⌘K / Esc</span>
         </div>
           </motion.div>

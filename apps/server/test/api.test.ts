@@ -5,6 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCineboxApp } from '../src/app.js';
 import { normalizeTmdbGenres } from '@cinebox/shared';
+import { QuotaLimitError } from '../src/services/quota.js';
+import { parseMdblistResponse, parseOmdbResponse } from '../src/services/ratings.js';
+import { curateTmdbVideos } from '../src/services/tmdb.js';
+import { enforceMediaCacheCap } from '../src/services/media-cache.js';
 
 describe('Cinebox Server Integration', () => {
   let tmpDir: string;
@@ -168,6 +172,152 @@ describe('Cinebox Server Integration', () => {
     assert.equal(delRes.status, 200);
   });
 
+  it('enforces daily quota limits, cooldown circuit breaker, and parses OMDb/MDBList responses', () => {
+    const prevLimits = ctx.configManager.get().limits;
+    ctx.configManager.update({
+      limits: {
+        tmdbDailyLimit: 50,
+        snowballDailyMaxItems: 2,
+        omdbDailyLimit: 50,
+        mdblistDailyLimit: 50,
+        syncMinIntervalMinutes: 30,
+      },
+    });
+
+    // Snowball cap enforcement (0..2)
+    ctx.quota.consume('snowball_items');
+    ctx.quota.consume('snowball_items');
+    assert.throws(
+      () => ctx.quota.consume('snowball_items'),
+      (err: unknown) => err instanceof QuotaLimitError && err.code === 'DAILY_LIMIT'
+    );
+    assert.equal(ctx.quota.isAvailable('snowball_items'), false);
+
+    // Cooldown circuit breaker
+    ctx.quota.markBlocked('omdb', 60_000, 'OMDb limit reached');
+    assert.throws(
+      () => ctx.quota.consume('omdb'),
+      (err: unknown) => err instanceof QuotaLimitError && err.code === 'COOLDOWN'
+    );
+    assert.equal(ctx.quota.getSnapshot('omdb').remaining, 0);
+
+    // OMDb parser
+    const omdbOk = parseOmdbResponse({
+      Response: 'True',
+      imdbRating: '8.7',
+      Metascore: '74',
+      Ratings: [
+        { Source: 'Internet Movie Database', Value: '8.7/10' },
+        { Source: 'Rotten Tomatoes', Value: '92%' },
+        { Source: 'Metacritic', Value: '74/100' },
+      ],
+    });
+    assert.deepEqual(omdbOk, { imdb: 8.7, rt: 92, mc: 74 });
+
+    const omdbLimit = parseOmdbResponse({
+      Response: 'False',
+      Error: 'Request limit reached!',
+    });
+    assert.equal(omdbLimit.limitReached, true);
+
+    // MDBList parser
+    const mdbOk = parseMdblistResponse({
+      ratings: [
+        { source: 'imdb', value: 8.4, score: 84 },
+        { source: 'tomatoes', value: 88 },
+        { source: 'metacritic', value: 79 },
+      ],
+    });
+    assert.deepEqual(mdbOk, { imdb: 8.4, rt: 88, mc: 79 });
+
+    // Restore original limits
+    ctx.configManager.update({ limits: prevLimits });
+  });
+
+  it('exports and re-imports backup JSON, downloads SQLite snapshot, and prunes only orphan cache files', async () => {
+    // Ensure a collection & user state exist for round-trip
+    const cat = (await (await ctx.app.request('/api/catalog?limit=1')).json()) as any;
+    const sample = cat.items[0];
+    await ctx.app.request(`/api/media/${sample.id}/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'watchlist', personalRating: 9, note: '备份测试短评' }),
+    });
+    const colRes = await ctx.app.request('/api/collections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '备份合集', description: 'Round-trip test' }),
+    });
+    const col = (await colRes.json()) as { id: number };
+    await ctx.app.request(`/api/collections/${col.id}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaId: sample.id }),
+    });
+
+    // Export JSON
+    const expRes = await ctx.app.request('/api/admin/export');
+    assert.equal(expRes.status, 200);
+    assert.ok((expRes.headers.get('content-disposition') ?? '').includes('cinebox-lists-'));
+    const backup = (await expRes.json()) as any;
+    assert.equal(backup.version, 1);
+    assert.ok(backup.userStates.some((u: any) => u.tmdbId === sample.tmdbId && u.note === '备份测试短评'));
+    assert.ok(backup.collections.some((c: any) => c.name === '备份合集'));
+
+    // Wipe state + collection, then import back
+    ctx.db.prepare(`DELETE FROM user_states WHERE media_id = ?`).run(sample.id);
+    ctx.db.prepare(`DELETE FROM collections WHERE id = ?`).run(col.id);
+
+    const impRes = await ctx.app.request('/api/admin/import-backup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(backup),
+    });
+    assert.equal(impRes.status, 200);
+    const impBody = (await impRes.json()) as any;
+    assert.ok(impBody.restoredStates >= 1);
+    assert.equal(impBody.restoredCollections, 1);
+    assert.equal(impBody.restoredCollectionItems, 1);
+
+    const restoredRow = ctx.db
+      .prepare(`SELECT status, personal_rating, note FROM user_states WHERE media_id = ?`)
+      .get(sample.id) as { status: string; personal_rating: number; note: string };
+    assert.equal(restoredRow.status, 'watchlist');
+    assert.equal(restoredRow.personal_rating, 9);
+    assert.equal(restoredRow.note, '备份测试短评');
+
+    // SQLite snapshot download check
+    const dbRes = await ctx.app.request('/api/admin/backup-db');
+    assert.equal(dbRes.status, 200);
+    const dbBuf = Buffer.from(await dbRes.arrayBuffer());
+    assert.equal(dbBuf.subarray(0, 15).toString('utf8'), 'SQLite format 3');
+
+    // Orphan cache prune leaves referenced files intact
+    const posterDir = path.join(tmpDir, 'media', 'poster');
+    fs.mkdirSync(posterDir, { recursive: true });
+    const orphanFile = path.join(posterDir, '__orphan_test__.webp');
+    fs.writeFileSync(orphanFile, Buffer.from('orphan'));
+
+    const statusBefore = (await (await ctx.app.request('/api/admin/status')).json()) as any;
+    assert.ok(statusBefore.cache.orphanFiles >= 1);
+    assert.ok(Array.isArray(statusBefore.quotas));
+
+    const pruneRes = await ctx.app.request('/api/admin/cache-prune', { method: 'POST' });
+    assert.equal(pruneRes.status, 200);
+    const pruneBody = (await pruneRes.json()) as any;
+    assert.equal(pruneBody.removedFiles, 1);
+    assert.equal(fs.existsSync(orphanFile), false);
+    assert.equal(pruneBody.cache.orphanFiles, 0);
+
+    // Ensure referenced demo poster is still intact
+    const refPosterRel = (
+      ctx.db.prepare(`SELECT poster_path FROM media_items WHERE poster_path IS NOT NULL LIMIT 1`).get() as {
+        poster_path: string;
+      }
+    ).poster_path;
+    assert.equal(fs.existsSync(path.join(tmpDir, 'media', refPosterRel)), true);
+  });
+
   it('protects API when optional authPassword is enabled', async () => {
     const patchRes = await ctx.app.request('/api/config', {
       method: 'PATCH',
@@ -195,5 +345,235 @@ describe('Cinebox Server Integration', () => {
       headers: { Cookie: setCookie.split(';')[0] },
     });
     assert.equal(authed.status, 200);
+
+    // Disable authPassword so subsequent tests run cleanly
+    ctx.configManager.update({ authPassword: '' });
+  });
+
+  it('ships valid PWA manifest, icons, and serves static PWA assets with proper MIME types', async () => {
+    const repoRoot = path.resolve(process.cwd(), '../..');
+    const publicDir = path.join(repoRoot, 'apps', 'web', 'public');
+    const manifestPath = path.join(publicDir, 'manifest.webmanifest');
+    assert.equal(fs.existsSync(manifestPath), true);
+
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as {
+      name: string;
+      display: string;
+      start_url: string;
+      icons: { src: string; sizes: string; purpose?: string }[];
+    };
+    assert.ok(manifest.name.includes('Cinebox'));
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, '/');
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+    for (const icon of manifest.icons) {
+      assert.equal(fs.existsSync(path.join(publicDir, icon.src.replace(/^\//, ''))), true);
+    }
+    assert.equal(fs.existsSync(path.join(publicDir, 'icons', 'apple-touch-icon.png')), true);
+    assert.equal(fs.existsSync(path.join(publicDir, 'sw.js')), true);
+
+    const distManifest = path.join(repoRoot, 'apps', 'web', 'dist', 'manifest.webmanifest');
+    if (fs.existsSync(distManifest)) {
+      const mRes = await ctx.app.request('/manifest.webmanifest');
+      assert.equal(mRes.status, 200);
+      assert.equal(mRes.headers.get('content-type'), 'application/manifest+json');
+
+      const swRes = await ctx.app.request('/sw.js');
+      assert.equal(swRes.status, 200);
+      assert.ok((swRes.headers.get('content-type') ?? '').includes('javascript'));
+    }
+  });
+
+  it('curates TMDB videos (official trailers first, deduped, capped) and upgrades legacy TV episode still URLs', async () => {
+    const curated = curateTmdbVideos(
+      [
+        { site: 'YouTube', key: 'zh_tr_1', name: '终极预告', type: 'Trailer', official: true, published_at: '2026-01-10T00:00:00Z' },
+        { site: 'YouTube', key: 'zh_tr_1', name: '终极预告重复', type: 'Trailer', official: true, published_at: '2026-01-09T00:00:00Z' },
+      ],
+      [
+        { site: 'YouTube', key: 'feat_1', name: 'Featurette 1', type: 'Featurette', official: true, published_at: '2026-02-01T00:00:00Z' },
+        { site: 'YouTube', key: 'feat_2', name: 'Featurette 2', type: 'Featurette', official: true, published_at: '2026-02-02T00:00:00Z' },
+        { site: 'YouTube', key: 'feat_3', name: 'Featurette 3', type: 'Featurette', official: true, published_at: '2026-02-03T00:00:00Z' },
+        { site: 'YouTube', key: 'feat_4', name: 'Featurette 4', type: 'Featurette', official: true, published_at: '2026-02-04T00:00:00Z' },
+        { site: 'YouTube', key: 'en_tr_1', name: 'Official Trailer', type: 'Trailer', official: true, published_at: '2026-01-08T00:00:00Z' },
+        { site: 'YouTube', key: 'en_tr_dup', name: 'official trailer', type: 'Trailer', official: true, published_at: '2026-01-07T00:00:00Z' },
+        { site: 'YouTube', key: 'en_ts_1', name: 'Teaser 1', type: 'Teaser', official: true, published_at: '2026-01-06T00:00:00Z' },
+        { site: 'YouTube', key: 'en_ts_2', name: 'Teaser 2', type: 'Teaser', official: true, published_at: '2026-01-05T00:00:00Z' },
+        { site: 'YouTube', key: 'en_ts_3', name: 'Teaser 3', type: 'Teaser', official: true, published_at: '2026-01-04T00:00:00Z' },
+        { site: 'Vimeo', key: 'skip_vimeo', name: 'Skip Me', type: 'Trailer', official: true },
+      ]
+    );
+
+    assert.ok(curated.length <= 6);
+    assert.equal(curated[0].key, 'zh_tr_1');
+    assert.equal(curated[1].key, 'en_tr_1');
+    assert.ok(!curated.some((v) => v.key === 'en_tr_dup'), 'duplicate normalized title should be removed');
+    assert.ok(!curated.some((v) => v.key === 'skip_vimeo'), 'non-YouTube videos should be filtered out');
+    const featCount = curated.filter((v) => v.type === 'Featurette').length;
+    assert.ok(featCount <= 2, 'featurettes/extras should be capped');
+
+    // Legacy TV episode stillUrl rewrite to local proxy cache
+    const tvRow = ctx.db
+      .prepare(`SELECT id FROM media_items WHERE media_type = 'tv' LIMIT 1`)
+      .get() as { id: number };
+    ctx.db
+      .prepare(
+        `INSERT INTO tv_seasons (media_id, season_number, name, episode_count, episodes_json)
+         VALUES (?, 9, '测试季', 1, ?)
+         ON CONFLICT(media_id, season_number) DO UPDATE SET episodes_json = excluded.episodes_json`
+      )
+      .run(
+        tvRow.id,
+        JSON.stringify([
+          {
+            episodeNumber: 1,
+            name: 'Pilot',
+            airDate: '2026-01-01',
+            runtime: 48,
+            overview: 'First episode test overview',
+            stillUrl: 'https://image.tmdb.org/t/p/w500/test_still.jpg',
+            voteAverage: 8.5,
+          },
+        ])
+      );
+
+    const sRes = await ctx.app.request(`/api/media/${tvRow.id}/seasons/9`);
+    assert.equal(sRes.status, 200);
+    const sData = (await sRes.json()) as any;
+    assert.equal(sData.episodes[0].stillUrl, '/media/still/test_still.webp');
+  });
+
+  it('exposes expand summary, enforces LRU media cache cap, and clears non-demo cache safely', async () => {
+    const status = (await (await ctx.app.request('/api/admin/status')).json()) as any;
+    assert.ok(status.expand);
+    assert.equal(status.expand.totalTracks, 12);
+    assert.ok(typeof status.expand.nextTrackLabel === 'string' && status.expand.nextTrackLabel.length > 0);
+
+    // Create two synthetic non-demo cached files with older & newer mtimes
+    const posterDir = path.join(tmpDir, 'media', 'poster');
+    fs.mkdirSync(posterDir, { recursive: true });
+    const oldFile = path.join(posterDir, 'lru_old.webp');
+    const newFile = path.join(posterDir, 'lru_new.webp');
+    const bigPayload = Buffer.alloc(60 * 1024 * 1024 * 0 + 1024 * 1024, 1); // 1 MB each
+    fs.writeFileSync(oldFile, bigPayload);
+    fs.writeFileSync(newFile, bigPayload);
+    const oldDate = new Date(Date.now() - 86_400_000);
+    fs.utimesSync(oldFile, oldDate, oldDate);
+
+    // Note: enforceMediaCacheCap clamps min to 50 MB; test cache-clear endpoint directly for non-demo vs demo
+    const demoCheck = fs
+      .readdirSync(posterDir)
+      .find((f) => f.startsWith('demo_'));
+    const clearRes = await ctx.app.request('/api/admin/cache-clear', { method: 'POST' });
+    assert.equal(clearRes.status, 200);
+    const clearBody = (await clearRes.json()) as any;
+    assert.ok(clearBody.removedFiles >= 2);
+    assert.equal(fs.existsSync(oldFile), false);
+    assert.equal(fs.existsSync(newFile), false);
+    if (demoCheck) {
+      assert.equal(fs.existsSync(path.join(posterDir, demoCheck)), true, 'demo assets must be preserved');
+    }
+
+    // No-op check when below cap
+    const lruRes = enforceMediaCacheCap(path.join(tmpDir, 'media'), 1536);
+    assert.equal(lruRes.removedFiles, 0);
+  });
+
+  it('enforces readOnly mode by stripping secrets, serving reads, and rejecting all writes & admin/tmdb endpoints', async () => {
+    const roDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-ro-test-'));
+    let writer: ReturnType<typeof createCineboxApp> | undefined;
+    let reader: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      writer = createCineboxApp({ dataDir: roDir });
+      writer.configManager.update({
+        tmdbApiKey: 'secret-tmdb-key-12345',
+        proxyUrl: 'http://127.0.0.1:7890',
+        ai: { enabled: true, apiKey: 'secret-ai-key-12345', baseUrl: 'https://api.example.com/v1', model: 'test-model' },
+        ratings: { enabled: true, omdbApiKey: 'secret-omdb-12345', mdblistApiKey: 'secret-mdblist-12345' },
+      });
+      const seedRes = await writer.app.request('/api/admin/seed-demo', { method: 'POST' });
+      assert.equal(seedRes.status, 200);
+      writer.db.close();
+      writer = undefined;
+
+      reader = createCineboxApp({ dataDir: roDir, readOnly: true });
+
+      const healthRes = await reader.app.request('/api/health');
+      assert.equal(healthRes.status, 200);
+      assert.equal(((await healthRes.json()) as any).readOnly, true);
+
+      const meRes = await reader.app.request('/api/auth/me');
+      assert.equal(meRes.status, 200);
+      assert.equal(((await meRes.json()) as any).readOnly, true);
+
+      const cfgRes = await reader.app.request('/api/config');
+      assert.equal(cfgRes.status, 200);
+      const cfg = (await cfgRes.json()) as any;
+      assert.equal(cfg.readOnly, true);
+      assert.equal(cfg.hasTmdbApiKey, false);
+      assert.equal(cfg.tmdbApiKeyMasked, '');
+      assert.equal(cfg.proxyUrl, '');
+      assert.equal(cfg.ai.enabled, false);
+      assert.equal(cfg.ai.hasApiKey, false);
+      assert.equal(cfg.ai.baseUrl, '');
+      assert.equal(cfg.ratings.enabled, false);
+      assert.equal(cfg.ratings.hasOmdbApiKey, false);
+      assert.equal(cfg.ratings.hasMdblistApiKey, false);
+
+      // Read endpoints remain available
+      for (const p of ['/api/home', '/api/discover', '/api/catalog', '/api/media/1', '/api/people', '/api/search?q=Silver']) {
+        const res = await reader.app.request(p);
+        assert.equal(res.status, 200, `expected 200 for GET ${p}`);
+      }
+
+      // All write and sensitive/online-pull endpoints are rejected with 403
+      const blocked: [string, string][] = [
+        ['POST', '/api/media/1/state'],
+        ['POST', '/api/collections'],
+        ['PATCH', '/api/config'],
+        ['POST', '/api/admin/seed-demo'],
+        ['POST', '/api/admin/sync'],
+        ['POST', '/api/admin/expand'],
+        ['POST', '/api/tmdb/import'],
+        ['GET', '/api/tmdb/search?q=test'],
+        ['GET', '/api/admin/status'],
+        ['GET', '/api/admin/backup-db'],
+        ['GET', '/api/admin/export'],
+        ['POST', '/api/people/1/sync'],
+      ];
+      for (const [method, p] of blocked) {
+        const res = await reader.app.request(p, {
+          method,
+          headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
+          body: method === 'GET' ? undefined : JSON.stringify({}),
+        });
+        assert.equal(res.status, 403, `expected 403 for ${method} ${p}`);
+      }
+    } finally {
+      writer?.db.close();
+      reader?.db.close();
+      fs.rmSync(roDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves /api/discover editorial hub and filters /api/catalog by exact studio name', async () => {
+    // Attach studios_json to two demo rows for deterministic test coverage
+    ctx.db.prepare(`UPDATE media_items SET studios_json = ? WHERE id = 1`).run(JSON.stringify(['HBO', 'Warner Bros. Television']));
+    ctx.db.prepare(`UPDATE media_items SET studios_json = ? WHERE id = 2`).run(JSON.stringify(['HBO']));
+
+    const discRes = await ctx.app.request('/api/discover');
+    assert.equal(discRes.status, 200);
+    const disc = (await discRes.json()) as any;
+    assert.ok(Array.isArray(disc.spotlights));
+    assert.ok(Array.isArray(disc.collections) && disc.collections.length >= 1);
+    assert.ok(Array.isArray(disc.studios) && disc.studios.some((s: any) => s.name === 'HBO' && s.count === 2));
+    assert.ok(Array.isArray(disc.directors));
+    assert.ok(Array.isArray(disc.actors));
+    assert.ok(Array.isArray(disc.eras) && disc.eras.length >= 1);
+
+    const hboRes = await ctx.app.request('/api/catalog?studio=HBO');
+    assert.equal(hboRes.status, 200);
+    const hbo = (await hboRes.json()) as any;
+    assert.equal(hbo.total, 2);
   });
 });

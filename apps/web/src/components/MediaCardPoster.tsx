@@ -31,7 +31,7 @@ export function MediaCardPoster({
     preferredProvider && item.providers.includes(preferredProvider)
       ? preferredProvider
       : item.providers[0];
-  const { lang, openTrailer } = useApp();
+  const { lang, openTrailer, readOnly } = useApp();
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
   const timerRef = useRef<number | null>(null);
@@ -113,7 +113,7 @@ export function MediaCardPoster({
             setLongPressed(false);
           }
         }}
-        className="relative block aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151B] transition-all duration-300 ease-out md:group-hover:z-20 md:group-hover:-translate-y-1 md:group-hover:scale-[1.03] md:group-hover:border-white/35 md:group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
+        className="relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 ease-out md:group-hover:z-20 md:group-hover:-translate-y-1 md:group-hover:scale-[1.03] md:group-hover:ring-white/25 md:group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
       >
         {posterUrl ? (
           <CinemaImage
@@ -190,25 +190,27 @@ export function MediaCardPoster({
                 <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
               </button>
             )}
-            <button
-              type="button"
-              aria-label={inWatchlist ? '移出想看' : '加入想看'}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                updateState.mutate({
-                  mediaId: item.id,
-                  status: inWatchlist ? null : 'watchlist',
-                });
-              }}
-              className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
-                inWatchlist
-                  ? 'border-white/50 bg-white/25 text-white'
-                  : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
-              }`}
-            >
-              {inWatchlist ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-label={inWatchlist ? '移出想看' : '加入想看'}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  updateState.mutate({
+                    mediaId: item.id,
+                    status: inWatchlist ? null : 'watchlist',
+                  });
+                }}
+                className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
+                  inWatchlist
+                    ? 'border-white/50 bg-white/25 text-white'
+                    : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
+                }`}
+              >
+                {inWatchlist ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              </button>
+            )}
           </div>
         </div>
       </Link>

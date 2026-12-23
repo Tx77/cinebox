@@ -3,8 +3,13 @@ import type { PersonDetail, PersonSummary } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
 import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
+import type { ConfigManager } from '../config.js';
 
-export function createPeopleRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
+export function createPeopleRoutes(
+  db: CineboxDb,
+  tmdb: TmdbService,
+  configManager: ConfigManager
+): Hono {
   const app = new Hono();
 
   app.get('/people', (c) => {
@@ -47,14 +52,21 @@ export function createPeopleRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
     return c.json({ items });
   });
 
-  app.get('/people/:id', (c) => {
+  app.get('/people/:id', async (c) => {
     const id = Number(c.req.param('id'));
     if (!Number.isFinite(id)) return c.json({ error: 'Invalid person id' }, 400);
 
-    const p = db
+    let p = db
       .prepare(`SELECT * FROM people WHERE id = ?`)
       .get(id) as any | undefined;
     if (!p) return c.json({ error: 'Person not found' }, 404);
+
+    if (!configManager.readOnly && !p.biography && configManager.get().tmdbApiKey) {
+      const updated = await tmdb.enrichPersonProfile(id).catch(() => false);
+      if (updated) {
+        p = db.prepare(`SELECT * FROM people WHERE id = ?`).get(id) as any;
+      }
+    }
 
     const workRows = db
       .prepare(

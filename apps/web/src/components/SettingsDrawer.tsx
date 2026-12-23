@@ -1,28 +1,54 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CheckCircle2,
   Copy,
   Database,
+  Download,
+  HardDrive,
   Loader2,
   Plus,
   RefreshCw,
   Shield,
   Sparkles,
+  Star,
   Trash2,
+  Upload,
   Wifi,
   X,
 } from 'lucide-react';
-import type { AiPreset, CopyFormat, CustomLinkTemplate } from '@cinebox/shared';
+import type {
+  AiPreset,
+  BackupPayload,
+  CopyFormat,
+  CustomLinkTemplate,
+  ExpandStrategy,
+  RatingsProviderPreference,
+} from '@cinebox/shared';
 import { api } from '../lib/api';
 import { copyTextSafe } from '../lib/clipboard';
 import { useApp } from '../context/AppContext';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import { DRAWER_SPRING } from '../lib/motion';
 import { CinemaSelect } from './CinemaSelect';
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const QUOTA_LABEL: Record<string, string> = {
+  tmdb: 'TMDB',
+  snowball_items: '雪球',
+  omdb: 'OMDb',
+  mdblist: 'MDBList',
+};
+
 export function SettingsDrawer() {
   const { settingsOpen, setSettingsOpen, toast, lang } = useApp();
+  const { canInstall, isStandalone, promptInstall } = usePwaInstall();
   const qc = useQueryClient();
 
   const configQuery = useQuery({
@@ -35,7 +61,11 @@ export function SettingsDrawer() {
     queryKey: ['admin-status'],
     queryFn: api.getAdminStatus,
     enabled: settingsOpen,
-    refetchInterval: (q) => (q.state.data?.task.running ? 1500 : false),
+    refetchInterval: (q) => {
+      const data = q.state.data;
+      if (!data) return false;
+      return data.task.running || data.jobs.pending > 0 || data.jobs.running > 0 ? 2000 : false;
+    },
   });
 
   const lanQuery = useQuery({
@@ -54,8 +84,23 @@ export function SettingsDrawer() {
   const [aiBaseUrl, setAiBaseUrl] = useState('https://api.deepseek.com/v1');
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiModel, setAiModel] = useState('deepseek-chat');
+  const [ratingsEnabled, setRatingsEnabled] = useState(false);
+  const [ratingsProvider, setRatingsProvider] = useState<RatingsProviderPreference>('auto');
+  const [omdbApiKey, setOmdbApiKey] = useState('');
+  const [mdblistApiKey, setMdblistApiKey] = useState('');
+  const [tmdbDailyLimit, setTmdbDailyLimit] = useState(1200);
+  const [snowballDailyMaxItems, setSnowballDailyMaxItems] = useState(15);
+  const [syncMinIntervalMinutes, setSyncMinIntervalMinutes] = useState(30);
+  const [ratingsDailyLimit, setRatingsDailyLimit] = useState(800);
+  const [expandBatchSize, setExpandBatchSize] = useState(180);
+  const [maxLibraryItems, setMaxLibraryItems] = useState(3000);
+  const [expandStrategy, setExpandStrategy] = useState<ExpandStrategy>('balanced');
+  const [autoExpandDaily, setAutoExpandDaily] = useState(true);
+  const [mediaCacheMaxMb, setMediaCacheMaxMb] = useState(1536);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [ratingsTestResult, setRatingsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const c = configQuery.data;
@@ -67,6 +112,21 @@ export function SettingsDrawer() {
     setAiPreset(c.ai.preset);
     setAiBaseUrl(c.ai.baseUrl);
     setAiModel(c.ai.model);
+    if (c.ratings) {
+      setRatingsEnabled(c.ratings.enabled);
+      setRatingsProvider(c.ratings.provider);
+    }
+    if (c.limits) {
+      setTmdbDailyLimit(c.limits.tmdbDailyLimit);
+      setSnowballDailyMaxItems(c.limits.snowballDailyMaxItems);
+      setSyncMinIntervalMinutes(c.limits.syncMinIntervalMinutes);
+      setRatingsDailyLimit(c.limits.omdbDailyLimit);
+      setExpandBatchSize(c.limits.expandBatchSize ?? 180);
+      setMaxLibraryItems(c.limits.maxLibraryItems ?? 3000);
+      setExpandStrategy(c.limits.expandStrategy ?? 'balanced');
+      setAutoExpandDaily(c.limits.autoExpandDaily ?? true);
+      setMediaCacheMaxMb(c.limits.mediaCacheMaxMb ?? 1536);
+    }
   }, [configQuery.data]);
 
   const invalidateLibrary = () => {
@@ -92,16 +152,120 @@ export function SettingsDrawer() {
           ...(aiApiKey.trim() ? { apiKey: aiApiKey.trim() } : {}),
           model: aiModel.trim(),
         },
+        ratings: {
+          enabled: ratingsEnabled,
+          provider: ratingsProvider,
+          ...(omdbApiKey.trim() ? { omdbApiKey: omdbApiKey.trim() } : {}),
+          ...(mdblistApiKey.trim() ? { mdblistApiKey: mdblistApiKey.trim() } : {}),
+        },
+        limits: {
+          tmdbDailyLimit: Number(tmdbDailyLimit) || 1200,
+          omdbDailyLimit: Number(ratingsDailyLimit) || 800,
+          mdblistDailyLimit: Number(ratingsDailyLimit) || 800,
+          snowballDailyMaxItems: Number(snowballDailyMaxItems) || 0,
+          syncMinIntervalMinutes: Number(syncMinIntervalMinutes) || 0,
+          expandBatchSize: Number(expandBatchSize) || 180,
+          maxLibraryItems: Number(maxLibraryItems) || 3000,
+          expandStrategy,
+          autoExpandDaily,
+          mediaCacheMaxMb: Number(mediaCacheMaxMb) || 1536,
+        },
       }),
     onSuccess: () => {
       setTmdbKey('');
       setAiApiKey('');
+      setOmdbApiKey('');
+      setMdblistApiKey('');
       setAuthPassword('');
       void qc.invalidateQueries({ queryKey: ['config'] });
+      void qc.invalidateQueries({ queryKey: ['admin-status'] });
       toast(lang === 'zh' ? '设置已保存' : 'Settings saved');
     },
     onError: (err) => toast(err instanceof Error ? err.message : '保存失败'),
   });
+
+  const testRatingsMutation = useMutation({
+    mutationFn: (provider: 'omdb' | 'mdblist') =>
+      api.testRatings({
+        provider,
+        apiKey: provider === 'omdb' ? omdbApiKey.trim() || undefined : mdblistApiKey.trim() || undefined,
+        proxyUrl,
+      }),
+    onSuccess: (res) => setRatingsTestResult(res),
+    onError: (err) => setRatingsTestResult({ ok: false, message: err instanceof Error ? err.message : '测试失败' }),
+  });
+
+  const ratingsBatchMutation = useMutation({
+    mutationFn: () => api.ratingsBatch(30, false),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['admin-status'] });
+      toast(res.enqueued > 0 ? `已入队 ${res.enqueued} 部待补全评分` : '当前没有待补全评分的真实条目');
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '入队失败'),
+  });
+
+  const importBackupMutation = useMutation({
+    mutationFn: (payload: BackupPayload) => api.importBackup(payload),
+    onSuccess: (res) => {
+      invalidateLibrary();
+      toast(
+        `导入完成：恢复 ${res.restoredStates} 条状态` +
+          (res.skippedStates > 0 ? `（未匹配 ${res.skippedStates}）` : '') +
+          (res.restoredCollections > 0 || res.restoredCollectionItems > 0
+            ? `，合集 +${res.restoredCollections} / 条目 +${res.restoredCollectionItems}`
+            : '')
+      );
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '导入失败'),
+  });
+
+  const pruneCacheMutation = useMutation({
+    mutationFn: api.pruneCache,
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['admin-status'] });
+      toast(
+        res.removedFiles > 0
+          ? `已清理 ${res.removedFiles} 个孤立文件，释放 ${formatBytes(res.freedBytes)}`
+          : '当前没有可清理的孤立缓存'
+      );
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '清理失败'),
+  });
+
+  const clearAllCacheMutation = useMutation({
+    mutationFn: api.clearAllCache,
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['admin-status'] });
+      toast(
+        res.removedFiles > 0
+          ? `已清空 ${res.removedFiles} 个缓存图片，释放 ${formatBytes(res.freedBytes)}（浏览时自动按需重下）`
+          : '当前没有可清空的图片缓存'
+      );
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '清空失败'),
+  });
+
+  const expandMutation = useMutation({
+    mutationFn: () => api.expandLibrary(Number(expandBatchSize) || 40),
+    onSuccess: (res) => {
+      toast(res.trackLabel ? `已启动安全扩库：${res.trackLabel}` : '已启动安全扩库任务');
+      void qc.invalidateQueries({ queryKey: ['admin-status'] });
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '扩库启动失败'),
+  });
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text) as BackupPayload;
+      importBackupMutation.mutate(json);
+    } catch {
+      toast('JSON 文件解析失败');
+    }
+  };
 
   const testMutation = useMutation({
     mutationFn: () => api.testTmdb(tmdbKey || undefined, proxyUrl),
@@ -139,7 +303,7 @@ export function SettingsDrawer() {
   });
 
   const syncMutation = useMutation({
-    mutationFn: api.syncNow,
+    mutationFn: () => api.syncNow(false),
     onSuccess: () => {
       toast('已启动增量同步');
       void qc.invalidateQueries({ queryKey: ['admin-status'] });
@@ -224,8 +388,34 @@ export function SettingsDrawer() {
                   <span>剧集 {status.stats.tv}</span>
                   <span>影人 {status.stats.people}</span>
                   <span>已精修 {status.stats.refinedCount}</span>
+                  <span>IMDb 已补全 {status.stats.ratedImdbCount}</span>
                   {status.stats.demoItems > 0 && <span className="text-amber-300/90">含演示 {status.stats.demoItems}</span>}
                 </div>
+                {status.quotas && status.quotas.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-black/30 px-2.5 py-1.5 text-[11px]">
+                    <span className="text-zinc-500">今日配额</span>
+                    {status.quotas
+                      .filter((q) => {
+                        if (q.provider === 'tmdb' || q.provider === 'snowball_items') return true;
+                        if (q.provider === 'omdb') return Boolean(configQuery.data?.ratings?.hasOmdbApiKey);
+                        if (q.provider === 'mdblist') return Boolean(configQuery.data?.ratings?.hasMdblistApiKey);
+                        return false;
+                      })
+                      .map((q) => {
+                        const low = Boolean(q.blockedUntil) || (q.limit > 0 && q.remaining <= Math.ceil(q.limit * 0.1));
+                        return (
+                          <span
+                            key={q.provider}
+                            title={q.lastError ?? undefined}
+                            className={low ? 'text-amber-300' : 'text-zinc-300'}
+                          >
+                            {QUOTA_LABEL[q.provider] ?? q.provider} {q.used}/{q.limit}
+                            {q.blockedUntil ? ' (冷静)' : ''}
+                          </span>
+                        );
+                      })}
+                  </div>
+                )}
                 {status.jobs && (status.jobs.pending > 0 || status.jobs.running > 0 || status.jobs.failed > 0) && (
                   <div className="flex flex-wrap gap-x-3 text-[11px] text-sky-300/90">
                     <span>后台队列：待处理 {status.jobs.pending}</span>
@@ -251,9 +441,18 @@ export function SettingsDrawer() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={task?.running || expandMutation.isPending}
+                onClick={() => expandMutation.mutate()}
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                安全扩充片库 (+{expandBatchSize})
+              </button>
+              <button
+                type="button"
                 disabled={task?.running || syncMutation.isPending}
                 onClick={() => syncMutation.mutate()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/10 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${task?.running ? 'animate-spin' : ''}`} />
                 立即增量同步
@@ -284,13 +483,18 @@ export function SettingsDrawer() {
                 清除演示数据
               </button>
             </div>
+            {status?.expand && (
+              <p className="mt-2.5 text-[11px] text-zinc-500">
+                下一轮巡：<span className="text-zinc-300">{status.expand.nextTrackLabel}</span>（共 {status.expand.totalTracks} 个精选维度，仅入库元数据、大图按需缓存）
+              </p>
+            )}
           </section>
 
-          {/* 2. LAN Mobile Connect */}
-          <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
-            <div className="mb-3 flex items-center gap-2 font-medium text-white">
+          {/* 2. Desktop App & LAN Mobile Connect */}
+          <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 space-y-3">
+            <div className="flex items-center gap-2 font-medium text-white">
               <Wifi className="h-4 w-4 text-zinc-300" />
-              局域网手机连接
+              桌面应用与局域网连接
             </div>
             {lanQuery.data && (
               <div className="flex items-center gap-4">
@@ -316,6 +520,30 @@ export function SettingsDrawer() {
                 </div>
               </div>
             )}
+            <div className="border-t border-white/[0.06] pt-2.5">
+              {isStandalone ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[11px] text-emerald-300 ring-1 ring-emerald-400/20">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  当前已以独立应用窗口运行
+                </span>
+              ) : canInstall ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const outcome = await promptInstall();
+                    if (outcome === 'accepted') toast('已安装为桌面应用');
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3 py-2 text-xs font-medium text-white ring-1 ring-white/[0.12] transition hover:bg-white/[0.14]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  安装为桌面应用（独立窗口）
+                </button>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  PC 端可在 Chrome / Edge 地址栏点击「安装」以独立窗口运行；iOS Safari 点「分享 → 添加到主屏幕」。
+                </p>
+              )}
+            </div>
           </section>
 
           {/* 3. TMDB & Proxy */}
@@ -362,6 +590,216 @@ export function SettingsDrawer() {
                 </span>
               )}
             </div>
+
+            <div className="border-t border-white/[0.06] pt-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-200">防封限流上限</span>
+                <span className="text-[10px] text-zinc-500">自动串行节流 · 429 退避熔断</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 tabular-nums">
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">TMDB 日上限</label>
+                  <input
+                    type="number"
+                    min={100}
+                    max={3000}
+                    value={tmdbDailyLimit}
+                    onChange={(e) => setTmdbDailyLimit(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">雪球日上限（部）</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={snowballDailyMaxItems}
+                    onChange={(e) => setSnowballDailyMaxItems(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">同步最小间隔（分）</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={720}
+                    value={syncMinIntervalMinutes}
+                    onChange={(e) => setSyncMinIntervalMinutes(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">评分日上限（OMDb/MDB）</label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={950}
+                    value={ratingsDailyLimit}
+                    onChange={(e) => setRatingsDailyLimit(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">单次扩库数（部）</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={300}
+                    value={expandBatchSize}
+                    onChange={(e) => setExpandBatchSize(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">目标总库容上限（部）</label>
+                  <input
+                    type="number"
+                    min={200}
+                    max={20000}
+                    value={maxLibraryItems}
+                    onChange={(e) => setMaxLibraryItems(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">图片缓存上限（MB）</label>
+                  <input
+                    type="number"
+                    min={200}
+                    max={20480}
+                    value={mediaCacheMaxMb}
+                    onChange={(e) => setMediaCacheMaxMb(Number(e.target.value))}
+                    className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
+                  />
+                </div>
+              </div>
+              <div className="mt-2.5">
+                <label className="mb-1 block text-[11px] text-zinc-400">每日扩库拉取策略</label>
+                <CinemaSelect
+                  value={expandStrategy}
+                  onValueChange={(v) => setExpandStrategy(v as ExpandStrategy)}
+                  size="md"
+                  className="w-full"
+                  ariaLabel="每日扩库拉取策略"
+                  options={[
+                    { value: 'balanced', label: '均衡混拉（新片 45% + 经典 35% + 各国 20%）' },
+                    { value: 'latest_first', label: '追新优先（新片 75% + 经典 15% + 各国 10%）' },
+                    { value: 'classics_first', label: '经典优先（经典 50% + 各国 25% + 新片 25%）' },
+                  ]}
+                />
+              </div>
+              <label className="mt-2.5 flex cursor-pointer items-center justify-between text-[11px] text-zinc-300">
+                <span>开机当日自动安全扩库</span>
+                <input
+                  type="checkbox"
+                  checked={autoExpandDaily}
+                  onChange={(e) => setAutoExpandDaily(e.target.checked)}
+                  className="dark-toggle"
+                />
+              </label>
+              <p className="mt-1.5 text-[10px] text-zinc-500">近期已同步条目自动跳过；手动搜索预留少量交互额度。</p>
+            </div>
+          </section>
+
+          {/* 3.5 Multi-source Ratings (OMDb / MDBList) */}
+          <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-medium text-white">
+                <Star className="h-4 w-4 text-zinc-300" />
+                多源评分增强（IMDb / 烂番茄 / MC）
+              </span>
+              <input
+                type="checkbox"
+                checked={ratingsEnabled}
+                onChange={(e) => setRatingsEnabled(e.target.checked)}
+                className="dark-toggle"
+              />
+            </div>
+            <div className="flex gap-2">
+              {([
+                { key: 'auto', label: '自动优先' },
+                { key: 'mdblist', label: 'MDBList' },
+                { key: 'omdb', label: 'OMDb' },
+              ] as const).map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => setRatingsProvider(p.key)}
+                  className={`rounded-full border px-3 py-1 text-xs transition ${
+                    ratingsProvider === p.key
+                      ? 'border-white/50 bg-white text-black font-medium'
+                      : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">
+                  OMDb API Key
+                  {configQuery.data?.ratings?.hasOmdbApiKey && (
+                    <span className="ml-1 text-emerald-400">已配</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={omdbApiKey}
+                  onChange={(e) => setOmdbApiKey(e.target.value)}
+                  placeholder={configQuery.data?.ratings?.omdbApiKeyMasked || '免费 1000/天'}
+                  className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">
+                  MDBList API Key
+                  {configQuery.data?.ratings?.hasMdblistApiKey && (
+                    <span className="ml-1 text-emerald-400">已配</span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={mdblistApiKey}
+                  onChange={(e) => setMdblistApiKey(e.target.value)}
+                  placeholder={configQuery.data?.ratings?.mdblistApiKeyMasked || '免费 1000/天'}
+                  className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={testRatingsMutation.isPending}
+                onClick={() => testRatingsMutation.mutate('omdb')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 ring-1 ring-white/[0.08] hover:bg-white/[0.12]"
+              >
+                测试 OMDb
+              </button>
+              <button
+                type="button"
+                disabled={testRatingsMutation.isPending}
+                onClick={() => testRatingsMutation.mutate('mdblist')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 ring-1 ring-white/[0.08] hover:bg-white/[0.12]"
+              >
+                测试 MDBList
+              </button>
+              <button
+                type="button"
+                disabled={ratingsBatchMutation.isPending}
+                onClick={() => ratingsBatchMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 ring-1 ring-white/[0.08] hover:bg-white/[0.12]"
+              >
+                批量补全评分
+              </button>
+            </div>
+            {ratingsTestResult && (
+              <p className={`text-xs ${ratingsTestResult.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+                {ratingsTestResult.message}
+              </p>
+            )}
           </section>
 
           {/* 4. AI OpenAI-compatible Config */}
@@ -542,6 +980,83 @@ export function SettingsDrawer() {
               />
             </div>
           </section>
+
+          {/* 6. Backup & Media Cache Governance */}
+          <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-medium text-white">
+                <HardDrive className="h-4 w-4 text-zinc-300" />
+                数据备份与媒体缓存
+              </span>
+              {status?.cache && (
+                <span className="text-[11px] text-zinc-400 tabular-nums">
+                  {status.cache.totalFiles} 个文件 · {formatBytes(status.cache.totalBytes)}
+                </span>
+              )}
+            </div>
+            {status?.cache && status.cache.orphanFiles > 0 && (
+              <p className="text-[11px] text-amber-300/90 tabular-nums">
+                检测到 {status.cache.orphanFiles} 个无引用孤立缓存文件（{formatBytes(status.cache.orphanBytes)}）
+              </p>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={handleImportFileChange}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={api.getExportListsUrl()}
+                download
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs text-zinc-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.12]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                导出片单 JSON
+              </a>
+              <button
+                type="button"
+                disabled={importBackupMutation.isPending}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs text-zinc-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.12] disabled:opacity-50"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                导入片单 JSON
+              </button>
+              <a
+                href={api.getBackupDbUrl()}
+                download
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-zinc-200 transition hover:bg-white/10"
+              >
+                <Database className="h-3.5 w-3.5" />
+                下载数据库 (.db)
+              </a>
+              <button
+                type="button"
+                disabled={pruneCacheMutation.isPending || (status?.cache?.orphanFiles ?? 0) === 0}
+                onClick={() => pruneCacheMutation.mutate()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-zinc-300 transition hover:bg-white/10 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                清理孤立缓存
+              </button>
+              <button
+                type="button"
+                disabled={clearAllCacheMutation.isPending || (status?.cache?.totalFiles ?? 0) === 0}
+                onClick={() => clearAllCacheMutation.mutate()}
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-zinc-300 transition hover:bg-red-500/15 hover:text-red-200 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                清空图片缓存（数据库保留，浏览时重下）
+              </button>
+            </div>
+          </section>
+
+          {/* TMDB Compliance Attribution */}
+          <p className="px-1 pb-1 text-[11px] leading-relaxed text-zinc-500">
+            数据声明：本产品使用 TMDB API，但未获得 TMDB 的认可或认证（This product uses the TMDB API but is not endorsed or certified by TMDB）。仅用于个人片单与资料聚合，不提供播放或下载。
+          </p>
         </div>
 
         <div className="border-t border-white/[0.08] px-5 py-3.5">

@@ -1,11 +1,14 @@
 import type {
   AppConfigPublic,
   AppConfigUpdate,
+  BackupPayload,
   CatalogQuery,
   CatalogResponse,
+  DiscoverPayload,
   HomePayload,
   LanInfoPayload,
   ListsPayload,
+  MediaCacheStats,
   MediaCard,
   MediaDetail,
   PersonDetail,
@@ -85,7 +88,7 @@ function toQueryString(params: Record<string, string | number | boolean | undefi
 
 export const api = {
   health: () => apiFetch<{ ok: boolean }>('/api/health'),
-  authMe: () => apiFetch<{ authEnabled: boolean; authenticated: boolean }>('/api/auth/me'),
+  authMe: () => apiFetch<{ authEnabled: boolean; authenticated: boolean; readOnly: boolean }>('/api/auth/me'),
   login: (password: string) =>
     apiFetch<{ ok: boolean; authenticated: boolean }>('/api/auth/login', {
       method: 'POST',
@@ -94,13 +97,15 @@ export const api = {
   logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   getHome: () => apiFetch<HomePayload>('/api/home'),
+  getDiscover: () => apiFetch<DiscoverPayload>('/api/discover'),
   getCatalog: (q: CatalogQuery) =>
     apiFetch<CatalogResponse>(`/api/catalog${toQueryString(q as Record<string, any>)}`),
   getCatalogCount: (q: CatalogQuery) =>
     apiFetch<{ count: number }>(`/api/catalog/count${toQueryString(q as Record<string, any>)}`),
 
   getMediaDetail: (id: number) => apiFetch<MediaDetail>(`/api/media/${id}`),
-  getTvSeason: (id: number, season: number) => apiFetch<TvSeasonDetail>(`/api/media/${id}/seasons/${season}`),
+  getTvSeason: (id: number, season: number, refresh = false) =>
+    apiFetch<TvSeasonDetail>(`/api/media/${id}/seasons/${season}${refresh ? '?refresh=true' : ''}`),
   updateMediaState: (
     id: number,
     payload: {
@@ -179,9 +184,59 @@ export const api = {
       `/api/media/${id}/refine`,
       { method: 'POST' }
     ),
+  testRatings: (payload: { provider: 'omdb' | 'mdblist'; apiKey?: string; proxyUrl?: string }) =>
+    apiFetch<{ ok: boolean; message: string }>('/api/admin/test-ratings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  ratingsBatch: (limit = 30, includeUpdated = false) =>
+    apiFetch<{ ok: boolean; enqueued: number; jobs: SyncStatusPayload['jobs'] }>(
+      '/api/admin/ratings-batch',
+      {
+        method: 'POST',
+        body: JSON.stringify({ limit, includeUpdated }),
+      }
+    ),
+  refreshMediaRatings: (id: number) =>
+    apiFetch<{
+      ok: boolean;
+      result?: { provider: string; imdb: number | null; rt: number | null; mc: number | null };
+    }>(`/api/media/${id}/ratings`, { method: 'POST' }),
+  importBackup: (payload: BackupPayload) =>
+    apiFetch<{
+      ok: boolean;
+      restoredStates: number;
+      skippedStates: number;
+      restoredCollections: number;
+      restoredCollectionItems: number;
+    }>('/api/admin/import-backup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  pruneCache: () =>
+    apiFetch<{ ok: boolean; removedFiles: number; freedBytes: number; cache: MediaCacheStats }>(
+      '/api/admin/cache-prune',
+      { method: 'POST' }
+    ),
+  clearAllCache: () =>
+    apiFetch<{ ok: boolean; removedFiles: number; freedBytes: number; cache: MediaCacheStats }>(
+      '/api/admin/cache-clear',
+      { method: 'POST' }
+    ),
+  expandLibrary: (limit?: number, trackKey?: string) =>
+    apiFetch<{ ok: boolean; started: boolean; trackLabel?: string }>('/api/admin/expand', {
+      method: 'POST',
+      body: JSON.stringify({ limit, trackKey }),
+    }),
+  getExportListsUrl: () => `${getApiBase()}/api/admin/export`,
+  getBackupDbUrl: () => `${getApiBase()}/api/admin/backup-db`,
   getAdminStatus: () => apiFetch<SyncStatusPayload>('/api/admin/status'),
   initLibrary: () => apiFetch<{ ok: boolean; started: boolean }>('/api/admin/init', { method: 'POST' }),
-  syncNow: () => apiFetch<{ ok: boolean; started: boolean }>('/api/admin/sync', { method: 'POST' }),
+  syncNow: (force = false) =>
+    apiFetch<{ ok: boolean; started: boolean }>('/api/admin/sync', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
   seedDemo: () => apiFetch<{ ok: boolean; count: number }>('/api/admin/seed-demo', { method: 'POST' }),
   clearDemo: () => apiFetch<{ ok: boolean; removed: number }>('/api/admin/clear-demo', { method: 'POST' }),
   getLanInfo: () => apiFetch<LanInfoPayload>('/api/admin/lan-info'),

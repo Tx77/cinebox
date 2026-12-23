@@ -53,6 +53,14 @@ function buildCatalogWhere(query: Record<string, string | undefined>): {
     params.push(provider);
   }
 
+  const studio = query.studio?.trim();
+  if (studio) {
+    clauses.push(
+      "m.studios_json IS NOT NULL AND m.studios_json != '' AND EXISTS (SELECT 1 FROM json_each(m.studios_json) WHERE value = ?)"
+    );
+    params.push(studio);
+  }
+
   const yearStop = query.yearStop;
   if (yearStop && yearStop !== 'all') {
     const def = YEAR_STOP_MAP.get(yearStop);

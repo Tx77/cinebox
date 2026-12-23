@@ -7,14 +7,23 @@ import { openDatabase, type CineboxDb } from './db/index.js';
 import { TmdbService } from './services/tmdb.js';
 import { AiService } from './services/ai.js';
 import { JobWorker } from './services/job-worker.js';
-import { cacheRemoteImage, resolveMediaFilePath, type MediaBucket } from './services/media-cache.js';
-import { createAuthMiddleware, createAuthRoutes } from './routes/auth.js';
+import { QuotaGuard } from './services/quota.js';
+import { RatingsService } from './services/ratings.js';
+import {
+  cacheRemoteImage,
+  cacheYoutubeThumbnail,
+  enforceMediaCacheCap,
+  resolveMediaFilePath,
+  type MediaBucket,
+} from './services/media-cache.js';
+import { createAuthMiddleware, createAuthRoutes, createReadOnlyMiddleware } from './routes/auth.js';
 import { createAdminRoutes } from './routes/admin.js';
 import { createHomeRoutes } from './routes/home.js';
 import { createCatalogRoutes } from './routes/catalog.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createListsRoutes } from './routes/lists.js';
 import { createPeopleRoutes } from './routes/people.js';
+import { createDiscoverRoutes } from './routes/discover.js';
 import { createSearchRoutes } from './routes/search.js';
 
 export interface CineboxAppContext {
@@ -23,6 +32,8 @@ export interface CineboxAppContext {
   configManager: ConfigManager;
   tmdb: TmdbService;
   ai: AiService;
+  ratings: RatingsService;
+  quota: QuotaGuard;
   jobWorker: JobWorker;
 }
 
@@ -45,12 +56,20 @@ function getMime(filePath: string): string {
   return MIME_MAP[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
 }
 
-export function createCineboxApp(opts: { dataDir?: string } = {}): CineboxAppContext {
-  const configManager = new ConfigManager(opts.dataDir);
+export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } = {}): CineboxAppContext {
+  const configManager = new ConfigManager(opts.dataDir, { readOnly: opts.readOnly });
   const db = openDatabase(configManager.dbPath);
-  const tmdb = new TmdbService(db, configManager);
+  const quota = new QuotaGuard(db, configManager);
+  const tmdb = new TmdbService(db, configManager, quota);
   const ai = new AiService(db, configManager);
-  const jobWorker = new JobWorker(db, configManager, tmdb, ai);
+  const ratings = new RatingsService(db, configManager, quota);
+  const jobWorker = new JobWorker(db, configManager, tmdb, ai, ratings, quota);
+
+  tmdb.setOnMediaSynced((mediaId) => {
+    if (configManager.get().ratings.enabled && ratings.hasAnyConfiguredKey()) {
+      jobWorker.enqueue('ratings_fetch', { mediaId }, 30);
+    }
+  });
 
   const app = new Hono();
 
@@ -63,19 +82,30 @@ export function createCineboxApp(opts: { dataDir?: string } = {}): CineboxAppCon
   );
 
   app.use('/api/*', createAuthMiddleware(configManager));
+  app.use('/api/*', createReadOnlyMiddleware(configManager));
 
   // Mount API routes
   const api = new Hono();
   api.route('/', createAuthRoutes(configManager));
-  api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker));
+  api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker, ratings, quota));
   api.route('/', createHomeRoutes(db));
   api.route('/', createCatalogRoutes(db));
-  api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager));
+  api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager, ratings));
   api.route('/', createListsRoutes(db));
-  api.route('/', createPeopleRoutes(db, tmdb));
+  api.route('/', createDiscoverRoutes(db));
+  api.route('/', createPeopleRoutes(db, tmdb, configManager));
   api.route('/', createSearchRoutes(db, tmdb));
 
   app.route('/api', api);
+
+  let newlyCachedCount = 0;
+  const maybeEnforceCacheCap = () => {
+    newlyCachedCount++;
+    if (newlyCachedCount >= 30) {
+      newlyCachedCount = 0;
+      enforceMediaCacheCap(configManager.mediaDir, configManager.get().limits.mediaCacheMaxMb);
+    }
+  };
 
   // Serve cached local media with pull-through caching for remote TMDB assets.
   // Numeric SPA detail routes like /media/1 fall through to index.html.
@@ -116,7 +146,7 @@ export function createCineboxApp(opts: { dataDir?: string } = {}): CineboxAppCon
         if (cached) {
           const cachedFull = resolveMediaFilePath(configManager.mediaDir, cached.localPath);
           if (cachedFull && fs.existsSync(cachedFull)) {
-            if (bucket !== 'profile' && (cached.blurhash || cached.dominantColor)) {
+            if (!configManager.readOnly && bucket !== 'profile' && (cached.blurhash || cached.dominantColor)) {
               db.prepare(
                 `UPDATE media_items
                  SET blurhash = COALESCE(blurhash, ?), dominant_color = COALESCE(dominant_color, ?)
@@ -124,10 +154,69 @@ export function createCineboxApp(opts: { dataDir?: string } = {}): CineboxAppCon
               ).run(cached.blurhash, cached.dominantColor, rel);
             }
             const data = fs.readFileSync(cachedFull);
+            maybeEnforceCacheCap();
             return c.body(data, 200, {
               'Content-Type': 'image/webp',
               'Cache-Control': 'public, max-age=2592000, immutable',
             });
+          }
+        }
+      }
+    } else if (bucket === 'still') {
+      const seasonRow = db
+        .prepare(`SELECT episodes_json FROM tv_seasons WHERE episodes_json LIKE ? LIMIT 1`)
+        .get(`%${rel}%`) as { episodes_json: string | null } | undefined;
+      if (seasonRow?.episodes_json) {
+        try {
+          const eps = JSON.parse(seasonRow.episodes_json) as { stillUrl?: string | null; stillRemote?: string | null }[];
+          const hit = eps.find(
+            (ep) => ep?.stillUrl === `/media/${rel}` && typeof ep?.stillRemote === 'string' && ep.stillRemote.startsWith('/')
+          );
+          if (hit?.stillRemote) {
+            const cached = await cacheRemoteImage(
+              configManager.mediaDir,
+              hit.stillRemote,
+              'still',
+              configManager.get().proxyUrl
+            );
+            if (cached) {
+              const cachedFull = resolveMediaFilePath(configManager.mediaDir, cached.localPath);
+              if (cachedFull && fs.existsSync(cachedFull)) {
+                maybeEnforceCacheCap();
+                return c.body(fs.readFileSync(cachedFull), 200, {
+                  'Content-Type': 'image/webp',
+                  'Cache-Control': 'public, max-age=2592000, immutable',
+                });
+              }
+            }
+          }
+        } catch {
+          // ignore invalid JSON
+        }
+      }
+    } else if (bucket === 'yt' && parts.length === 2) {
+      if (configManager.readOnly && !configManager.get().proxyUrl) {
+        return c.text('Not found', 404);
+      }
+      const youtubeKey = parts[1].replace(/\.webp$/i, '');
+      if (/^[a-zA-Z0-9_-]{6,20}$/.test(youtubeKey)) {
+        const known = db
+          .prepare(`SELECT 1 FROM media_videos WHERE youtube_key = ? LIMIT 1`)
+          .get(youtubeKey);
+        if (known) {
+          const relOut = await cacheYoutubeThumbnail(
+            configManager.mediaDir,
+            youtubeKey,
+            configManager.get().proxyUrl
+          );
+          if (relOut) {
+            const cachedFull = resolveMediaFilePath(configManager.mediaDir, relOut);
+            if (cachedFull && fs.existsSync(cachedFull)) {
+              return c.body(fs.readFileSync(cachedFull), 200, {
+                'Content-Type': 'image/webp',
+                'Cache-Control': 'public, max-age=2592000, immutable',
+              });
+            }
           }
         }
       }
@@ -161,5 +250,5 @@ export function createCineboxApp(opts: { dataDir?: string } = {}): CineboxAppCon
     return c.text('Not found', 404);
   });
 
-  return { app, db, configManager, tmdb, ai, jobWorker };
+  return { app, db, configManager, tmdb, ai, ratings, quota, jobWorker };
 }

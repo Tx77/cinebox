@@ -7,7 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DetailPage } from './pages/DetailPage';
 import { ListsPage } from './pages/ListsPage';
-import { PeoplePage } from './pages/PeoplePage';
+import { DiscoverPage } from './pages/DiscoverPage';
 import { PersonDetailPage } from './pages/PersonDetailPage';
 
 export default function App() {
@@ -24,7 +24,8 @@ export default function App() {
                 <Route path="catalog" element={<CatalogPage />} />
                 <Route path="media/:id" element={<DetailPage />} />
                 <Route path="lists" element={<ListsPage />} />
-                <Route path="people" element={<PeoplePage />} />
+                <Route path="discover" element={<DiscoverPage />} />
+                <Route path="people" element={<Navigate to="/discover?focus=masters" replace />} />
                 <Route path="people/:id" element={<PersonDetailPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>

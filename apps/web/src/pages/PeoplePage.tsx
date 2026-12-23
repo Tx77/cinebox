@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Search, User } from 'lucide-react';
 import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
+import { CinemaImage } from '../components/CinemaImage';
 
 export function PeoplePage() {
-  const { lang } = useApp();
+  const { lang, readOnly } = useApp();
   const [q, setQ] = useState('');
 
   const peopleQuery = useQuery({
@@ -42,10 +43,11 @@ export function PeoplePage() {
           >
             <div className="aspect-[3/4] w-full overflow-hidden rounded-xl bg-zinc-900">
               {p.profileUrl ? (
-                <img
-                  src={resolveMediaUrl(p.profileUrl) ?? ''}
+                <CinemaImage
+                  src={resolveMediaUrl(p.profileUrl)}
                   alt={p.nameZh || p.nameOriginal}
-                  className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                  className="h-full w-full"
+                  imgClassName="object-cover object-top transition duration-500 group-hover:scale-105"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-zinc-600">
@@ -57,9 +59,11 @@ export function PeoplePage() {
               <div className="truncate text-sm font-semibold text-white">{p.nameZh || p.nameOriginal}</div>
               <div className="truncate text-[11px] text-zinc-400">{p.nameOriginal}</div>
               <div className="mt-1.5 text-[11px] text-zinc-500 tabular-nums">
-                {lang === 'zh'
-                  ? `已看 ${p.watchedCount} / ${p.worksCount} 部`
-                  : `${p.watchedCount}/${p.worksCount} watched`}
+                {readOnly
+                  ? lang === 'zh' ? `收录 ${p.worksCount} 部` : `${p.worksCount} works`
+                  : lang === 'zh'
+                    ? `已看 ${p.watchedCount} / ${p.worksCount} 部`
+                    : `${p.watchedCount}/${p.worksCount} watched`}
               </div>
             </div>
           </Link>

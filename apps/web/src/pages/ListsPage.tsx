@@ -15,7 +15,7 @@ type ListsTab = 'watching' | 'watchlist' | 'watched' | 'collections' | 'skipped'
 const VALID_TABS: ListsTab[] = ['watching', 'watchlist', 'watched', 'collections', 'skipped'];
 
 export function ListsPage() {
-  const { lang, toast } = useApp();
+  const { lang, toast, readOnly } = useApp();
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const paramTab = searchParams.get('tab') as ListsTab | null;
@@ -159,28 +159,30 @@ export function ListsPage() {
       {/* Collections View */}
       {tab === 'collections' ? (
         <div className="mt-6 space-y-8">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (newColName.trim()) createColMutation.mutate();
-            }}
-            className="flex max-w-md gap-2"
-          >
-            <input
-              value={newColName}
-              onChange={(e) => setNewColName(e.target.value)}
-              placeholder={lang === 'zh' ? '新建自定义合集，如：周末连刷' : 'New collection name...'}
-              className="flex-1 rounded-full border border-white/15 bg-[#13151B] px-4 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/35"
-            />
-            <button
-              type="submit"
-              disabled={!newColName.trim() || createColMutation.isPending}
-              className="inline-flex items-center gap-1 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-40"
+          {!readOnly && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (newColName.trim()) createColMutation.mutate();
+              }}
+              className="flex max-w-md gap-2"
             >
-              <Plus className="h-3.5 w-3.5" />
-              {lang === 'zh' ? '创建' : 'Create'}
-            </button>
-          </form>
+              <input
+                value={newColName}
+                onChange={(e) => setNewColName(e.target.value)}
+                placeholder={lang === 'zh' ? '新建自定义合集，如：周末连刷' : 'New collection name...'}
+                className="flex-1 rounded-full border border-white/15 bg-[#13151B] px-4 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/35"
+              />
+              <button
+                type="submit"
+                disabled={!newColName.trim() || createColMutation.isPending}
+                className="inline-flex items-center gap-1 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {lang === 'zh' ? '创建' : 'Create'}
+              </button>
+            </form>
+          )}
 
           {data?.collections.map((col) => (
             <section key={col.id} className="rounded-2xl border border-white/[0.08] bg-[#13151B]/60 p-5">
@@ -189,16 +191,20 @@ export function ListsPage() {
                   <h2 className="text-base font-semibold text-white">{col.name}</h2>
                   {col.description && <p className="mt-0.5 text-xs text-zinc-400">{col.description}</p>}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => deleteColMutation.mutate(col.id)}
-                  className="text-zinc-500 hover:text-red-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => deleteColMutation.mutate(col.id)}
+                    className="text-zinc-500 hover:text-red-300"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
               {col.items.length === 0 ? (
-                <div className="text-xs text-zinc-500">暂无影片，可在影片详情页点击「加入合集」。</div>
+                <div className="text-xs text-zinc-500">
+                  {readOnly ? '暂无影片' : '暂无影片，可在影片详情页点击「加入合集」。'}
+                </div>
               ) : (
                 <div className="grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4">
                   {col.items.map((item) => (

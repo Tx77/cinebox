@@ -3,8 +3,10 @@ import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
 import type { AiService } from './ai.js';
 import type { TmdbService } from './tmdb.js';
+import type { RatingsService } from './ratings.js';
+import { QuotaLimitError, type QuotaGuard } from './quota.js';
 
-export type JobType = 'ai_refine' | 'snowball_recommend';
+export type JobType = 'ai_refine' | 'snowball_recommend' | 'ratings_fetch';
 
 interface JobRow {
   id: number;
@@ -27,7 +29,9 @@ export class JobWorker {
     private db: CineboxDb,
     private configManager: ConfigManager,
     private tmdb: TmdbService,
-    private ai: AiService
+    private ai: AiService,
+    private ratings: RatingsService,
+    private quota: QuotaGuard
   ) {
     // Recover any jobs interrupted during a previous shutdown
     this.db
@@ -90,6 +94,24 @@ export class JobWorker {
     return added;
   }
 
+  enqueueRatingsBatch(limit = 30, includeUpdated = false): number {
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    const sql = includeUpdated
+      ? `SELECT id FROM media_items
+         WHERE NOT (tmdb_id BETWEEN 910001 AND 910099)
+         ORDER BY popularity DESC LIMIT ?`
+      : `SELECT id FROM media_items
+         WHERE NOT (tmdb_id BETWEEN 910001 AND 910099)
+           AND (ratings_updated_at IS NULL OR rating_imdb IS NULL)
+         ORDER BY popularity DESC LIMIT ?`;
+    const rows = this.db.prepare(sql).all(safeLimit) as { id: number }[];
+    let added = 0;
+    for (const r of rows) {
+      if (this.enqueue('ratings_fetch', { mediaId: r.id }, 30)) added++;
+    }
+    return added;
+  }
+
   getStats(): JobQueueStats {
     const rows = this.db
       .prepare(`SELECT status, COUNT(*) AS cnt FROM jobs GROUP BY status`)
@@ -107,15 +129,37 @@ export class JobWorker {
   async tick(): Promise<void> {
     if (this.processing) return;
 
-    const next = this.db
-      .prepare(
-        `SELECT id, job_type, priority, payload_json, attempts
-         FROM jobs
-         WHERE status = 'pending'
-         ORDER BY priority ASC, id ASC
-         LIMIT 1`
-      )
-      .get() as JobRow | undefined;
+    const blockedTypes: JobType[] = [];
+    if (!this.quota.isAvailable('tmdb', 2) || !this.quota.isAvailable('snowball_items', 1)) {
+      blockedTypes.push('snowball_recommend');
+    }
+    if (this.ratings.getCandidateProviders().length === 0) {
+      blockedTypes.push('ratings_fetch');
+    }
+
+    let next: JobRow | undefined;
+    if (blockedTypes.length === 0) {
+      next = this.db
+        .prepare(
+          `SELECT id, job_type, priority, payload_json, attempts
+           FROM jobs
+           WHERE status = 'pending'
+           ORDER BY priority ASC, id ASC
+           LIMIT 1`
+        )
+        .get() as JobRow | undefined;
+    } else {
+      const ph = blockedTypes.map(() => '?').join(',');
+      next = this.db
+        .prepare(
+          `SELECT id, job_type, priority, payload_json, attempts
+           FROM jobs
+           WHERE status = 'pending' AND job_type NOT IN (${ph})
+           ORDER BY priority ASC, id ASC
+           LIMIT 1`
+        )
+        .get(...blockedTypes) as JobRow | undefined;
+    }
 
     if (!next) return;
 
@@ -135,6 +179,10 @@ export class JobWorker {
         });
       } else if (next.job_type === 'snowball_recommend') {
         await this.handleSnowball(Number(payload.mediaId));
+      } else if (next.job_type === 'ratings_fetch') {
+        await this.ratings.fetchRatingsForMedia(Number(payload.mediaId), {
+          force: Boolean(payload.force),
+        });
       }
 
       this.db
@@ -142,12 +190,21 @@ export class JobWorker {
         .run(next.id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const nextStatus = next.attempts + 1 >= 3 ? 'failed' : 'pending';
-      this.db
-        .prepare(
-          `UPDATE jobs SET status = ?, error = ?, updated_at = datetime('now') WHERE id = ?`
-        )
-        .run(nextStatus, msg.slice(0, 300), next.id);
+      if (err instanceof QuotaLimitError) {
+        // Keep job pending without burning an attempt so it resumes automatically after reset/cooldown
+        this.db
+          .prepare(
+            `UPDATE jobs SET status = 'pending', attempts = MAX(0, attempts - 1), error = ?, updated_at = datetime('now') WHERE id = ?`
+          )
+          .run(msg.slice(0, 300), next.id);
+      } else {
+        const nextStatus = next.attempts + 1 >= 3 ? 'failed' : 'pending';
+        this.db
+          .prepare(
+            `UPDATE jobs SET status = ?, error = ?, updated_at = datetime('now') WHERE id = ?`
+          )
+          .run(nextStatus, msg.slice(0, 300), next.id);
+      }
     } finally {
       this.processing = false;
       this.currentType = null;
@@ -155,22 +212,30 @@ export class JobWorker {
   }
 
   private async handleSnowball(sourceMediaId: number): Promise<void> {
-    if (!this.configManager.get().tmdbApiKey) return;
+    const cfg = this.configManager.get();
+    if (!cfg.tmdbApiKey) return;
 
-    // Fetch up to 5 missing recommended titles (depth=1 only, no cascading snowball)
+    const snowballRemaining = this.quota.getSnapshot('snowball_items').remaining;
+    if (snowballRemaining <= 0) return;
+
+    const fetchCap = Math.min(3, snowballRemaining);
+
+    // Fetch up to 3 missing recommended titles per trigger, bounded by daily snowball quota (depth=1 only)
     const missing = this.db
       .prepare(
         `SELECT target_tmdb_id, target_media_type
          FROM media_relations
          WHERE source_media_id = ? AND target_media_id IS NULL
          ORDER BY rank ASC
-         LIMIT 5`
+         LIMIT ?`
       )
-      .all(sourceMediaId) as { target_tmdb_id: number; target_media_type: MediaType }[];
+      .all(sourceMediaId, fetchCap) as { target_tmdb_id: number; target_media_type: MediaType }[];
 
     let added = 0;
     for (const rel of missing) {
+      if (!this.quota.isAvailable('tmdb', 2)) break;
       try {
+        this.quota.consume('snowball_items');
         const newId = await this.tmdb.syncMediaDetail(
           rel.target_tmdb_id,
           rel.target_media_type,
@@ -178,11 +243,14 @@ export class JobWorker {
           { cacheImages: false }
         );
         added++;
-        if (this.configManager.get().ai.enabled) {
+        if (cfg.ai.enabled) {
           this.enqueue('ai_refine', { mediaId: newId }, 20);
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      } catch {
+        if (cfg.ratings.enabled && this.ratings.hasAnyConfiguredKey()) {
+          this.enqueue('ratings_fetch', { mediaId: newId }, 30);
+        }
+      } catch (err) {
+        if (err instanceof QuotaLimitError) break;
         // continue on individual title error
       }
     }

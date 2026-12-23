@@ -47,7 +47,11 @@ export interface RawMediaRow {
 export function mediaUrlFromPath(rel: string | null): string | null {
   if (!rel) return null;
   if (rel.startsWith('http://') || rel.startsWith('https://')) return rel;
-  return `/media/${rel.replace(/^\/+/, '')}`;
+  const normalized = rel.replace(/^\/+/, '');
+  const isRealBackdropOrPoster =
+    (normalized.startsWith('backdrop/') && !normalized.startsWith('backdrop/demo_')) ||
+    (normalized.startsWith('poster/') && !normalized.startsWith('poster/demo_'));
+  return isRealBackdropOrPoster ? `/media/${normalized}?v=hd` : `/media/${normalized}`;
 }
 
 export function safeJsonArray(raw: string | null | undefined): string[] {

@@ -7,6 +7,8 @@ import type { TmdbService } from '../services/tmdb.js';
 import type { AiService } from '../services/ai.js';
 import type { JobWorker } from '../services/job-worker.js';
 import type { ConfigManager } from '../config.js';
+import type { RatingsService } from '../services/ratings.js';
+import { getExpectedRelativePath } from '../services/media-cache.js';
 
 const stateSchema = z.object({
   status: z.enum(['watching', 'watchlist', 'watched', 'skipped']).nullable(),
@@ -20,7 +22,8 @@ export function createMediaRoutes(
   tmdb: TmdbService,
   ai: AiService,
   jobWorker: JobWorker,
-  configManager: ConfigManager
+  configManager: ConfigManager,
+  ratings: RatingsService
 ): Hono {
   const app = new Hono();
 
@@ -63,7 +66,10 @@ export function createMediaRoutes(
         `SELECT id, youtube_key, title, video_type, language, published_at
          FROM media_videos
          WHERE media_id = ?
-         ORDER BY CASE video_type WHEN 'Trailer' THEN 0 WHEN 'Teaser' THEN 1 ELSE 2 END, id ASC`
+         ORDER BY CASE video_type WHEN 'Trailer' THEN 0 WHEN 'Teaser' THEN 1 WHEN 'Clip' THEN 2 WHEN 'Featurette' THEN 3 ELSE 4 END,
+                  CASE language WHEN 'zh' THEN 0 ELSE 1 END,
+                  published_at DESC,
+                  id ASC`
       )
       .all(id) as any[];
 
@@ -110,7 +116,9 @@ export function createMediaRoutes(
     const seasonRows = db
       .prepare(
         `SELECT season_number, name, episode_count, air_date, overview, poster_path, episodes_json
-         FROM tv_seasons WHERE media_id = ? ORDER BY season_number ASC`
+         FROM tv_seasons
+         WHERE media_id = ?
+         ORDER BY CASE WHEN season_number = 0 THEN 1 ELSE 0 END, season_number ASC`
       )
       .all(id) as any[];
 
@@ -148,6 +156,7 @@ export function createMediaRoutes(
   app.get('/media/:id/seasons/:season', async (c) => {
     const mediaId = Number(c.req.param('id'));
     const seasonNumber = Number(c.req.param('season'));
+    const forceRefresh = !configManager.readOnly && c.req.query('refresh') === 'true';
     if (!Number.isFinite(mediaId) || !Number.isFinite(seasonNumber)) {
       return c.json({ error: 'Invalid parameters' }, 400);
     }
@@ -162,26 +171,69 @@ export function createMediaRoutes(
     if (!row) return c.json({ error: 'Season not found' }, 404);
 
     let episodes: TvEpisode[] = [];
-    if (row.episodes_json) {
+    if (row.episodes_json && !forceRefresh) {
       try {
-        episodes = JSON.parse(row.episodes_json) as TvEpisode[];
+        const parsed = JSON.parse(row.episodes_json) as (TvEpisode & { stillRemote?: string | null })[];
+        let upgraded = false;
+        const rewritten = parsed.map((ep) => {
+          if (typeof ep.stillUrl === 'string' && ep.stillUrl.startsWith('https://image.tmdb.org/t/p/')) {
+            const match = ep.stillUrl.match(/\/t\/p\/[^/]+(\/.*)$/);
+            if (match?.[1]) {
+              const stillRemote = match[1];
+              upgraded = true;
+              return {
+                ...ep,
+                stillUrl: `/media/${getExpectedRelativePath(stillRemote, 'still')}`,
+                stillRemote,
+              };
+            }
+          }
+          return ep;
+        });
+        if (upgraded && !configManager.readOnly) {
+          db.prepare(
+            `UPDATE tv_seasons SET episodes_json = ?, updated_at = datetime('now')
+             WHERE media_id = ? AND season_number = ?`
+          ).run(JSON.stringify(rewritten), mediaId, seasonNumber);
+        }
+        episodes = rewritten.map(({ stillRemote: _r, ...rest }) => rest);
       } catch {
         episodes = [];
       }
+    } else if (configManager.readOnly) {
+      episodes = Array.from({ length: row.episode_count || 0 }, (_, idx) => ({
+        episodeNumber: idx + 1,
+        name: `第 ${idx + 1} 集`,
+        airDate: null,
+        runtime: null,
+        overview: '当前为只读展示模式，未联网拉取本季分集详情。',
+        stillUrl: null,
+        voteAverage: null,
+      }));
     } else {
       try {
         episodes = await tmdb.syncTvSeason(mediaId, seasonNumber);
       } catch {
-        // Fallback placeholder list for demo / offline mode
-        episodes = Array.from({ length: row.episode_count || 0 }, (_, idx) => ({
-          episodeNumber: idx + 1,
-          name: `第 ${idx + 1} 集`,
-          airDate: null,
-          runtime: null,
-          overview: '当前为离线或演示模式，配置 TMDB Key 后可拉取完整分集剧情。',
-          stillUrl: null,
-          voteAverage: null,
-        }));
+        if (row.episodes_json) {
+          try {
+            const parsed = JSON.parse(row.episodes_json) as (TvEpisode & { stillRemote?: string | null })[];
+            episodes = parsed.map(({ stillRemote: _r, ...rest }) => rest);
+          } catch {
+            episodes = [];
+          }
+        }
+        if (episodes.length === 0) {
+          // Fallback placeholder list for demo / offline mode
+          episodes = Array.from({ length: row.episode_count || 0 }, (_, idx) => ({
+            episodeNumber: idx + 1,
+            name: `第 ${idx + 1} 集`,
+            airDate: null,
+            runtime: null,
+            overview: '当前为离线或演示模式，配置 TMDB Key 后可拉取完整分集剧情。',
+            stillUrl: null,
+            voteAverage: null,
+          }));
+        }
       }
     }
 
@@ -192,7 +244,7 @@ export function createMediaRoutes(
       airDate: row.air_date,
       overview: row.overview,
       posterUrl: mediaUrlFromPath(row.poster_path),
-      hasCachedEpisodes: Boolean(row.episodes_json),
+      hasCachedEpisodes: Boolean(row.episodes_json) || episodes.length > 0,
       episodes,
     };
     return c.json(payload);
@@ -265,6 +317,20 @@ export function createMediaRoutes(
     if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
     try {
       const result = await ai.refineMediaItem(mediaId, { force: true });
+      if (result.skipped) {
+        return c.json({ ok: false, skipped: true, message: result.reason ?? '已跳过' }, 400);
+      }
+      return c.json({ ok: true, result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/media/:id/ratings', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
+    try {
+      const result = await ratings.fetchRatingsForMedia(mediaId, { force: true });
       if (result.skipped) {
         return c.json({ ok: false, skipped: true, message: result.reason ?? '已跳过' }, 400);
       }

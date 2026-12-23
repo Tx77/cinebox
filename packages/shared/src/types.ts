@@ -2,6 +2,7 @@ export type MediaType = 'movie' | 'tv';
 export type UserStatus = 'watching' | 'watchlist' | 'watched' | 'skipped';
 export type CopyFormat = 'original_year' | 'zh' | 'imdb_id';
 export type AiPreset = 'deepseek' | 'ollama' | 'custom';
+export type RatingsProviderPreference = 'auto' | 'mdblist' | 'omdb';
 
 export interface UserStateInfo {
   status: UserStatus;
@@ -147,6 +148,7 @@ export interface CatalogQuery {
   region?: string;
   yearStop?: string;
   provider?: string;
+  studio?: string;
   vibe?: string;
   minRating?: number;
   hideWatched?: boolean;
@@ -242,7 +244,80 @@ export interface AiConfigPublic {
   model: string;
 }
 
+export interface RatingsConfigPublic {
+  enabled: boolean;
+  provider: RatingsProviderPreference;
+  hasOmdbApiKey: boolean;
+  omdbApiKeyMasked: string;
+  hasMdblistApiKey: boolean;
+  mdblistApiKeyMasked: string;
+}
+
+export type ExpandStrategy = 'balanced' | 'latest_first' | 'classics_first';
+
+export interface RateLimitsConfig {
+  tmdbDailyLimit: number;
+  omdbDailyLimit: number;
+  mdblistDailyLimit: number;
+  snowballDailyMaxItems: number;
+  syncMinIntervalMinutes: number;
+  expandBatchSize: number;
+  maxLibraryItems: number;
+  expandStrategy: ExpandStrategy;
+  autoExpandDaily: boolean;
+  mediaCacheMaxMb: number;
+}
+
+export interface ExpandSummary {
+  nextTrackKey: string;
+  nextTrackLabel: string;
+  totalTracks: number;
+  lastExpandedAt: string | null;
+}
+
+export interface ProviderQuotaSnapshot {
+  provider: 'tmdb' | 'omdb' | 'mdblist' | 'snowball_items';
+  dayUtc: string;
+  used: number;
+  limit: number;
+  remaining: number;
+  blockedUntil: string | null;
+  lastError: string | null;
+}
+
+export interface MediaCacheStats {
+  totalFiles: number;
+  totalBytes: number;
+  orphanFiles: number;
+  orphanBytes: number;
+}
+
+export interface BackupUserStateEntry {
+  tmdbId: number;
+  mediaType: MediaType;
+  titleOriginal: string;
+  status: UserStatus;
+  progressText: string | null;
+  personalRating: number | null;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface BackupCollectionEntry {
+  name: string;
+  description: string | null;
+  items: { tmdbId: number; mediaType: MediaType }[];
+}
+
+export interface BackupPayload {
+  version: 1;
+  exportedAt: string;
+  userStates: BackupUserStateEntry[];
+  collections: BackupCollectionEntry[];
+}
+
 export interface AppConfigPublic {
+  readOnly: boolean;
   port: number;
   hasTmdbApiKey: boolean;
   tmdbApiKeyMasked: string;
@@ -252,6 +327,8 @@ export interface AppConfigPublic {
   defaultCopyFormat: CopyFormat;
   customLinks: CustomLinkTemplate[];
   ai: AiConfigPublic;
+  ratings: RatingsConfigPublic;
+  limits: RateLimitsConfig;
 }
 
 export interface AppConfigUpdate {
@@ -268,11 +345,18 @@ export interface AppConfigUpdate {
     apiKey?: string;
     model?: string;
   };
+  ratings?: {
+    enabled?: boolean;
+    provider?: RatingsProviderPreference;
+    omdbApiKey?: string;
+    mdblistApiKey?: string;
+  };
+  limits?: Partial<RateLimitsConfig>;
 }
 
 export interface SyncTaskState {
   running: boolean;
-  taskType: 'init' | 'sync' | 'person' | null;
+  taskType: 'init' | 'sync' | 'expand' | 'person' | null;
   stage: string;
   current: number;
   total: number;
@@ -292,6 +376,9 @@ export interface JobQueueStats {
 export interface SyncStatusPayload {
   task: SyncTaskState;
   jobs: JobQueueStats;
+  quotas: ProviderQuotaSnapshot[];
+  cache: MediaCacheStats;
+  expand: ExpandSummary;
   stats: {
     totalMedia: number;
     movies: number;
@@ -299,6 +386,7 @@ export interface SyncStatusPayload {
     demoItems: number;
     people: number;
     refinedCount: number;
+    ratedImdbCount: number;
     lastSyncedAt: string | null;
   };
   recentLogs: {
@@ -316,4 +404,97 @@ export interface LanInfoPayload {
   primaryUrl: string;
   urls: string[];
   qrSvg: string;
+}
+
+export interface DiscoverSpotlight {
+  id: string;
+  kickerZh: string;
+  kickerEn: string;
+  titleZh: string;
+  titleEn: string;
+  subtitle: string;
+  count: number;
+  avgRating: number | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  targetUrl: string;
+  previewPosters: string[];
+}
+
+export interface DiscoverCollectionCard {
+  id: string;
+  kickerZh: string;
+  kickerEn: string;
+  titleZh: string;
+  titleEn: string;
+  count: number;
+  avgRating: number | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  targetUrl: string;
+  previewPosters: string[];
+}
+
+export interface DiscoverStudioCard {
+  name: string;
+  taglineZh: string | null;
+  taglineEn: string | null;
+  count: number;
+  avgRating: number | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  previewPosters: string[];
+}
+
+export interface DiscoverDirectorCard {
+  id: number;
+  nameZh: string | null;
+  nameOriginal: string;
+  profileUrl: string | null;
+  biography: string | null;
+  worksCount: number;
+  avgRating: number | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  topTitles: string[];
+  previewPosters: string[];
+}
+
+export interface DiscoverActorCard {
+  id: number;
+  nameZh: string | null;
+  nameOriginal: string;
+  profileUrl: string | null;
+  worksCount: number;
+  topTitles: string[];
+}
+
+export interface DiscoverEraCard {
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  count: number;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+}
+
+export interface DiscoverPayload {
+  spotlights: DiscoverSpotlight[];
+  collections: DiscoverCollectionCard[];
+  studios: DiscoverStudioCard[];
+  directors: DiscoverDirectorCard[];
+  actors: DiscoverActorCard[];
+  eras: DiscoverEraCard[];
+  stats: {
+    totalItems: number;
+    totalStudios: number;
+    totalDirectors: number;
+  };
 }

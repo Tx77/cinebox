@@ -1,14 +1,24 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import QRCode from 'qrcode';
-import type { LanInfoPayload, SyncStatusPayload } from '@cinebox/shared';
+import type { BackupPayload, LanInfoPayload, SyncStatusPayload } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
-import type { CineboxDb } from '../db/index.js';
+import { withTransaction, type CineboxDb } from '../db/index.js';
 import { clearDemoLibrary, seedDemoLibrary } from '../services/demo-seed.js';
+import {
+  clearAllMediaCache,
+  clearLowResMediaCache,
+  getMediaCacheStats,
+  pruneOrphanMediaCache,
+} from '../services/media-cache.js';
 import type { TmdbService } from '../services/tmdb.js';
 import type { AiService } from '../services/ai.js';
 import type { JobWorker } from '../services/job-worker.js';
+import type { RatingsService } from '../services/ratings.js';
+import type { QuotaGuard } from '../services/quota.js';
 
 const configPatchSchema = z.object({
   tmdbApiKey: z.string().optional(),
@@ -34,6 +44,63 @@ const configPatchSchema = z.object({
       model: z.string().optional(),
     })
     .optional(),
+  ratings: z
+    .object({
+      enabled: z.boolean().optional(),
+      provider: z.enum(['auto', 'mdblist', 'omdb']).optional(),
+      omdbApiKey: z.string().optional(),
+      mdblistApiKey: z.string().optional(),
+    })
+    .optional(),
+  limits: z
+    .object({
+      tmdbDailyLimit: z.number().optional(),
+      omdbDailyLimit: z.number().optional(),
+      mdblistDailyLimit: z.number().optional(),
+      snowballDailyMaxItems: z.number().optional(),
+      syncMinIntervalMinutes: z.number().optional(),
+      expandBatchSize: z.number().optional(),
+      maxLibraryItems: z.number().optional(),
+      expandStrategy: z.enum(['balanced', 'latest_first', 'classics_first']).optional(),
+      autoExpandDaily: z.boolean().optional(),
+      mediaCacheMaxMb: z.number().optional(),
+    })
+    .optional(),
+});
+
+const backupPayloadSchema = z.object({
+  version: z.literal(1),
+  exportedAt: z.string().optional(),
+  userStates: z
+    .array(
+      z.object({
+        tmdbId: z.number().int().positive(),
+        mediaType: z.enum(['movie', 'tv']),
+        titleOriginal: z.string().optional().default(''),
+        status: z.enum(['watching', 'watchlist', 'watched', 'skipped']),
+        progressText: z.string().max(80).nullable().optional(),
+        personalRating: z.number().int().min(1).max(10).nullable().optional(),
+        note: z.string().max(600).nullable().optional(),
+        updatedAt: z.string().optional(),
+      })
+    )
+    .default([]),
+  collections: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(60),
+        description: z.string().max(240).nullable().optional(),
+        items: z
+          .array(
+            z.object({
+              tmdbId: z.number().int().positive(),
+              mediaType: z.enum(['movie', 'tv']),
+            })
+          )
+          .default([]),
+      })
+    )
+    .default([]),
 });
 
 function getLanIpv4Addresses(): string[] {
@@ -63,12 +130,14 @@ export function createAdminRoutes(
   configManager: ConfigManager,
   tmdb: TmdbService,
   ai: AiService,
-  jobWorker: JobWorker
+  jobWorker: JobWorker,
+  ratings: RatingsService,
+  quota: QuotaGuard
 ): Hono {
   const app = new Hono();
 
   app.get('/health', (c) => {
-    return c.json({ ok: true, service: 'cinebox', time: new Date().toISOString() });
+    return c.json({ ok: true, service: 'cinebox', readOnly: configManager.readOnly, time: new Date().toISOString() });
   });
 
   app.get('/config', (c) => {
@@ -118,6 +187,31 @@ export function createAdminRoutes(
     return c.json({ ok: true, enqueued: added, jobs: jobWorker.getStats() });
   });
 
+  app.post('/admin/test-ratings', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      provider?: 'omdb' | 'mdblist';
+      apiKey?: string;
+      proxyUrl?: string;
+    };
+    const provider = body.provider === 'mdblist' ? 'mdblist' : 'omdb';
+    const result = await ratings.testConnection(
+      provider,
+      body.apiKey && body.apiKey.trim() ? body.apiKey : undefined,
+      body.proxyUrl !== undefined ? body.proxyUrl : undefined
+    );
+    return c.json(result, result.ok ? 200 : 400);
+  });
+
+  app.post('/admin/ratings-batch', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { limit?: number; includeUpdated?: boolean };
+    if (!ratings.hasAnyConfiguredKey()) {
+      return c.json({ error: '请先配置并保存 OMDb 或 MDBList API Key' }, 400);
+    }
+    const limit = Math.min(50, Math.max(1, Number(body.limit || 30) || 30));
+    const added = jobWorker.enqueueRatingsBatch(limit, Boolean(body.includeUpdated));
+    return c.json({ ok: true, enqueued: added, jobs: jobWorker.getStats() });
+  });
+
   app.get('/admin/status', (c) => {
     const stats = db
       .prepare(
@@ -126,10 +220,18 @@ export function createAdminRoutes(
            SUM(CASE WHEN media_type = 'movie' THEN 1 ELSE 0 END) AS movies,
            SUM(CASE WHEN media_type = 'tv' THEN 1 ELSE 0 END) AS tv,
            SUM(CASE WHEN tmdb_id BETWEEN 910001 AND 910099 THEN 1 ELSE 0 END) AS demo,
-           SUM(CASE WHEN refined_at IS NOT NULL THEN 1 ELSE 0 END) AS refined
+           SUM(CASE WHEN refined_at IS NOT NULL THEN 1 ELSE 0 END) AS refined,
+           SUM(CASE WHEN rating_imdb IS NOT NULL AND rating_imdb > 0 THEN 1 ELSE 0 END) AS rated_imdb
          FROM media_items`
       )
-      .get() as { total: number; movies: number | null; tv: number | null; demo: number | null; refined: number | null };
+      .get() as {
+        total: number;
+        movies: number | null;
+        tv: number | null;
+        demo: number | null;
+        refined: number | null;
+        rated_imdb: number | null;
+      };
 
     const people = (db.prepare(`SELECT COUNT(*) AS cnt FROM people`).get() as { cnt: number }).cnt;
     const lastLog = db
@@ -143,6 +245,9 @@ export function createAdminRoutes(
     const payload: SyncStatusPayload = {
       task: tmdb.getTaskState(),
       jobs: jobWorker.getStats(),
+      quotas: quota.getAllSnapshots(),
+      cache: getMediaCacheStats(db, configManager.mediaDir),
+      expand: tmdb.getExpandSummary(),
       stats: {
         totalMedia: Number(stats.total || 0),
         movies: Number(stats.movies || 0),
@@ -150,6 +255,7 @@ export function createAdminRoutes(
         demoItems: Number(stats.demo || 0),
         people: Number(people || 0),
         refinedCount: Number(stats.refined || 0),
+        ratedImdbCount: Number(stats.rated_imdb || 0),
         lastSyncedAt: lastLog?.created_at ?? null,
       },
       recentLogs: recentLogs.map((l) => ({
@@ -172,12 +278,203 @@ export function createAdminRoutes(
     return c.json({ ok: true, started, task: tmdb.getTaskState() });
   });
 
-  app.post('/admin/sync', (c) => {
+  app.post('/admin/sync', async (c) => {
     if (!configManager.get().tmdbApiKey) {
       return c.json({ error: '请先填写并保存 TMDB API Key' }, 400);
     }
-    const started = tmdb.startDailySync();
-    return c.json({ ok: true, started, task: tmdb.getTaskState() });
+    const body = (await c.req.json().catch(() => ({}))) as { force?: boolean };
+    const result = tmdb.startDailySync(Boolean(body.force));
+    if (!result.started) {
+      return c.json(
+        { ok: false, started: false, error: result.reason ?? '同步未启动', task: tmdb.getTaskState() },
+        400
+      );
+    }
+    return c.json({ ok: true, started: true, task: tmdb.getTaskState() });
+  });
+
+  app.post('/admin/expand', async (c) => {
+    if (!configManager.get().tmdbApiKey) {
+      return c.json({ error: '请先填写并保存 TMDB API Key' }, 400);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as { limit?: number; trackKey?: string };
+    const result = tmdb.startExpandLibrary({
+      limit: body.limit !== undefined ? Number(body.limit) : undefined,
+      trackKey: body.trackKey,
+    });
+    if (!result.started) {
+      return c.json(
+        { ok: false, started: false, error: result.reason ?? '扩库未启动', task: tmdb.getTaskState() },
+        400
+      );
+    }
+    return c.json({ ok: true, started: true, trackLabel: result.trackLabel, task: tmdb.getTaskState() });
+  });
+
+  app.get('/admin/export', (c) => {
+    const stateRows = db
+      .prepare(
+        `SELECT m.tmdb_id, m.media_type, m.title_original,
+                u.status, u.progress_text, u.personal_rating, u.note, u.updated_at
+         FROM user_states u
+         JOIN media_items m ON m.id = u.media_id
+         ORDER BY u.updated_at DESC`
+      )
+      .all() as any[];
+
+    const colRows = db
+      .prepare(`SELECT id, name, description FROM collections ORDER BY updated_at DESC`)
+      .all() as { id: number; name: string; description: string | null }[];
+
+    const getColItems = db.prepare(
+      `SELECT m.tmdb_id, m.media_type
+       FROM collection_items ci
+       JOIN media_items m ON m.id = ci.media_id
+       WHERE ci.collection_id = ?
+       ORDER BY ci.added_at DESC`
+    );
+
+    const payload: BackupPayload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      userStates: stateRows.map((r) => ({
+        tmdbId: Number(r.tmdb_id),
+        mediaType: r.media_type,
+        titleOriginal: r.title_original,
+        status: r.status,
+        progressText: r.progress_text ?? null,
+        personalRating: r.personal_rating ?? null,
+        note: r.note ?? null,
+        updatedAt: r.updated_at,
+      })),
+      collections: colRows.map((col) => {
+        const items = getColItems.all(col.id) as { tmdb_id: number; media_type: 'movie' | 'tv' }[];
+        return {
+          name: col.name,
+          description: col.description ?? null,
+          items: items.map((i) => ({ tmdbId: Number(i.tmdb_id), mediaType: i.media_type })),
+        };
+      }),
+    };
+
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return c.body(JSON.stringify(payload, null, 2), 200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="cinebox-lists-${stamp}.json"`,
+    });
+  });
+
+  app.post('/admin/import-backup', async (c) => {
+    const parsed = backupPayloadSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: '备份文件格式不正确', details: parsed.error.flatten() }, 400);
+    }
+
+    const data = parsed.data;
+    const summary = withTransaction(db, () => {
+      const findMedia = db.prepare(`SELECT id FROM media_items WHERE tmdb_id = ? AND media_type = ?`);
+      const upsertState = db.prepare(
+        `INSERT INTO user_states (media_id, status, progress_text, personal_rating, note, updated_at)
+         VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+         ON CONFLICT(media_id) DO UPDATE SET
+           status = excluded.status,
+           progress_text = excluded.progress_text,
+           personal_rating = excluded.personal_rating,
+           note = excluded.note,
+           updated_at = excluded.updated_at`
+      );
+
+      let restoredStates = 0;
+      let skippedStates = 0;
+      for (const s of data.userStates) {
+        const m = findMedia.get(s.tmdbId, s.mediaType) as { id: number } | undefined;
+        if (!m) {
+          skippedStates++;
+          continue;
+        }
+        upsertState.run(
+          m.id,
+          s.status,
+          s.progressText ?? null,
+          s.personalRating ?? null,
+          s.note ?? null,
+          s.updatedAt ?? null
+        );
+        restoredStates++;
+      }
+
+      const findCol = db.prepare(`SELECT id FROM collections WHERE name = ? LIMIT 1`);
+      const insertCol = db.prepare(`INSERT INTO collections (name, description) VALUES (?, ?)`);
+      const insertColItem = db.prepare(
+        `INSERT OR IGNORE INTO collection_items (collection_id, media_id) VALUES (?, ?)`
+      );
+
+      let restoredCollections = 0;
+      let restoredCollectionItems = 0;
+      for (const col of data.collections) {
+        const existing = findCol.get(col.name) as { id: number } | undefined;
+        let colId: number;
+        if (existing) {
+          colId = existing.id;
+        } else {
+          const ins = insertCol.run(col.name, col.description ?? null);
+          colId = Number(ins.lastInsertRowid);
+          restoredCollections++;
+        }
+        for (const item of col.items) {
+          const m = findMedia.get(item.tmdbId, item.mediaType) as { id: number } | undefined;
+          if (!m) continue;
+          const res = insertColItem.run(colId, m.id);
+          if (Number(res.changes ?? 0) > 0) restoredCollectionItems++;
+        }
+      }
+
+      return { restoredStates, skippedStates, restoredCollections, restoredCollectionItems };
+    });
+
+    return c.json({ ok: true, ...summary });
+  });
+
+  app.get('/admin/backup-db', (c) => {
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `cinebox-snap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.db`
+    );
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    try {
+      db.exec(`VACUUM INTO '${tmpFile.replace(/'/g, "''")}'`);
+      const buf = fs.readFileSync(tmpFile);
+      return c.body(buf, 200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="cinebox-db-${stamp}.db"`,
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    } finally {
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  });
+
+  app.post('/admin/cache-prune', (c) => {
+    const removed = pruneOrphanMediaCache(db, configManager.mediaDir);
+    const cache = getMediaCacheStats(db, configManager.mediaDir);
+    return c.json({ ok: true, ...removed, cache });
+  });
+
+  app.post('/admin/cache-upgrade-hd', async (c) => {
+    const removed = await clearLowResMediaCache(configManager.mediaDir);
+    const cache = getMediaCacheStats(db, configManager.mediaDir);
+    return c.json({ ok: true, ...removed, cache });
+  });
+
+  app.post('/admin/cache-clear', (c) => {
+    const removed = clearAllMediaCache(configManager.mediaDir);
+    const cache = getMediaCacheStats(db, configManager.mediaDir);
+    return c.json({ ok: true, ...removed, cache });
   });
 
   app.post('/admin/seed-demo', async (c) => {

@@ -87,7 +87,7 @@ export function CinemaImage({
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 transition-opacity duration-500 ease-out ${
           isLoaded ? 'opacity-0' : 'opacity-100'
-        } ${blurhash ? '' : 'cinema-shimmer'}`}
+        } ${blurhash || kenBurns ? '' : 'cinema-img-pulse'}`}
       >
         {blurhash && (
           <canvas

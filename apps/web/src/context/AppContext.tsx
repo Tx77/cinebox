@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { MediaCard } from '@cinebox/shared';
+import { api } from '../lib/api';
 
 export type AppLang = 'zh' | 'en';
 
@@ -16,6 +18,7 @@ interface AppContextValue {
   setSearchOpen: (open: boolean) => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  readOnly: boolean;
   trailerItem: {
     item: MediaCard;
     videoKey?: string;
@@ -35,9 +38,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return saved === 'en' ? 'en' : 'zh';
   });
   const [searchOpen, setSearchOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpenState] = useState(false);
   const [trailerItem, setTrailerItem] = useState<AppContextValue['trailerItem']>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const authQuery = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: api.authMe,
+    retry: false,
+  });
+  const readOnly = Boolean(authQuery.data?.readOnly);
+
+  const setSettingsOpen = useCallback(
+    (open: boolean) => {
+      if (readOnly && open) {
+        setSettingsOpenState(false);
+        return;
+      }
+      setSettingsOpenState(open);
+    },
+    [readOnly]
+  );
+
+  useEffect(() => {
+    if (readOnly && settingsOpen) {
+      setSettingsOpenState(false);
+    }
+  }, [readOnly, settingsOpen]);
 
   const setLang = (next: AppLang) => {
     setLangState(next);
@@ -80,6 +107,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSearchOpen,
         settingsOpen,
         setSettingsOpen,
+        readOnly,
         trailerItem,
         openTrailer: (item, videoKey, videoTitle, videoType) =>
           setTrailerItem({

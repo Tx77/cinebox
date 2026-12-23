@@ -166,6 +166,23 @@ export function runMigrations(db: CineboxDb): void {
       created_at          TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS api_usage (
+      provider            TEXT NOT NULL,
+      day_utc             TEXT NOT NULL,
+      request_count       INTEGER NOT NULL DEFAULT 0,
+      blocked_until       TEXT,
+      last_error          TEXT,
+      updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (provider, day_utc)
+    );
+
+    CREATE TABLE IF NOT EXISTS expand_cursors (
+      track_key           TEXT PRIMARY KEY,
+      next_page           INTEGER NOT NULL DEFAULT 1,
+      last_run_at         TEXT,
+      items_added         INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS media_vibe_tags (
       media_id            INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
       tag                 TEXT NOT NULL,
@@ -204,6 +221,11 @@ export function runMigrations(db: CineboxDb): void {
   // Idempotent migration: original networks / production studios JSON array for detail page
   if (!cols.some((c) => c.name === 'studios_json')) {
     db.exec(`ALTER TABLE media_items ADD COLUMN studios_json TEXT NOT NULL DEFAULT '[]';`);
+  }
+
+  // Idempotent migration: timestamp of last external multi-source ratings refresh
+  if (!cols.some((c) => c.name === 'ratings_updated_at')) {
+    db.exec(`ALTER TABLE media_items ADD COLUMN ratings_updated_at TEXT;`);
   }
 
   // Backfill effective_rating for any rows missing or out of sync with individual ratings

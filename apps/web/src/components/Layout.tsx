@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Bookmark, Compass, Grid2x2, Search, Settings2, User, Users } from 'lucide-react';
+import { Bookmark, Compass, Grid2x2, Layers, Search, Settings2, User } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 import { CommandSearch } from './CommandSearch';
@@ -11,19 +11,19 @@ import { SettingsDrawer } from './SettingsDrawer';
 const PC_NAV = [
   { to: '/', labelZh: '首页', labelEn: 'Home', end: true },
   { to: '/catalog', labelZh: '片库', labelEn: 'Catalog' },
-  { to: '/people', labelZh: '影人', labelEn: 'People' },
+  { to: '/discover', labelZh: '专题', labelEn: 'Curated' },
   { to: '/lists', labelZh: '片单', labelEn: 'Lists' },
 ];
 
 const MOBILE_TABS = [
   { to: '/', labelZh: '发现', labelEn: 'Discover', icon: Compass, end: true },
   { to: '/catalog', labelZh: '片库', labelEn: 'Catalog', icon: Grid2x2 },
-  { to: '/people', labelZh: '影人', labelEn: 'People', icon: Users },
+  { to: '/discover', labelZh: '专题', labelEn: 'Curated', icon: Layers },
   { to: '/lists', labelZh: '片单', labelEn: 'Lists', icon: Bookmark },
 ];
 
 export function Layout() {
-  const { lang, toggleLang, setSearchOpen, setSettingsOpen } = useApp();
+  const { lang, toggleLang, setSearchOpen, setSettingsOpen, readOnly } = useApp();
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
 
@@ -41,14 +41,22 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-[#0B0C10] text-zinc-100">
       {/* PC Top Sticky Navbar (strictly NO bottom dock on PC) */}
-      <header
-        className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
-          scrolled
-            ? 'border-b border-white/[0.1] bg-[#0B0C10]/92 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-xl'
-            : 'bg-gradient-to-b from-[#0B0C10]/92 via-[#0B0C10]/50 to-transparent'
-        }`}
-      >
-        <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between px-4 md:px-10">
+      <header className="fixed inset-x-0 top-0 z-50">
+        {/* Top gradient layer (visible at scroll top) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0B0C10]/92 via-[#0B0C10]/50 to-transparent transition-opacity duration-300 ${
+            scrolled ? 'opacity-0' : 'opacity-100'
+          }`}
+        />
+        {/* Scrolled frosted glass layer (fades completely to opacity-0 at top — zero hairline) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 border-b border-white/[0.08] bg-[#0B0C10]/92 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-xl transition-opacity duration-300 ${
+            scrolled ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        <div className="relative mx-auto flex h-16 max-w-[1600px] items-center justify-between px-4 md:px-10">
           <div className="flex items-center gap-8">
             <Link to="/" className="flex items-center gap-2.5 text-white">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#0B0C10]">
@@ -107,15 +115,17 @@ export function Layout() {
               {lang === 'zh' ? '中 / EN' : 'EN / 中'}
             </button>
 
-            <button
-              type="button"
-              aria-label={lang === 'zh' ? '打开控制台' : 'Open Console'}
-              onClick={() => setSettingsOpen(true)}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-zinc-100 transition hover:bg-white/20"
-            >
-              <Settings2 className="h-4 w-4 md:hidden" />
-              <User className="hidden h-4 w-4 md:block" />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                aria-label={lang === 'zh' ? '打开控制台' : 'Open Console'}
+                onClick={() => setSettingsOpen(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-zinc-100 transition hover:bg-white/20"
+              >
+                <Settings2 className="h-4 w-4 md:hidden" />
+                <User className="hidden h-4 w-4 md:block" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -129,6 +139,11 @@ export function Layout() {
         >
           <Outlet />
         </motion.div>
+
+        <footer className="mx-auto mt-10 flex max-w-[1600px] flex-col gap-1 border-t border-white/[0.05] px-4 pt-5 pb-2 text-[11px] text-zinc-600 sm:flex-row sm:items-center sm:justify-between md:px-10">
+          <span>Cinebox · 私人影视资料聚合</span>
+          <span>This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
+        </footer>
       </main>
 
       {/* Mobile Bottom 4-Tab Bar (strictly hidden on PC) */}
@@ -157,7 +172,7 @@ export function Layout() {
 
       <CommandSearch />
       <TrailerModal />
-      <SettingsDrawer />
+      {!readOnly && <SettingsDrawer />}
     </div>
   );
 }

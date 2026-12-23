@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
@@ -11,7 +11,9 @@ import {
   FolderPlus,
   Play,
   Plus,
+  RefreshCw,
   Sparkles,
+  Star,
   Tv,
 } from 'lucide-react';
 import {
@@ -32,12 +34,103 @@ import { CINEMA_EASE, fadeSlideUp, sectionRevealProps, staggerContainer, TAB_SPR
 
 type DetailTab = 'overview' | 'videos' | 'cast' | 'similar' | 'seasons';
 
+function formatVideoTypeLabel(type: string | null, lang: 'zh' | 'en'): string {
+  const t = (type ?? '').toLowerCase();
+  if (lang === 'zh') {
+    if (t === 'trailer') return '官方预告';
+    if (t === 'teaser') return '先导预告';
+    if (t === 'clip') return '正片片段';
+    if (t === 'featurette') return '幕后特辑';
+    if (t === 'behind the scenes') return '花絮';
+    return type || '视频';
+  }
+  if (t === 'behind the scenes') return 'BTS';
+  return type || 'Video';
+}
+
+interface VideoThumbCardProps {
+  title: string;
+  videoType: string | null;
+  language: string | null;
+  youtubeKey: string;
+  isDemo: boolean;
+  fallbackBackdrop: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  lang: 'zh' | 'en';
+  onClick: () => void;
+}
+
+function VideoThumbCard({
+  title,
+  videoType,
+  language,
+  youtubeKey,
+  isDemo,
+  fallbackBackdrop,
+  blurhash,
+  dominantColor,
+  lang,
+  onClick,
+}: VideoThumbCardProps) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const ytThumbUrl = !isDemo && !thumbFailed ? resolveMediaUrl(`/media/yt/${youtubeKey}.webp`) : null;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group relative aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151B] text-left transition hover:border-white/30"
+    >
+      {ytThumbUrl ? (
+        <img
+          src={ytThumbUrl}
+          alt={title}
+          loading="lazy"
+          onError={() => setThumbFailed(true)}
+          className="h-full w-full object-cover opacity-85 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
+        />
+      ) : (
+        fallbackBackdrop && (
+          <CinemaImage
+            src={resolveMediaUrl(fallbackBackdrop)}
+            alt={title}
+            blurhash={blurhash}
+            dominantColor={dominantColor}
+            className="h-full w-full"
+            imgClassName="object-cover opacity-80 transition duration-500 group-hover:scale-105"
+          />
+        )
+      )}
+      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+      <span className="absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white backdrop-blur-sm transition group-hover:scale-110 group-hover:bg-white group-hover:text-black">
+        <Play className="ml-0.5 h-5 w-5 fill-current" />
+      </span>
+      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 p-3.5">
+        <span className="truncate text-sm font-medium text-white">{title}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          {language && (
+            <span className="rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] uppercase text-zinc-300">
+              {language}
+            </span>
+          )}
+          {videoType && (
+            <span className="rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-zinc-200">
+              {formatVideoTypeLabel(videoType, lang)}
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+}
+
 export function DetailPage() {
   const { id } = useParams();
   const mediaId = Number(id);
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { lang, openTrailer, toast } = useApp();
+  const { lang, openTrailer, toast, readOnly } = useApp();
   const updateState = useUpdateMediaState();
 
   const [tab, setTab] = useState<DetailTab>('overview');
@@ -56,6 +149,25 @@ export function DetailPage() {
       toast(lang === 'zh' ? 'AI 精修完成' : 'AI refinement complete');
     },
     onError: (err) => toast(err instanceof Error ? err.message : '精修失败'),
+  });
+
+  const refreshRatingsMutation = useMutation({
+    mutationFn: () => api.refreshMediaRatings(mediaId),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['media', mediaId] });
+      const r = res.result;
+      if (r) {
+        const parts = [
+          r.imdb != null ? `IMDb ${r.imdb.toFixed(1)}` : null,
+          r.rt != null ? `RT ${r.rt}%` : null,
+          r.mc != null ? `MC ${r.mc}` : null,
+        ].filter(Boolean);
+        toast(parts.length > 0 ? `评分已更新：${parts.join(' · ')}` : '已刷新，暂无新评分');
+      } else {
+        toast('评分已刷新');
+      }
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '评分刷新失败'),
   });
 
   const detailQuery = useQuery({
@@ -79,8 +191,29 @@ export function DetailPage() {
   const seasonQuery = useQuery({
     queryKey: ['tv-season', mediaId, selectedSeason],
     queryFn: () => api.getTvSeason(mediaId, selectedSeason),
-    enabled: tab === 'seasons' && detailQuery.data?.mediaType === 'tv',
+    enabled:
+      (tab === 'seasons' || tab === 'overview') &&
+      detailQuery.data?.mediaType === 'tv' &&
+      (detailQuery.data?.seasons.length ?? 0) > 0,
   });
+
+  const refreshSeasonMutation = useMutation({
+    mutationFn: () => api.getTvSeason(mediaId, selectedSeason, true),
+    onSuccess: (data) => {
+      qc.setQueryData(['tv-season', mediaId, selectedSeason], data);
+      toast(lang === 'zh' ? '已刷新本季分集信息' : 'Season refreshed');
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : '刷新失败'),
+  });
+
+  useEffect(() => {
+    const seasons = detailQuery.data?.seasons;
+    if (!seasons || seasons.length === 0) return;
+    if (!seasons.some((s) => s.seasonNumber === selectedSeason)) {
+      const preferred = seasons.find((s) => s.seasonNumber > 0) ?? seasons[0];
+      setSelectedSeason(preferred.seasonNumber);
+    }
+  }, [detailQuery.data?.id, detailQuery.data?.seasons, selectedSeason]);
 
   const toggleColMutation = useMutation({
     mutationFn: async (vars: { colId: number; inCol: boolean }) => {
@@ -100,31 +233,29 @@ export function DetailPage() {
   if (detailQuery.isLoading) {
     return (
       <div className="min-h-screen bg-[#0B0C10]">
-        <section className="relative min-h-[520px] w-full overflow-hidden bg-[#10131A] md:min-h-[600px]">
-          <div className="cinema-shimmer absolute inset-0" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/30 to-[#0B0C10]/55" />
+        <section className="relative min-h-[520px] w-full overflow-hidden bg-gradient-to-b from-[#11141C] via-[#0D0F16] to-[#0B0C10] md:min-h-[600px]">
           <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col justify-end px-4 pb-10 pt-36 md:px-10 md:pb-12 md:pt-44">
             <div className="max-w-2xl space-y-4">
-              <div className="h-3.5 w-48 rounded-full bg-white/10" />
-              <div className="h-10 w-80 max-w-full rounded-xl bg-white/12 md:h-12" />
-              <div className="h-4 w-56 rounded-lg bg-white/8" />
+              <div className="cinema-skeleton h-3.5 w-48 rounded-full" />
+              <div className="cinema-skeleton h-10 w-80 max-w-full rounded-xl md:h-12" />
+              <div className="cinema-skeleton h-4 w-56 rounded-lg" />
               <div className="space-y-2 pt-2">
-                <div className="h-3.5 w-full max-w-lg rounded bg-white/8" />
-                <div className="h-3.5 w-4/5 max-w-md rounded bg-white/8" />
+                <div className="cinema-skeleton h-3.5 w-full max-w-lg rounded" />
+                <div className="cinema-skeleton h-3.5 w-4/5 max-w-md rounded" />
               </div>
               <div className="flex gap-2.5 pt-3">
-                <div className="h-10 w-28 rounded-full bg-white/15" />
-                <div className="h-10 w-24 rounded-full bg-white/10" />
-                <div className="h-10 w-24 rounded-full bg-white/10" />
+                <div className="cinema-skeleton h-10 w-28 rounded-full" />
+                <div className="cinema-skeleton h-10 w-24 rounded-full" />
+                <div className="cinema-skeleton h-10 w-24 rounded-full" />
               </div>
             </div>
           </div>
         </section>
         <div className="mx-auto max-w-[1600px] px-4 pt-6 md:px-10">
           <div className="flex gap-7 border-b border-white/[0.08] pb-3.5">
-            <div className="h-4 w-12 rounded bg-white/10" />
-            <div className="h-4 w-16 rounded bg-white/8" />
-            <div className="h-4 w-14 rounded bg-white/8" />
+            <div className="cinema-skeleton h-4 w-12 rounded" />
+            <div className="cinema-skeleton h-4 w-16 rounded" />
+            <div className="cinema-skeleton h-4 w-14 rounded" />
           </div>
         </div>
       </div>
@@ -292,8 +423,21 @@ export function DetailPage() {
               )}
             </motion.div>
 
-            <motion.div variants={fadeSlideUp(18, 0.45)}>
-              <RatingsRow ratings={item.ratings} className="mt-3 text-xs md:text-[13px]" />
+            <motion.div variants={fadeSlideUp(18, 0.45)} className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <RatingsRow ratings={item.ratings} className="text-xs md:text-[13px]" />
+              {!readOnly &&
+                !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
+                (configQuery.data?.ratings?.hasOmdbApiKey || configQuery.data?.ratings?.hasMdblistApiKey) && (
+                  <button
+                    type="button"
+                    disabled={refreshRatingsMutation.isPending}
+                    onClick={() => refreshRatingsMutation.mutate()}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-200 transition hover:bg-white/[0.14] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshRatingsMutation.isPending ? 'animate-spin' : ''}`} />
+                    {refreshRatingsMutation.isPending ? '刷新中...' : '刷新评分'}
+                  </button>
+                )}
             </motion.div>
 
             <motion.div variants={fadeSlideUp(20, 0.48)}>
@@ -323,7 +467,7 @@ export function DetailPage() {
                       )}
                     </>
                   )}
-                  {configQuery.data?.ai.enabled && (
+                  {!readOnly && configQuery.data?.ai.enabled && (
                     <button
                       type="button"
                       disabled={refineMutation.isPending}
@@ -364,94 +508,98 @@ export function DetailPage() {
                 {lang === 'zh' ? '播放预告' : 'Play Trailer'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => toggleStatus('watchlist')}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                  currentStatus === 'watchlist'
-                    ? 'border-white/50 bg-white/20 text-white'
-                    : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                }`}
-              >
-                {currentStatus === 'watchlist' ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                {lang === 'zh' ? '想看' : 'Watchlist'}
-              </button>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggleStatus('watchlist')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                      currentStatus === 'watchlist'
+                        ? 'border-white/50 bg-white/20 text-white'
+                        : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                    }`}
+                  >
+                    {currentStatus === 'watchlist' ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                    {lang === 'zh' ? '想看' : 'Watchlist'}
+                  </button>
 
-              {item.mediaType === 'tv' && (
-                <button
-                  type="button"
-                  onClick={() => toggleStatus('watching')}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                    currentStatus === 'watching'
-                      ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
-                      : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                  }`}
-                >
-                  <Tv className="h-4 w-4" />
-                  {lang === 'zh' ? '在追' : 'Watching'}
-                </button>
-              )}
+                  {item.mediaType === 'tv' && (
+                    <button
+                      type="button"
+                      onClick={() => toggleStatus('watching')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                        currentStatus === 'watching'
+                          ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
+                          : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                      }`}
+                    >
+                      <Tv className="h-4 w-4" />
+                      {lang === 'zh' ? '在追' : 'Watching'}
+                    </button>
+                  )}
 
-              <button
-                type="button"
-                onClick={() => toggleStatus('watched')}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                  currentStatus === 'watched'
-                    ? 'border-emerald-300/60 bg-emerald-400/20 text-emerald-100'
-                    : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                }`}
-              >
-                <Check className="h-4 w-4" />
-                {lang === 'zh' ? '已看' : 'Watched'}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleStatus('watched')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                      currentStatus === 'watched'
+                        ? 'border-emerald-300/60 bg-emerald-400/20 text-emerald-100'
+                        : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                    }`}
+                  >
+                    <Check className="h-4 w-4" />
+                    {lang === 'zh' ? '已看' : 'Watched'}
+                  </button>
 
-              <button
-                type="button"
-                title={lang === 'zh' ? '跳过' : 'Skip'}
-                onClick={() => toggleStatus('skipped')}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
-                  currentStatus === 'skipped'
-                    ? 'border-zinc-400 bg-zinc-700 text-white'
-                    : 'border-white/15 bg-white/[0.05] text-zinc-300 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <EyeOff className="h-4 w-4" />
-              </button>
+                  <button
+                    type="button"
+                    title={lang === 'zh' ? '跳过' : 'Skip'}
+                    onClick={() => toggleStatus('skipped')}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                      currentStatus === 'skipped'
+                        ? 'border-zinc-400 bg-zinc-700 text-white'
+                        : 'border-white/15 bg-white/[0.05] text-zinc-300 hover:bg-white/15 hover:text-white'
+                    }`}
+                  >
+                    <EyeOff className="h-4 w-4" />
+                  </button>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  title={lang === 'zh' ? '加入合集' : 'Add to Collection'}
-                  onClick={() => setColMenuOpen((v) => !v)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                >
-                  <FolderPlus className="h-4 w-4" />
-                </button>
-                {colMenuOpen && (
-                  <div className="glass-panel absolute left-0 top-12 z-30 w-52 rounded-2xl border border-white/15 p-2 shadow-2xl">
-                    <div className="px-2.5 py-1 text-[11px] text-zinc-400">
-                      {lang === 'zh' ? '加入自定义合集' : 'Collections'}
-                    </div>
-                    {collectionsQuery.data?.length === 0 && (
-                      <div className="px-2.5 py-2 text-xs text-zinc-500">请先在「片单」创建合集</div>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      title={lang === 'zh' ? '加入合集' : 'Add to Collection'}
+                      onClick={() => setColMenuOpen((v) => !v)}
+                      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                    >
+                      <FolderPlus className="h-4 w-4" />
+                    </button>
+                    {colMenuOpen && (
+                      <div className="glass-panel absolute left-0 top-12 z-30 w-52 rounded-2xl border border-white/15 p-2 shadow-2xl">
+                        <div className="px-2.5 py-1 text-[11px] text-zinc-400">
+                          {lang === 'zh' ? '加入自定义合集' : 'Collections'}
+                        </div>
+                        {collectionsQuery.data?.length === 0 && (
+                          <div className="px-2.5 py-2 text-xs text-zinc-500">请先在「片单」创建合集</div>
+                        )}
+                        {collectionsQuery.data?.map((col) => {
+                          const inCol = item.collectionIds.includes(col.id);
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              onClick={() => toggleColMutation.mutate({ colId: col.id, inCol })}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs text-zinc-100 hover:bg-white/10"
+                            >
+                              <span className="truncate">{col.name}</span>
+                              {inCol && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                    {collectionsQuery.data?.map((col) => {
-                      const inCol = item.collectionIds.includes(col.id);
-                      return (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => toggleColMutation.mutate({ colId: col.id, inCol })}
-                          className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs text-zinc-100 hover:bg-white/10"
-                        >
-                          <span className="truncate">{col.name}</span>
-                          {inCol && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                        </button>
-                      );
-                    })}
                   </div>
-                )}
-              </div>
+                </>
+              )}
 
               <button
                 type="button"
@@ -536,43 +684,189 @@ export function DetailPage() {
           transition={{ duration: 0.26, ease: CINEMA_EASE }}
           className="space-y-12 py-8"
         >
-          {/* Overview shows trailers + cast + similar + quick personal note */}
+          {/* TV Episodes (shown at top of overview for TV shows, and full list in seasons tab) */}
+          {(tab === 'overview' || tab === 'seasons') && item.mediaType === 'tv' && item.seasons.length > 0 && (() => {
+            const allEpisodes = seasonQuery.data?.episodes ?? [];
+            const visibleEpisodes = tab === 'overview' ? allEpisodes.slice(0, 6) : allEpisodes;
+            return (
+              <motion.section {...sectionRevealProps}>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="text-lg font-semibold text-white">
+                      {lang === 'zh' ? '分季选集' : 'Episodes'}
+                    </h2>
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.seasons.map((s) => (
+                        <button
+                          key={s.seasonNumber}
+                          type="button"
+                          onClick={() => setSelectedSeason(s.seasonNumber)}
+                          className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                            selectedSeason === s.seasonNumber
+                              ? 'border-white/60 bg-white text-black'
+                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {s.name} ({s.episodeCount})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={refreshSeasonMutation.isPending}
+                        onClick={() => refreshSeasonMutation.mutate()}
+                        className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-3 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${refreshSeasonMutation.isPending ? 'animate-spin' : ''}`} />
+                        {refreshSeasonMutation.isPending ? '刷新中...' : '刷新本季'}
+                      </button>
+                    )}
+                    {tab === 'overview' && allEpisodes.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('seasons')}
+                        className="text-xs text-zinc-400 transition hover:text-white"
+                      >
+                        {lang === 'zh' ? `查看全部 ${allEpisodes.length} 集 →` : `All ${allEpisodes.length} →`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {seasonQuery.isLoading ? (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-[#13151B] p-3 sm:flex-row">
+                        <div className="cinema-skeleton aspect-video w-full shrink-0 rounded-lg sm:w-48" />
+                        <div className="flex flex-1 flex-col justify-center gap-2.5 py-1">
+                          <div className="cinema-skeleton h-4 w-2/3 rounded-md" />
+                          <div className="cinema-skeleton h-3 w-full rounded" />
+                          <div className="cinema-skeleton h-3 w-4/5 rounded" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {visibleEpisodes.map((ep) => {
+                      const epCode = `E${String(ep.episodeNumber).padStart(2, '0')}`;
+                      const progressTag = `看到 S${String(selectedSeason).padStart(2, '0')}${epCode}`;
+                      const isCurrent = item.userState?.progressText === progressTag;
+                      const stillSrc = resolveMediaUrl(ep.stillUrl || item.backdropUrl);
+                      return (
+                        <div
+                          key={ep.episodeNumber}
+                          className="group flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-[#13151B] p-3 transition hover:border-white/20 sm:flex-row"
+                        >
+                          <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-lg bg-zinc-900 sm:w-48">
+                            {stillSrc && (
+                              <CinemaImage
+                                src={stillSrc}
+                                alt={`${epCode} ${ep.name}`}
+                                blurhash={item.blurhash}
+                                dominantColor={item.dominantColor}
+                                className="h-full w-full"
+                                imgClassName="object-cover transition duration-500 group-hover:scale-105"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                            <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+                              {epCode}
+                            </span>
+                            {ep.runtime && (
+                              <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-zinc-200 tabular-nums">
+                                {ep.runtime} 分钟
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="truncate text-sm font-medium text-white tabular-nums">
+                                  {epCode} · {ep.name}
+                                </span>
+                                {ep.voteAverage != null && ep.voteAverage > 0 && (
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-amber-300 tabular-nums">
+                                    <Star className="h-3 w-3 fill-current" />
+                                    {ep.voteAverage.toFixed(1)}
+                                  </span>
+                                )}
+                              </div>
+                              {ep.airDate && (
+                                <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums">{ep.airDate}</div>
+                              )}
+                              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-400 sm:line-clamp-3">
+                                {ep.overview || (lang === 'zh' ? '暂无单集简介' : 'No episode overview available')}
+                              </p>
+                            </div>
+
+                            {!readOnly && (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateState.mutate({
+                                      mediaId: item.id,
+                                      status: 'watching',
+                                      progressText: progressTag,
+                                    })
+                                  }
+                                  className={`rounded-full border px-3 py-1 text-[11px] transition ${
+                                    isCurrent
+                                      ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
+                                      : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {isCurrent ? '当前看到这里' : '看到这集'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </motion.section>
+            );
+          })()}
+
+          {/* Overview shows up to 3 curated trailers; Trailers tab shows all */}
           {(tab === 'overview' || tab === 'videos') && item.videos.length > 0 && (
             <motion.section {...sectionRevealProps}>
-              <h2 className="mb-4 text-lg font-semibold text-white">
-                {lang === 'zh' ? '预告与特辑' : 'Trailers & Featurettes'}
-              </h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {item.videos.map((v) => (
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-white">
+                  {lang === 'zh' ? '预告与特辑' : 'Trailers & Featurettes'}
+                </h2>
+                {tab === 'overview' && item.videos.length > 3 && (
                   <button
-                    key={v.id}
                     type="button"
-                    onClick={() => openTrailer(item, v.youtubeKey, v.title, v.videoType)}
-                    className="group relative aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151B] text-left transition hover:border-white/30"
+                    onClick={() => setTab('videos')}
+                    className="text-xs text-zinc-400 transition hover:text-white"
                   >
-                    {item.backdropUrl && (
-                      <CinemaImage
-                        src={resolveMediaUrl(item.backdropUrl)}
-                        alt={v.title}
-                        blurhash={item.blurhash}
-                        dominantColor={item.dominantColor}
-                        className="h-full w-full"
-                        imgClassName="object-cover opacity-80 transition duration-500 group-hover:scale-105"
-                      />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-                    <span className="absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white backdrop-blur-sm transition group-hover:scale-110 group-hover:bg-white group-hover:text-black">
-                      <Play className="ml-0.5 h-5 w-5 fill-current" />
-                    </span>
-                    <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 p-3.5">
-                      <span className="truncate text-sm font-medium text-white">{v.title}</span>
-                      {v.videoType && (
-                        <span className="shrink-0 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-zinc-300">
-                          {v.videoType}
-                        </span>
-                      )}
-                    </div>
+                    {lang === 'zh' ? `全部 ${item.videos.length} 个 →` : `All ${item.videos.length} →`}
                   </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {(tab === 'overview' ? item.videos.slice(0, 3) : item.videos).map((v) => (
+                  <VideoThumbCard
+                    key={v.id}
+                    title={v.title}
+                    videoType={v.videoType}
+                    language={v.language}
+                    youtubeKey={v.youtubeKey}
+                    isDemo={item.tmdbId >= 910001 && item.tmdbId <= 910099}
+                    fallbackBackdrop={item.backdropUrl}
+                    blurhash={item.blurhash}
+                    dominantColor={item.dominantColor}
+                    lang={lang}
+                    onClick={() => openTrailer(item, v.youtubeKey, v.title, v.videoType)}
+                  />
                 ))}
               </div>
             </motion.section>
@@ -615,7 +909,7 @@ export function DetailPage() {
           )}
 
           {/* Lightweight Personal Rating & Note Box */}
-          {tab === 'overview' && (
+          {tab === 'overview' && (!readOnly ? (
             <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl border border-white/[0.08] bg-[#13151B] p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white">
@@ -686,61 +980,23 @@ export function DetailPage() {
                 {lang === 'zh' ? '保存记录' : 'Save Note'}
               </button>
             </motion.section>
-          )}
-
-          {tab === 'seasons' && item.mediaType === 'tv' && (
-            <section>
-              <div className="mb-4 flex flex-wrap gap-2">
-                {item.seasons.map((s) => (
-                  <button
-                    key={s.seasonNumber}
-                    type="button"
-                    onClick={() => setSelectedSeason(s.seasonNumber)}
-                    className={`rounded-full border px-4 py-1.5 text-xs font-medium transition ${
-                      selectedSeason === s.seasonNumber
-                        ? 'border-white/60 bg-white text-black'
-                        : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {s.name} ({s.episodeCount})
-                  </button>
-                ))}
+          ) : (item.userState?.personalRating || item.userState?.note) ? (
+            <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl border border-white/[0.08] bg-[#13151B] p-5">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white">
+                  {lang === 'zh' ? '站长评分与短评' : 'Curator Rating & Note'}
+                </h2>
+                {item.userState?.personalRating && (
+                  <span className="text-xs font-semibold text-amber-300 tabular-nums">
+                    ★ {item.userState.personalRating} / 10
+                  </span>
+                )}
               </div>
-
-              <div className="space-y-2.5">
-                {seasonQuery.isLoading && <div className="text-xs text-zinc-400">加载分集信息...</div>}
-                {seasonQuery.data?.episodes.map((ep) => (
-                  <div
-                    key={ep.episodeNumber}
-                    className="flex flex-col gap-2 rounded-xl border border-white/[0.06] bg-[#13151B] p-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-white tabular-nums">
-                        E{String(ep.episodeNumber).padStart(2, '0')} · {ep.name}
-                      </div>
-                      {ep.overview && <p className="mt-1 text-xs text-zinc-400">{ep.overview}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const tag = `看到 S${String(selectedSeason).padStart(2, '0')}E${String(
-                          ep.episodeNumber
-                        ).padStart(2, '0')}`;
-                        updateState.mutate({
-                          mediaId: item.id,
-                          status: 'watching',
-                          progressText: tag,
-                        });
-                      }}
-                      className="shrink-0 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs text-zinc-200 hover:bg-white/15"
-                    >
-                      标为已看到此集
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+              {item.userState?.note && (
+                <p className="text-xs leading-relaxed text-zinc-300">{item.userState.note}</p>
+              )}
+            </motion.section>
+          ) : null)}
 
           {(tab === 'overview' || tab === 'similar') && item.similar.length > 0 && (
             <motion.section {...sectionRevealProps}>

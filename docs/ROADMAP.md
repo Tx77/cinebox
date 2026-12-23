@@ -16,10 +16,21 @@
 - [x] 视觉与数据打磨：统一 `CinemaImage` BlurHash 交叉淡入 + `kenBurns` 落位（修复 Tailwind v4 `.relative` 覆盖 `.absolute`）、空间位移入场动效、预告弹窗多源切换、SQLite 大容量覆盖索引与片库分页、三层 `ProviderBadge`（`HBO Max` 全称）+ 详情页出品方/首播台双维度回填
 
 ## Phase 3：多端打磨与原生壳
-- [ ] 完善 Web PWA（Manifest + iOS 图标 + 局域网 HTTPS 指引）
+- [x] 完善 Web PWA（`manifest.webmanifest`、暗黑影院多尺寸图标、`apple-touch-icon`、生产环境轻量离线兜底 Service Worker、桌面安装引导与 TMDB 合规声明）
+- [x] PC 本地一键桌面启动（`Start-Cinebox.bat` / `Stop-Cinebox.bat` + Edge/Chrome `--app` 独立窗口 + Vite `manualChunks` 分包 + `docs/LOCAL_GUIDE.md`）
 - [ ] Capacitor Android APK（Haptics 微震反馈对接年份尺与长按菜单、系统返回键、扫码绑定后端地址、明文 HTTP 安全配置）
 - [ ] 按需补 PC 轻量托盘壳或 Docker Compose 一键部署腾讯云
 
-## Phase 4：多源评分增强
-- [ ] 按需接入 MDBList / OMDb API（IMDb / RT / Metacritic / Letterboxd 评分）
+## Phase 4：多源评分增强、限流防封与数据备份（OMDb / MDBList 已完成）
+- [x] 按需接入 MDBList / OMDb API（IMDb / RT / Metacritic 评分），支持详情页单部刷新、入库后低优先级队列异步补全与批量补全
+- [x] 全局 API 防封保护：持久化 `api_usage` 每日配额账本、串行最小间隔节流、429 `Retry-After` 退避熔断冷静期、雪球扩充日上限、同步最小间隔与新鲜度跳过
+- [x] 数据备份与缓存治理：导出/导入个人片单 JSON、SQLite `VACUUM INTO` 一致性快照下载、孤立 WebP 媒体缓存统计与一键清理
 - [ ] 可选低频豆瓣 ID / 评分缓存层（严禁放入主同步链路）
+
+## Phase 5：公网只读展示、安全扩库与「专题」策展改版（已完成）
+- [x] `READ_ONLY_MODE` 只读展示模式：环境变量驱动，后端强制拦截所有写操作与 `/api/admin/*`、`/api/tmdb/*`（403）并脱敏配置，前端隐藏控制台、入库、标记与编辑入口
+- [x] 两阶段安全扩库策略：12 条精选赛道（`balanced` / `latest_first` / `classics_first`），建库期默认 `180 部/天`、达到目标库容上限（默认 `3,000 部`）自动停止历史扩库仅保留每日追新；支持开机代理就绪重试
+- [x] 第三 Tab 改版为「专题」策展中心（`/discover`）：焦点轮播、主题策展、王牌厂牌与出品方（`studio` 精确筛选）、大师导演志、影史年代巡礼、高产银幕面孔；升级影人详情页沉浸剧照头图与角色筛选，提供 `scripts/warm-people-bios.mjs` 批量补全简介
+- [x] 运维脚本：新增 `scripts/warm-media-cache.mjs` 与默认纯 DB 轻量的 `scripts/sync-to-server.mjs`（支持按需 `--with-media` / `--with-app`），默认关闭自动推云
+- [ ] 后续专题深化探索（详见 `docs/CURATED_IDEAS.md`）：展示型编年史时间轴、算法驱动动态轮换专题与多形态沉浸式专题详情页
+- [ ] 绑定正式域名与 Caddy 自动 HTTPS 上线（新会话推进）

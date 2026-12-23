@@ -20,7 +20,7 @@ export function MediaCardLandscape({
   showEpisodeBadge = false,
   className = '',
 }: MediaCardLandscapeProps) {
-  const { lang, openTrailer } = useApp();
+  const { lang, openTrailer, readOnly } = useApp();
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
   const { primary } = getDisplayTitles(item, lang);
@@ -39,7 +39,7 @@ export function MediaCardLandscape({
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-xl border border-white/[0.07] bg-[#13151B] transition-all duration-300 hover:z-10 hover:scale-[1.03] hover:border-white/30 hover:shadow-[0_18px_45px_rgba(0,0,0,0.65)] ${className}`}
+      className={`group relative overflow-hidden rounded-xl bg-[#13151B] ring-1 ring-inset ring-white/[0.07] transform-gpu transition-[transform,box-shadow] duration-300 ease-out hover:z-10 hover:scale-[1.03] hover:ring-white/25 hover:shadow-[0_18px_45px_rgba(0,0,0,0.65)] ${className}`}
       onMouseEnter={prefetch}
     >
       <Link to={`/media/${item.id}`} className="block">
@@ -95,25 +95,27 @@ export function MediaCardLandscape({
                     <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  aria-label={inList ? '移除想看' : '加入想看'}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    updateState.mutate({
-                      mediaId: item.id,
-                      status: inList ? null : 'watchlist',
-                    });
-                  }}
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
-                    inList
-                      ? 'border-white/50 bg-white/20 text-white'
-                      : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
-                  }`}
-                >
-                  {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    aria-label={inList ? '移除想看' : '加入想看'}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      updateState.mutate({
+                        mediaId: item.id,
+                        status: inList ? null : 'watchlist',
+                      });
+                    }}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
+                      inList
+                        ? 'border-white/50 bg-white/20 text-white'
+                        : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
+                    }`}
+                  >
+                    {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  </button>
+                )}
               </div>
               {score && (
                 <span className="rounded-md border border-white/15 bg-black/55 px-2 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums">

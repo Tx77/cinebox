@@ -1,17 +1,32 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, User } from 'lucide-react';
+import { motion } from 'motion/react';
+import { ArrowLeft, Calendar, MapPin, RefreshCw, Star, User } from 'lucide-react';
+import { getPrimaryScore } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { MediaCardPoster } from '../components/MediaCardPoster';
+import { CinemaImage } from '../components/CinemaImage';
+import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
+
+const ROLE_LABELS: Record<string, { zh: string; en: string }> = {
+  all: { zh: '全部作品', en: 'All' },
+  director: { zh: '执导', en: 'Directed' },
+  writer: { zh: '编剧', en: 'Written' },
+  cast: { zh: '参演', en: 'Acted' },
+  cinematography: { zh: '摄影', en: 'Cinematography' },
+};
 
 export function PersonDetailPage() {
   const { id } = useParams();
   const personId = Number(id);
-  const { lang, toast } = useApp();
+  const navigate = useNavigate();
+  const { lang, toast, readOnly } = useApp();
   const qc = useQueryClient();
   const [onlyUnwatched, setOnlyUnwatched] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [bioExpanded, setBioExpanded] = useState(false);
 
   const personQuery = useQuery({
     queryKey: ['person', personId],
@@ -31,97 +46,248 @@ export function PersonDetailPage() {
 
   const person = personQuery.data;
   if (personQuery.isLoading) {
-    return <div className="min-h-screen bg-[#0B0C10]" />;
+    return (
+      <div className="min-h-screen bg-[#0B0C10]">
+        <div className="h-[440px] w-full animate-pulse bg-zinc-900/60" />
+      </div>
+    );
   }
   if (!person) {
     return <div className="pt-28 text-center text-sm text-zinc-400">未找到该影人</div>;
   }
 
-  const works = onlyUnwatched
-    ? person.works.filter((w) => w.userState?.status !== 'watched')
-    : person.works;
+  const heroWork = person.works.find((w) => Boolean(w.backdropUrl)) ?? person.works[0] ?? null;
+  const scores = person.works
+    .map((w) => Number(getPrimaryScore(w)?.value))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const avgRating = scores.length > 0 ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : null;
+
+  const availableRoles = [...new Set(person.works.flatMap((w) => w.roles))];
+  const filteredWorks = person.works.filter((w) => {
+    if (roleFilter !== 'all' && !w.roles.includes(roleFilter)) return false;
+    if (!readOnly && onlyUnwatched && w.userState?.status === 'watched') return false;
+    return true;
+  });
+
   const pct =
     person.stats.totalWorks > 0
       ? Math.round((person.stats.watchedWorks / person.stats.totalWorks) * 100)
       : 0;
 
+  const bio = person.biography?.trim() || '';
+  const showBioToggle = bio.length > 180;
+
   return (
-    <div className="mx-auto max-w-[1600px] px-4 pt-20 md:px-10 md:pt-24">
-      <section className="flex flex-col gap-6 rounded-3xl border border-white/[0.08] bg-[#13151B]/70 p-6 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 md:w-36">
-            {person.profileUrl ? (
-              <img
-                src={resolveMediaUrl(person.profileUrl) ?? ''}
-                alt={person.nameZh || person.nameOriginal}
-                className="h-full w-full object-cover object-top"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                <User className="h-10 w-10" />
-              </div>
-            )}
+    <div className="min-h-screen bg-[#0B0C10]">
+      {/* Full-bleed immersive backdrop hero */}
+      <section className="relative min-h-[420px] w-full overflow-hidden md:min-h-[480px]">
+        {heroWork?.backdropUrl && (
+          <div className="absolute inset-0">
+            <CinemaImage
+              src={resolveMediaUrl(heroWork.backdropUrl)}
+              alt={person.nameZh || person.nameOriginal}
+              blurhash={heroWork.blurhash}
+              dominantColor={heroWork.dominantColor}
+              priority
+              kenBurns
+              className="h-full w-full"
+              imgClassName="object-cover opacity-70"
+            />
           </div>
-          <div className="max-w-xl">
-            <h1 className="text-2xl font-bold text-white md:text-3xl">
-              {person.nameZh || person.nameOriginal}
-            </h1>
-            <p className="mt-1 text-sm text-zinc-400">
-              {person.nameOriginal}
-              {person.knownForRole ? ` · ${person.knownForRole}` : ''}
-              {person.placeOfBirth ? ` · ${person.placeOfBirth}` : ''}
-            </p>
-            {person.biography && (
-              <p className="mt-3 line-clamp-3 text-xs leading-relaxed text-zinc-300">
-                {person.biography}
-              </p>
-            )}
-            <div className="mt-4 max-w-xs">
-              <div className="mb-1 flex items-center justify-between text-xs text-zinc-300 tabular-nums">
+        )}
+        <div
+          className="absolute inset-0 opacity-40"
+          style={{
+            background: `radial-gradient(circle at 20% 45%, ${heroWork?.dominantColor || '#1e293b'}, transparent 62%)`,
+          }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#0B0C10]/96 via-[#0B0C10]/78 to-[#0B0C10]/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/30 to-[#0B0C10]/55" />
+
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          aria-label="Back"
+          className="absolute left-4 top-18 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur-sm md:hidden"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+
+        <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col gap-6 px-4 pb-10 pt-28 md:flex-row md:items-end md:justify-between md:px-10 md:pb-12 md:pt-36">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
+            <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-2xl md:w-40">
+              {person.profileUrl ? (
+                <CinemaImage
+                  src={resolveMediaUrl(person.profileUrl)}
+                  alt={person.nameZh || person.nameOriginal}
+                  className="h-full w-full"
+                  imgClassName="object-cover object-top"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                  <User className="h-10 w-10" />
+                </div>
+              )}
+            </div>
+
+            <div className="max-w-2xl">
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+                {person.knownForRole && (
+                  <span className="rounded-full bg-white/12 px-3 py-0.5 font-medium text-white ring-1 ring-white/20">
+                    {ROLE_LABELS[person.knownForRole]?.[lang] ?? person.knownForRole}
+                  </span>
+                )}
+                {person.birthday && (
+                  <span className="inline-flex items-center gap-1 text-zinc-300 tabular-nums">
+                    <Calendar className="h-3 w-3 text-zinc-400" />
+                    {person.birthday}
+                  </span>
+                )}
+                {person.placeOfBirth && (
+                  <span className="inline-flex items-center gap-1 text-zinc-300">
+                    <MapPin className="h-3 w-3 text-zinc-400" />
+                    {person.placeOfBirth}
+                  </span>
+                )}
+              </div>
+
+              <h1 className="text-3xl font-bold tracking-tight text-white md:text-5xl">
+                {person.nameZh || person.nameOriginal}
+              </h1>
+              {person.nameZh && person.nameOriginal && person.nameZh !== person.nameOriginal && (
+                <p className="mt-1 text-sm uppercase tracking-[0.16em] text-zinc-300/80 md:text-base">
+                  {person.nameOriginal}
+                </p>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-zinc-300 tabular-nums">
                 <span>
-                  已看 {person.stats.watchedWorks} / {person.stats.totalWorks} 部作品
+                  {lang === 'zh'
+                    ? `收录 ${person.stats.totalWorks} 部作品`
+                    : `${person.stats.totalWorks} titles`}
                 </span>
-                <span>{pct}%</span>
+                {avgRating && (
+                  <>
+                    <span className="text-zinc-500">·</span>
+                    <span className="inline-flex items-center gap-1 text-zinc-100">
+                      <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
+                      {lang === 'zh' ? `均分 ${avgRating}` : `Avg ${avgRating}`}
+                    </span>
+                  </>
+                )}
               </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full bg-white transition-all" style={{ width: `${pct}%` }} />
-              </div>
+
+              {bio && (
+                <div className="mt-3.5 max-w-2xl">
+                  <p
+                    className={`text-xs leading-relaxed text-zinc-200/90 md:text-sm ${
+                      !bioExpanded ? 'line-clamp-3' : ''
+                    }`}
+                  >
+                    {bio}
+                  </p>
+                  {showBioToggle && (
+                    <button
+                      type="button"
+                      onClick={() => setBioExpanded((v) => !v)}
+                      className="mt-1 text-xs text-zinc-400 underline decoration-white/25 underline-offset-4 transition hover:text-white"
+                    >
+                      {bioExpanded ? (lang === 'zh' ? '收起简介' : 'Show less') : (lang === 'zh' ? '展开完整简介' : 'Read more')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!readOnly && (
+                <div className="mt-4 max-w-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs text-zinc-300 tabular-nums">
+                    <span>
+                      已看 {person.stats.watchedWorks} / {person.stats.totalWorks} 部作品
+                    </span>
+                    <span>{pct}%</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full bg-white transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        </div>
 
-        <button
-          type="button"
-          disabled={syncMutation.isPending}
-          onClick={() => syncMutation.mutate()}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-white hover:text-black disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
-          {lang === 'zh' ? '一键同步代表作' : 'Sync Filmography'}
-        </button>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={syncMutation.isPending}
+              onClick={() => syncMutation.mutate()}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
+              {lang === 'zh' ? '一键同步代表作' : 'Sync Filmography'}
+            </button>
+          )}
+        </div>
       </section>
 
-      <div className="mt-7 flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-white">
-          {lang === 'zh' ? '本地收录作品' : 'Library Works'}
-        </h2>
-        <button
-          type="button"
-          onClick={() => setOnlyUnwatched((v) => !v)}
-          className={`rounded-full border px-3.5 py-1.5 text-xs transition ${
-            onlyUnwatched
-              ? 'border-white/50 bg-white/15 text-white'
-              : 'border-white/12 bg-white/[0.04] text-zinc-300'
-          }`}
-        >
-          {lang === 'zh' ? '仅看未看' : 'Unwatched Only'}
-        </button>
-      </div>
+      {/* Filmography */}
+      <div className="mx-auto max-w-[1600px] px-4 pt-6 md:px-10">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {availableRoles.length > 1 ? (
+              ['all', ...availableRoles].map((r) => {
+                const active = roleFilter === r;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRoleFilter(r)}
+                    className={`relative rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                      active ? 'text-black' : 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="person-role-pill"
+                        transition={TAB_SPRING}
+                        className="absolute inset-0 rounded-full bg-white"
+                      />
+                    )}
+                    <span className="relative z-10">{ROLE_LABELS[r]?.[lang] ?? r}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <h2 className="text-lg font-semibold text-white">
+                {lang === 'zh' ? '本地收录作品' : 'Library Works'}
+              </h2>
+            )}
+          </div>
 
-      <div className="mt-5 grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4">
-        {works.map((w) => (
-          <MediaCardPoster key={w.id} item={w} showStatusDot />
-        ))}
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setOnlyUnwatched((v) => !v)}
+              className={`rounded-full border px-3.5 py-1.5 text-xs transition ${
+                onlyUnwatched
+                  ? 'border-white/50 bg-white/15 text-white'
+                  : 'border-white/12 bg-white/[0.04] text-zinc-300'
+              }`}
+            >
+              {lang === 'zh' ? '仅看未看' : 'Unwatched Only'}
+            </button>
+          )}
+        </div>
+
+        <motion.div
+          key={roleFilter}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, ease: CINEMA_EASE }}
+          className="mt-5 grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4"
+        >
+          {filteredWorks.map((w) => (
+            <MediaCardPoster key={w.id} item={w} showStatusDot />
+          ))}
+        </motion.div>
       </div>
     </div>
   );

@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { Drawer } from 'vaul';
-import { Check, Copy, EyeOff, Play, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Copy, EyeOff, Loader2, Play, SlidersHorizontal, X } from 'lucide-react';
 import {
   GENRE_DEFS,
   PROVIDER_DEFS,
@@ -29,7 +29,7 @@ interface CatalogPageProps {
 const FEATURED_GENRES = GENRE_DEFS.slice(0, 10);
 
 export function CatalogPage({ presetType }: CatalogPageProps) {
-  const { lang, openTrailer, toast } = useApp();
+  const { lang, openTrailer, toast, readOnly } = useApp();
   const updateState = useUpdateMediaState();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -43,6 +43,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   const [region, setRegion] = useState(searchParams.get('region') || 'all');
   const [yearStop, setYearStop] = useState(searchParams.get('yearStop') || 'all');
   const [provider, setProvider] = useState(searchParams.get('provider') || 'all');
+  const [studio, setStudio] = useState(searchParams.get('studio') || '');
   const [vibe, setVibe] = useState(searchParams.get('vibe') || '');
   const [sort, setSort] = useState<'rating' | 'year' | 'popularity' | 'recent'>(
     (searchParams.get('sort') as any) || 'rating'
@@ -65,15 +66,16 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
     if (region !== 'all') next.set('region', region);
     if (yearStop !== 'all') next.set('yearStop', yearStop);
     if (provider !== 'all') next.set('provider', provider);
+    if (studio) next.set('studio', studio);
     if (vibe) next.set('vibe', vibe);
     if (sort !== 'rating') next.set('sort', sort);
     if (minRating > 0) next.set('minRating', String(minRating));
     if (hideWatched) next.set('hideWatched', 'true');
     setSearchParams(next, { replace: true });
-  }, [section, type, genre, region, yearStop, provider, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
+  }, [section, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
 
   const catalogQuery = useInfiniteQuery({
-    queryKey: ['catalog', section, type, genre, region, yearStop, provider, vibe, sort, minRating, hideWatched],
+    queryKey: ['catalog', section, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched],
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
       api.getCatalog({
@@ -83,6 +85,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
         region: region === 'all' ? undefined : region,
         yearStop: yearStop === 'all' ? undefined : yearStop,
         provider: provider === 'all' ? undefined : provider,
+        studio: studio || undefined,
         vibe: vibe || undefined,
         minRating: minRating > 0 ? minRating : undefined,
         hideWatched,
@@ -95,7 +98,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   });
 
   const countQuery = useQuery({
-    queryKey: ['catalog-count', section, type, genre, region, yearStop, provider, vibe, minRating, hideWatched],
+    queryKey: ['catalog-count', section, type, genre, region, yearStop, provider, studio, vibe, minRating, hideWatched],
     queryFn: () =>
       api.getCatalogCount({
         section: section || undefined,
@@ -104,6 +107,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
         region: region === 'all' ? undefined : region,
         yearStop: yearStop === 'all' ? undefined : yearStop,
         provider: provider === 'all' ? undefined : provider,
+        studio: studio || undefined,
         vibe: vibe || undefined,
         minRating: minRating > 0 ? minRating : undefined,
         hideWatched,
@@ -113,6 +117,24 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
 
   const items = catalogQuery.data?.pages.flatMap((p) => p.items) ?? [];
   const total = catalogQuery.data?.pages[0]?.total ?? 0;
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = catalogQuery;
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasNextPage || isFetchingNextPage) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: '420px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, items.length]);
 
   const sectionMeta: Record<CatalogSection, { zh: string; en: string }> = {
     trending: { zh: '正在热播 · 精选', en: 'Trending & Featured' },
@@ -135,6 +157,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
     (region !== 'all' ? 1 : 0) +
     (yearStop !== 'all' ? 1 : 0) +
     (provider !== 'all' ? 1 : 0) +
+    (studio ? 1 : 0) +
     (minRating > 0 ? 1 : 0) +
     (hideWatched ? 1 : 0) +
     (vibe ? 1 : 0);
@@ -155,6 +178,16 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-xs text-zinc-200 transition hover:bg-white/[0.16] hover:text-white"
             >
               {lang === 'zh' ? sectionMeta[section].zh : sectionMeta[section].en}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {studio && (
+            <button
+              type="button"
+              onClick={() => setStudio('')}
+              className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-xs text-white transition hover:bg-white/[0.16]"
+            >
+              {lang === 'zh' ? `厂牌：${studio}` : studio}
               <X className="h-3 w-3" />
             </button>
           )}
@@ -230,18 +263,20 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
             ]}
           />
 
-          <button
-            type="button"
-            onClick={() => setHideWatched((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ring-1 transition ${
-              hideWatched
-                ? 'bg-white text-black ring-white'
-                : 'bg-white/[0.06] text-zinc-200 ring-white/[0.08] hover:bg-white/[0.11] hover:ring-white/20'
-            }`}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-            {lang === 'zh' ? '隐藏已看' : 'Hide Watched'}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setHideWatched((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ring-1 transition ${
+                hideWatched
+                  ? 'bg-white text-black ring-white'
+                  : 'bg-white/[0.06] text-zinc-200 ring-white/[0.08] hover:bg-white/[0.11] hover:ring-white/20'
+              }`}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              {lang === 'zh' ? '隐藏已看' : 'Hide Watched'}
+            </button>
+          )}
         </div>
 
         {/* Mobile filter drawer trigger */}
@@ -314,6 +349,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               setRegion('all');
               setYearStop('all');
               setProvider('all');
+              setStudio('');
               setVibe('');
               setMinRating(0);
               setHideWatched(false);
@@ -350,22 +386,32 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
             ))}
           </motion.div>
 
-          {catalogQuery.hasNextPage && (
-            <div className="mt-10 flex justify-center">
+          <div ref={loadMoreRef} className="mt-8 flex min-h-10 items-center justify-center py-4">
+            {isFetchingNextPage ? (
+              <div className="inline-flex items-center gap-2 text-xs text-zinc-400 tabular-nums">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-300" />
+                <span>
+                  {lang === 'zh'
+                    ? `正在加载更多...（已显示 ${items.length} / ${total}）`
+                    : `Loading more... (${items.length} / ${total})`}
+                </span>
+              </div>
+            ) : hasNextPage ? (
               <button
                 type="button"
-                disabled={catalogQuery.isFetchingNextPage}
-                onClick={() => void catalogQuery.fetchNextPage()}
-                className="rounded-full border border-white/15 bg-white/[0.06] px-7 py-2.5 text-xs font-medium text-zinc-100 transition hover:border-white/35 hover:bg-white/15 disabled:opacity-50"
+                onClick={() => void fetchNextPage()}
+                className="text-xs text-zinc-500 tabular-nums transition hover:text-zinc-200"
               >
-                {catalogQuery.isFetchingNextPage
-                  ? lang === 'zh' ? '正在加载...' : 'Loading...'
-                  : lang === 'zh'
-                    ? `加载更多（已显示 ${items.length} / ${total}）`
-                    : `Load More (${items.length} / ${total})`}
+                {lang === 'zh'
+                  ? `向下滚动自动加载 · ${items.length} / ${total}`
+                  : `Scroll for more · ${items.length} / ${total}`}
               </button>
-            </div>
-          )}
+            ) : items.length > 0 && total > 36 ? (
+              <span className="text-xs text-zinc-500 tabular-nums">
+                {lang === 'zh' ? `已加载全部 ${total} 部` : `All ${total} titles loaded`}
+              </span>
+            ) : null}
+          </div>
         </>
       )}
 
@@ -486,15 +532,17 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                 />
               </div>
 
-              <label className="flex items-center justify-between text-xs text-zinc-300">
-                <span>{lang === 'zh' ? '隐藏已看作品' : 'Hide Watched'}</span>
-                <input
-                  type="checkbox"
-                  checked={hideWatched}
-                  onChange={(e) => setHideWatched(e.target.checked)}
-                  className="dark-toggle"
-                />
-              </label>
+              {!readOnly && (
+                <label className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>{lang === 'zh' ? '隐藏已看作品' : 'Hide Watched'}</span>
+                  <input
+                    type="checkbox"
+                    checked={hideWatched}
+                    onChange={(e) => setHideWatched(e.target.checked)}
+                    className="dark-toggle"
+                  />
+                </label>
+              )}
             </div>
 
             <button
@@ -537,26 +585,30 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               >
                 <Play className="h-4 w-4 fill-current" /> 播放预告
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateState.mutate({ mediaId: longPressItem.id, status: 'watchlist' });
-                  setLongPressItem(null);
-                }}
-                className="rounded-xl border border-white/15 bg-white/10 py-2.5 text-white"
-              >
-                加入想看
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateState.mutate({ mediaId: longPressItem.id, status: 'watched' });
-                  setLongPressItem(null);
-                }}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-zinc-100"
-              >
-                <Check className="h-4 w-4" /> 标记已看
-              </button>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateState.mutate({ mediaId: longPressItem.id, status: 'watchlist' });
+                      setLongPressItem(null);
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/10 py-2.5 text-white"
+                  >
+                    加入想看
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateState.mutate({ mediaId: longPressItem.id, status: 'watched' });
+                      setLongPressItem(null);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-zinc-100"
+                  >
+                    <Check className="h-4 w-4" /> 标记已看
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={async () => {

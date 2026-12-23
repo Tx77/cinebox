@@ -8,6 +8,20 @@ import { copyTextSafe, getDisplayTitles } from '../lib/clipboard';
 import { CinemaImage } from './CinemaImage';
 import { MODAL_SPRING } from '../lib/motion';
 
+function formatVideoType(type: string | null, lang: 'zh' | 'en'): string {
+  const t = (type ?? '').toLowerCase();
+  if (lang === 'zh') {
+    if (t === 'trailer') return '预告';
+    if (t === 'teaser') return '先导';
+    if (t === 'clip') return '片段';
+    if (t === 'featurette') return '特辑';
+    if (t === 'behind the scenes') return '花絮';
+    return type || '视频';
+  }
+  if (t === 'behind the scenes') return 'BTS';
+  return type || 'Video';
+}
+
 export function TrailerModal() {
   const { trailerItem, closeTrailer, lang, toast } = useApp();
   const [playing, setPlaying] = useState(false);
@@ -149,10 +163,12 @@ export function TrailerModal() {
             </span>
             {videos.map((v) => {
               const isSelected = v.youtubeKey === activeKey;
+              const typeLabel = formatVideoType(v.videoType, lang);
               return (
                 <button
                   key={v.id}
                   type="button"
+                  title={v.title}
                   onClick={() => {
                     setSelectedKey(v.youtubeKey);
                     setPlaying(true);
@@ -168,7 +184,8 @@ export function TrailerModal() {
                       {v.language}
                     </span>
                   )}
-                  <span className="max-w-[160px] truncate">{v.videoType || v.title}</span>
+                  <span className={isSelected ? 'text-black/75' : 'text-zinc-400'}>{typeLabel}</span>
+                  <span className="max-w-[180px] truncate">{v.title}</span>
                 </button>
               );
             })}

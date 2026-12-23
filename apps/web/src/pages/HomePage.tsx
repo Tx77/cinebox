@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import useEmblaCarousel from 'embla-carousel-react';
@@ -83,11 +83,14 @@ function LandscapeRow({
 }
 
 export function HomePage() {
-  const { lang, openTrailer, setSettingsOpen, toast } = useApp();
+  const { lang, openTrailer, setSettingsOpen, toast, readOnly } = useApp();
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
   const [heroIdx, setHeroIdx] = useState(0);
+  const [heroDir, setHeroDir] = useState<1 | -1>(1);
+  const [dragOffset, setDragOffset] = useState(0);
   const [paused, setPaused] = useState(false);
+  const touchRef = useRef<{ x: number; y: number; time: number; lock: 'h' | 'v' | null } | null>(null);
 
   const [top10Ref] = useEmblaCarousel({ align: 'start', dragFree: true });
   const [recRef] = useEmblaCarousel({ align: 'start', dragFree: true });
@@ -117,22 +120,87 @@ export function HomePage() {
 
   const heroList = homeQuery.data?.hero ?? [];
 
+  const stepHero = useCallback(
+    (delta: 1 | -1) => {
+      if (heroList.length <= 1) return;
+      setHeroDir(delta);
+      setHeroIdx((i) => (i + delta + heroList.length) % heroList.length);
+    },
+    [heroList.length]
+  );
+
+  const jumpHero = useCallback(
+    (targetIdx: number) => {
+      if (heroList.length <= 1) return;
+      const cur = heroIdx % heroList.length;
+      if (targetIdx === cur) return;
+      setHeroDir(targetIdx > cur ? 1 : -1);
+      setHeroIdx(targetIdx);
+    },
+    [heroList.length, heroIdx]
+  );
+
+  const handleHeroTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (heroList.length <= 1 || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY, time: Date.now(), lock: null };
+    setPaused(true);
+  };
+
+  const handleHeroTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+
+    if (start.lock === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      start.lock = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'h' : 'v';
+    }
+    if (start.lock === 'h') {
+      const clamped = Math.max(-72, Math.min(72, dx * 0.32));
+      setDragOffset(clamped);
+    }
+  };
+
+  const handleHeroTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchRef.current;
+    touchRef.current = null;
+    setDragOffset(0);
+    setPaused(false);
+    if (!start || start.lock !== 'h' || heroList.length <= 1) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const elapsed = Math.max(1, Date.now() - start.time);
+    const velocity = Math.abs(dx) / elapsed;
+    if (Math.abs(dx) >= 42 || (Math.abs(dx) >= 22 && velocity > 0.35)) {
+      stepHero(dx < 0 ? 1 : -1);
+    }
+  };
+
   useEffect(() => {
     if (heroList.length <= 1 || paused) return;
     const timer = window.setInterval(() => {
+      setHeroDir(1);
       setHeroIdx((i) => (i + 1) % heroList.length);
     }, 7500);
     return () => window.clearInterval(timer);
-  }, [heroList.length, paused]);
+  }, [heroList.length, paused, heroIdx]);
 
-  // Preload next hero backdrop for seamless crossfade transitions
+  // Preload next & previous hero backdrops for seamless crossfade / swipe transitions
   useEffect(() => {
     if (heroList.length <= 1) return;
-    const nextItem = heroList[(heroIdx + 1) % heroList.length];
-    const nextUrl = resolveMediaUrl(nextItem?.backdropUrl ?? null);
-    if (!nextUrl) return;
-    const preload = new Image();
-    preload.src = nextUrl;
+    const targets = [
+      heroList[(heroIdx + 1) % heroList.length],
+      heroList[(heroIdx - 1 + heroList.length) % heroList.length],
+    ];
+    for (const item of targets) {
+      const url = resolveMediaUrl(item?.backdropUrl ?? null);
+      if (!url) continue;
+      const preload = new Image();
+      preload.src = url;
+    }
   }, [heroList, heroIdx]);
 
   if (homeQuery.isLoading) {
@@ -188,30 +256,36 @@ export function HomePage() {
             {lang === 'zh' ? '欢迎来到 Cinebox 私人片库' : 'Welcome to Cinebox'}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            {lang === 'zh'
-              ? '当前本地片库为空。你可以立即载入 18 部高质感演示片库体验完整交互，或打开控制台填写 TMDB API Key 与代理一键初始化真实片库。'
-              : 'Your library is currently empty. Load 18 curated demo titles to explore instantly, or open Console to configure your TMDB API Key.'}
+            {readOnly
+              ? lang === 'zh'
+                ? '当前为只读展示模式，片库暂未收录影片。'
+                : 'This library is in read-only showcase mode and currently has no titles.'
+              : lang === 'zh'
+                ? '当前本地片库为空。你可以立即载入 18 部高质感演示片库体验完整交互，或打开控制台填写 TMDB API Key 与代理一键初始化真实片库。'
+                : 'Your library is currently empty. Load 18 curated demo titles to explore instantly, or open Console to configure your TMDB API Key.'}
           </p>
-          <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
-            <button
-              type="button"
-              disabled={seedMutation.isPending}
-              onClick={() => seedMutation.mutate()}
-              className="rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-60"
-            >
-              {seedMutation.isPending
-                ? lang === 'zh' ? '正在生成演示片库...' : 'Seeding...'
-                : lang === 'zh' ? '一键加载 18 部演示片库' : 'Load Demo Library'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/5 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-white/15"
-            >
-              <Settings2 className="h-4 w-4" />
-              {lang === 'zh' ? '配置 TMDB Key' : 'Configure TMDB'}
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                disabled={seedMutation.isPending}
+                onClick={() => seedMutation.mutate()}
+                className="rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-60"
+              >
+                {seedMutation.isPending
+                  ? lang === 'zh' ? '正在生成演示片库...' : 'Seeding...'
+                  : lang === 'zh' ? '一键加载 18 部演示片库' : 'Load Demo Library'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/5 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-white/15"
+              >
+                <Settings2 className="h-4 w-4" />
+                {lang === 'zh' ? '配置 TMDB Key' : 'Configure TMDB'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -236,30 +310,46 @@ export function HomePage() {
     <div className="space-y-10 md:space-y-12">
       {/* Hero Widescreen Carousel matching 01-pc-home.jpg */}
       <section
-        className="relative h-[68vh] min-h-[500px] max-h-[760px] w-full overflow-hidden"
+        className="relative h-[68vh] min-h-[500px] max-h-[760px] w-full overflow-hidden touch-pan-y select-none"
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
+        onTouchStart={handleHeroTouchStart}
+        onTouchMove={handleHeroTouchMove}
+        onTouchEnd={handleHeroTouchEnd}
+        onTouchCancel={() => {
+          touchRef.current = null;
+          setDragOffset(0);
+          setPaused(false);
+        }}
       >
-        <AnimatePresence mode="sync" initial={false}>
-          <motion.div
-            key={activeHero.id}
-            initial={{ opacity: 0, scale: 1.05 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.78, ease: CINEMA_EASE }}
-            className="absolute inset-0"
-          >
-            <CinemaImage
-              src={resolveMediaUrl(activeHero.backdropUrl)}
-              alt={heroTitles.primary}
-              blurhash={activeHero.blurhash}
-              dominantColor={activeHero.dominantColor}
-              priority
-              className="h-full w-full"
-              imgClassName="object-cover"
-            />
-          </motion.div>
-        </AnimatePresence>
+        <div
+          className="absolute inset-0"
+          style={{
+            transform: dragOffset ? `translateX(${dragOffset}px)` : undefined,
+            transition: dragOffset ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
+          <AnimatePresence mode="sync" initial={false}>
+            <motion.div
+              key={activeHero.id}
+              initial={{ opacity: 0, scale: 1.05 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.78, ease: CINEMA_EASE }}
+              className="absolute inset-0"
+            >
+              <CinemaImage
+                src={resolveMediaUrl(activeHero.backdropUrl)}
+                alt={heroTitles.primary}
+                blurhash={activeHero.blurhash}
+                dominantColor={activeHero.dominantColor}
+                priority
+                className="h-full w-full"
+                imgClassName="object-cover"
+              />
+            </motion.div>
+          </AnimatePresence>
+        </div>
 
         {/* Cinematic layered gradients */}
         <div className="absolute inset-0 bg-gradient-to-r from-[#0B0C10]/95 via-[#0B0C10]/55 to-transparent" />
@@ -269,11 +359,14 @@ export function HomePage() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeHero.id}
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.38, ease: CINEMA_EASE }}
+              initial={{ opacity: 0, x: heroDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: heroDir * -18 }}
+              transition={{ duration: 0.34, ease: CINEMA_EASE }}
               className="max-w-xl"
+              style={{
+                transform: dragOffset ? `translateX(${dragOffset * 0.45}px)` : undefined,
+              }}
             >
             <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-zinc-300 tabular-nums md:text-[13px]">
               {heroMetaParts.map((part, i) => (
@@ -327,41 +420,50 @@ export function HomePage() {
                 {lang === 'zh' ? '详情' : 'Details'}
               </Link>
 
-              <button
-                type="button"
-                aria-label={heroInList ? '移出片单' : '加入想看'}
-                onClick={() =>
-                  updateState.mutate({
-                    mediaId: activeHero.id,
-                    status: heroInList ? null : 'watchlist',
-                  })
-                }
-                className={`flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur-sm transition ${
-                  heroInList
-                    ? 'border-white/50 bg-white/25 text-white'
-                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
-                }`}
-              >
-                {heroInList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  aria-label={heroInList ? '移出片单' : '加入想看'}
+                  onClick={() =>
+                    updateState.mutate({
+                      mediaId: activeHero.id,
+                      status: heroInList ? null : 'watchlist',
+                    })
+                  }
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur-sm transition ${
+                    heroInList
+                      ? 'border-white/50 bg-white/25 text-white'
+                      : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {heroInList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                </button>
+              )}
             </div>
             </motion.div>
           </AnimatePresence>
 
-          {/* Slide indicators */}
+          {/* Slide indicators with larger invisible touch hit areas */}
           {heroList.length > 1 && (
-            <div className="mt-6 flex items-center gap-2 md:absolute md:bottom-16 md:right-10 md:mt-0">
-              {heroList.map((h, i) => (
-                <button
-                  key={h.id}
-                  type="button"
-                  aria-label={`Hero slide ${i + 1}`}
-                  onClick={() => setHeroIdx(i)}
-                  className={`h-1 rounded-full transition-all ${
-                    i === heroIdx % heroList.length ? 'w-8 bg-white' : 'w-2 bg-white/30 hover:bg-white/60'
-                  }`}
-                />
-              ))}
+            <div className="mt-4 flex items-center gap-1 md:absolute md:bottom-14 md:right-10 md:mt-0">
+              {heroList.map((h, i) => {
+                const active = i === heroIdx % heroList.length;
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    aria-label={`Hero slide ${i + 1}`}
+                    onClick={() => jumpHero(i)}
+                    className="group flex items-center py-2 px-0.5"
+                  >
+                    <span
+                      className={`block h-1 rounded-full transition-all ${
+                        active ? 'w-8 bg-white' : 'w-2.5 bg-white/30 group-hover:bg-white/60'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

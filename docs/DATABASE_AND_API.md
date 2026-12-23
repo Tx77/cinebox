@@ -18,7 +18,9 @@
 | `tv_seasons` | 剧集分季信息与按需缓存的 `episodes_json` |
 | `user_states` | 单用户状态机 `(media_id, status, progress_text, personal_rating, note, updated_at)`，`status IN ('watching','watchlist','watched','skipped')` |
 | `collections` / `collection_items` | 自定义主题片单合集 |
-| `jobs` | Phase 2 持久化优先级任务队列（AI 精修 / 雪球扩充） |
+| `jobs` | Phase 2 持久化优先级任务队列（AI 精修 / 雪球扩充 / 多源评分补全） |
+| `api_usage` | 每日外部 API 配额账本与 429 熔断冷静期 `(provider, day_utc, request_count, blocked_until, last_error)` |
+| `expand_cursors` | 安全分批扩库轮巡游标 `(track_key, next_page, last_run_at, items_added)` |
 | `sync_logs` | 同步日志与统计 |
 | `media_fts` | FTS5 虚表（`tokenize=trigram`），索引片名/原文片名/导演/演员；搜索词去空格 `< 3` 字符自动回退 `LIKE` |
 
@@ -57,6 +59,7 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `GET /api/media/:id/seasons/:season` — 读取缓存或按需向 TMDB 拉取剧集分季选集。
 - `POST /api/media/:id/state` — Body: `{ status: 'watching'|'watchlist'|'watched'|'skipped'|null, progressText?: string, personalRating?: number|null, note?: string }`（标记 `watching`/`watchlist`/`watched` 且已配 TMDB Key 时自动入队 `P1` 相似推荐雪球）。
 - `POST /api/media/:id/refine` — 对单部影片立即执行 OpenAI 兼容 AI 文案精修（更新 `tagline_zh` / `overview_zh_refined` / `media_vibe_tags`）。
+- `POST /api/media/:id/ratings` — 对单部真实影片立即从 MDBList / OMDb 刷新 IMDb / 烂番茄 / Metacritic 评分并同步更新 `effective_rating` 与 `ratings_updated_at`。
 
 ### 片单与合集
 - `GET /api/lists` — 按状态返回 `watching` / `watchlist` / `watched` / `skipped` 与 `collections`（含各组计数与卡片）。
@@ -80,10 +83,18 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `POST /api/admin/test-tmdb` — 使用当前/传入的 Key 与代理测试 TMDB 连通性。
 - `POST /api/admin/test-ai` — 测试 OpenAI 兼容 AI 接口（DeepSeek / Ollama / 自定义）连通性。
 - `POST /api/admin/refine-batch` — 批量为未精修影视入队 `P2` AI 精修任务。
-- `POST /api/admin/backfill-studios` — 为存量真实片库补齐 `studios_json`（出品方/首播台）与剧集原属网络。
-- `GET /api/admin/status` — 同步任务状态、进度条、`jobs` 队列统计、片库统计（含 `refinedCount`）、最近同步日志。
-- `POST /api/admin/init` — 后台启动冷启动一键初始化片库。
-- `POST /api/admin/sync` — 后台启动一次增量同步（追新 + 在追剧集更新 + 每日考古）。
+- `POST /api/admin/test-ratings` — 测试 OMDb / MDBList 连通性（固定探测 `tt0111161`）。
+- `POST /api/admin/ratings-batch` — 批量为未补全评分的真实影视入队 `P3` 多源评分任务（单次上限 50）。
+- `POST /api/admin/backfill-studios` — 为存量真实片库补齐 `studios_json`（出品方/首播台）与剧集原属网络（默认单批上限 40）。
+- `GET /api/admin/status` — 同步任务状态、进度条、`jobs` 队列统计、`quotas` 今日安全配额快照、`cache` 媒体缓存统计、片库统计（含 `refinedCount` / `ratedImdbCount`）、最近同步日志。
+- `POST /api/admin/init` — 后台启动冷启动一键初始化片库（近期 7 天内已同步自动跳过，遇配额上限安全停止）。
+- `POST /api/admin/sync` — 后台启动一次增量同步（受最小同步间隔与每日配额约束；可传 `{ force: true }` 跳过间隔检查）。
+- `POST /api/admin/expand` — 启动一次安全分批扩库任务（按 10 个精选维度轮巡，仅入库元数据不预下载大图，受每日配额与 `expandBatchSize` 上限控制；支持 `{ limit?, trackKey? }`）。
+- `GET /api/admin/export` — 导出个人状态与自定义合集备份 JSON（`version: 1`，按 `tmdb_id + media_type` 关联）。
+- `POST /api/admin/import-backup` — 导入备份 JSON 恢复个人状态与合集（按 `tmdb_id + media_type` 匹配本地库）。
+- `GET /api/admin/backup-db` — 通过 SQLite `VACUUM INTO` 导出一致性数据库快照 `.db`。
+- `POST /api/admin/cache-prune` — 清理 `data/media/` 中无数据库引用的孤立缓存文件。
+- `POST /api/admin/cache-clear` — 一键清空所有非演示图片缓存（数据库保留，浏览时自动按需重下）。
 - `POST /api/admin/seed-demo` / `POST /api/admin/clear-demo` — 载入/清除 18 部演示片库。
 - `GET /api/admin/lan-info` — 返回局域网 IP、访问 URL 列表与内联 SVG 二维码。
 
