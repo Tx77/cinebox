@@ -1,0 +1,55 @@
+# AGENTS.md — Cinebox 开发指南与协作规范
+
+欢迎来到 **Cinebox**（本地多端私人影视聚合媒体库）。新加入的 Agent 在修改代码前请先通读本文件。
+
+## 1. 项目定位与边界
+- **定位**：高质感、暗黑影院美学、支持局域网多端访问（未来迁移腾讯云 + 域名）的个人电影/剧集聚合媒体库。
+- **红线边界**：**严禁**加入视频播放源、磁力链接抓取、网盘解析或任何下载功能。仅做资料聚合、评分对比、预告观看（YouTube 嵌入）、个人片单记录与外部快捷跳转。
+
+## 2. 技术栈与目录结构
+- **Monorepo**：`pnpm` workspaces + 全栈 TypeScript（Node `v24.21.0`）
+- **核心目录**：
+  - `packages/shared/`：前后端共享 DTO 类型、统一 Movie/TV Genre 映射表、流媒体平台定义、磁吸年份刻度档位、链接解析工具。
+  - `apps/server/`：**Hono + Node 内置 `node:sqlite` (`DatabaseSync`) + `sharp` + `blurhash` + `node-cron` + `undici` / `fetch-socks` + `qrcode`**。
+  - `apps/web/`：**React 19 + Vite 6 + Tailwind CSS v4 + React Router v7 + TanStack Query v5 + `@radix-ui/react-select` + `motion/react` + `vaul` + `embla-carousel-react` + `blurhash` + `lucide-react`**。
+  - `data/`：唯一持久化目录（`cinebox.db`、`config.json`、`media/`），已被 `.gitignore` 忽略（仅保留 `.gitkeep`）。
+  - `cinebox-design-refs/`：已确认的设计参考图 `01~04.jpg` 与 `README.md`。
+  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`ROADMAP.md`。
+  - `.agents/skills/`：项目级技能（`cinebox-ui-rules`、`cinebox-dev`）。
+
+## 3. 常用命令（Windows PowerShell 5.1）
+> 注意：PowerShell 5.1 禁止使用 `&&`，请使用 `;` 并检查 `$LASTEXITCODE`。
+
+```powershell
+pnpm install       # 安装工作区依赖
+pnpm dev           # 同时启动后端 (3456) 与 Vite 前端 (5173，代理 /api 和 /media)
+pnpm typecheck     # 全仓库 TypeScript 类型检查
+pnpm build         # 依次构建 shared -> server -> web
+pnpm test          # 运行后端 node --test 集成测试
+pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist，监听 0.0.0.0:3456
+```
+
+## 4. 关键架构与视觉红线（不可违背）
+1. **单真源持久化**：所有状态写入 `data/`，禁止在代码中硬编码局域网 IP、API Key 或密码。
+2. **SQLite 规范与大容量索引**：
+   - 使用 `node:sqlite` (`DatabaseSync`)，无内置 `.transaction()`，多步写入必须用 `withTransaction(db, fn)`；
+   - FTS5 `trigram` 仅对去空格后长度 `>= 3` 的查询启用，短词回退 `LIKE`；
+   - 评分筛选/排序走预计算索引列 `effective_rating`（`idx_media_effective_rating` / `idx_media_type_effective_rating`）；氛围标签走关联表 `media_vibe_tags`（`idx_vibe_tag_media`）；国家/地区筛选走 `idx_media_origin_country`；出品方/首播台存 `studios_json`。
+3. **跨电影/剧集 Genre 归一化**：禁止用 TMDB 原始中文字符串直接筛选；入库时必须通过 `@cinebox/shared` 的 `normalizeTmdbGenres()` 映射到统一 `genre_key` 写入 `media_genres`。
+4. **SPA 深链防遮蔽**：`/media/*` 静态缓存路由必须将纯数字路径（如 `/media/49`）透传给 `index.html`，不得返回 404。
+5. **Tailwind v4 / Radix 避坑红线**：
+   - Tailwind v4 编译产物中 `.relative` 可能排在 `.absolute` 后；封装容器（如 `CinemaImage`）若外部已传 `absolute` 或 `fixed`，严禁再拼 `relative`；
+   - `index.css` 必须保留 `html { scrollbar-gutter: stable; }` 与 `html body[data-scroll-locked]` 高优先级清零规则，防止 `@radix-ui/react-select` / `vaul` 打开时触发页面横向收缩。
+6. **视觉与信息架构红线**（详见 `.agents/skills/cinebox-ui-rules/SKILL.md`）：
+   - 主背景 `#0B0C10`，纯白主按钮，克制边缘微光，无高饱和花哨角标。
+   - **PC 与移动端统一 4 入口导航**：PC 贴顶透明渐变导航栏（滚动后深色毛玻璃）展示 `首页 / 片库 / 影人 / 片单`，**严禁底部悬浮 Dock**；`/movies`、`/tv` 重定向至 `/catalog?type=movie|tv`。
+   - **首页「全部 →」统一走专题筛选**：`trending`、`top_rated`、`archaeology` 分别跳转 `/catalog?section=...`，在追跳转 `/lists?tab=watching`。
+   - **严禁原生 `<select>` 与纯文字表格索引视图**：下拉一律复用 `CinemaSelect`（Radix），类型筛选使用无边框暗玻璃胶囊 + 纯白弹簧滑块。
+   - **平台归属三层梯度**：详情页同时分栏展示「`出品方` / `出品 / 首播` + 可点击 `流媒体`」；首页 16:9 卡使用克制小标签；2:3 海报墙仅左上角低对比流媒体微标（筛选某平台时优先显示命中平台）；`max` 统一写全称 **`HBO Max`**。
+   - **比例严格区分**：Hero、推荐行、追更行、考古行、预告缩略图统一 `16:9`；Top 10、分类海报墙（PC 6 列 / 移动端 3 列）、相似推荐、影人作品墙统一 `2:3`；演职员竖版头像配 `object-cover object-top`。
+   - **不伪造缺失元数据**：无评分/无平台/无出品方时直接隐藏对应徽章；不展示虚假 `4K HDR` 或预告时长。
+7. **非 HTTPS 局域网剪贴板兼容**：复制功能必须走 `copyTextSafe()`（含 `execCommand('copy')` 降级）。
+
+## 5. 当前进度
+- **Phase 1 & Phase 2 已完成并验证**（全栈骨架、SQLite 覆盖索引加固 + 代理 + TMDB 同步、统一 4 入口导航、国家/地区与 `section` 专题筛选、Radix 暗黑下拉与无边框弹簧胶囊、BlurHash `CinemaImage` + 空间位移入场动效、三层 `ProviderBadge` 与出品方/首播台双维度展示、OpenAI 兼容 AI 文案精修 + 持久化 `jobs` 优先级队列 + 标记触发自动雪球扩充）。
+- 后续阶段（Phase 3 多端 PWA/Capacitor Android 壳、Phase 4 多源评分增强）详见 `docs/ROADMAP.md`。

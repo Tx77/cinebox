@@ -1,0 +1,96 @@
+# Cinebox 数据库表结构与 REST API 契约
+
+## 1. 数据库设计（SQLite / `node:sqlite`）
+
+文件位置：`data/cinebox.db`（开启 `WAL`、`foreign_keys = ON`、`busy_timeout = 5000`）。
+
+### 核心表
+| 表名 | 用途 |
+| --- | --- |
+| `media_items` | 电影与剧集主表（双语标题、原名、简介、AI 精修字段、`studios_json` 出品方/首播台、多源评分与预计算 `effective_rating`、分级/地区/连载状态、本地图片与远端路径、`blurhash`、`dominant_color`、`popularity`、`vote_count`、`source_tag`） |
+| `media_genres` | 归一化分类关联表 `(media_id, genre_key)`（解决 TMDB 电影/剧集 Genre ID 不统一问题） |
+| `media_providers` | 流媒体平台关联表 `(media_id, provider_key, region)`（支持 `US`/`HK`/`TW` 在播版权及剧集 `ORIGINAL` 原属网络；`max` 统一显示为 `HBO Max`） |
+| `media_vibe_tags` | 规范化氛围标签关联表 `(media_id, tag)`，替代 `LIKE` 全表扫描 |
+| `people` | 演职员主表（`tmdb_person_id`、双语姓名、头像本地与远端路径、简介、生日） |
+| `media_credits` | 作品与影人关系 `(media_id, person_id, role_type, character_name, display_order)` |
+| `media_videos` | YouTube 官方预告与花絮 `(media_id, youtube_key, title, video_type, language, published_at)` |
+| `media_relations` | 相似/推荐关系 `(source_media_id, target_tmdb_id, target_media_type, target_media_id, relation_type, rank)` |
+| `tv_seasons` | 剧集分季信息与按需缓存的 `episodes_json` |
+| `user_states` | 单用户状态机 `(media_id, status, progress_text, personal_rating, note, updated_at)`，`status IN ('watching','watchlist','watched','skipped')` |
+| `collections` / `collection_items` | 自定义主题片单合集 |
+| `jobs` | Phase 2 持久化优先级任务队列（AI 精修 / 雪球扩充） |
+| `sync_logs` | 同步日志与统计 |
+| `media_fts` | FTS5 虚表（`tokenize=trigram`），索引片名/原文片名/导演/演员；搜索词去空格 `< 3` 字符自动回退 `LIKE` |
+
+### 核心覆盖索引（大容量支撑）
+- `idx_media_effective_rating ON media_items(effective_rating DESC, popularity DESC)`
+- `idx_media_type_effective_rating ON media_items(media_type, effective_rating DESC)`
+- `idx_media_origin_country ON media_items(origin_country)`
+- `idx_genres_key_media ON media_genres(genre_key, media_id)`
+- `idx_providers_key_media ON media_providers(provider_key, media_id)`
+- `idx_vibe_tag_media ON media_vibe_tags(tag, media_id)`
+
+### 统一分类映射（`@cinebox/shared`）
+TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
+- TV `10765` (*Sci-Fi & Fantasy*) → `['scifi', 'fantasy']`
+- TV `10759` (*Action & Adventure*) → `['action']`
+- TV `10768` (*War & Politics*) → `['war', 'drama']`
+- 电影与剧集其余分类统一映射到：`scifi`, `mystery`, `action`, `drama`, `crime`, `animation`, `documentary`, `thriller`, `comedy`, `fantasy`, `horror`, `romance`, `war`, `family`。
+
+### 磁吸年份时间轴档位（`YEAR_RULER_STOPS`）
+`all` | `pre1990` | `1990s` | `2000s` | `2010_2016` | `2017` | `2018` | `2019` | `2020` | `2021` | `2022` | `2023` | `2024` | `2025` | `2026`
+
+---
+
+## 2. REST API 契约
+
+所有接口前缀为 `/api`，返回 JSON；启用 `authPassword` 后，除 `/api/health`、`/api/auth/*` 外均要求有效 Cookie 会话。
+
+### 发现与筛选
+- `GET /api/home` — 返回 `hero`（3–5 部）、`watching`（在追剧集，条件显示）、`trending`（16:9 横滑）、`top10`（贝叶斯加权口碑 Top 10）、`recommended`（为你延展，含来源片名）、`archaeology`（今日考古）、`stats`（总数、是否仅演示数据）。
+- `GET /api/catalog` — 多维筛选片库：
+  - 参数：`section` (`trending|top_rated|archaeology`), `type` (`all|movie|tv`), `genre`, `region` (`all|chinese|us|jp|kr|gb|eu|other`), `yearStop`, `provider`, `vibe`, `minRating`, `hideWatched` (`true|false`), `includeSkipped` (`true|false`), `sort` (`rating|year|popularity|recent`), `page`, `limit`
+- `GET /api/catalog/count` — 与 `/api/catalog` 同筛选参数，仅返回 `{ count }`（供移动端抽屉滑块实时计算）。
+
+### 详情与个人状态
+- `GET /api/media/:id` — 返回完整详情、双语简介、`studios`（出品方/首播台）、AI 精修信息（`llmModel`/`refinedAt`）、多源评分、演职员、预告片、相似推荐、剧集季概览、所属合集与个人状态。
+- `GET /api/media/:id/seasons/:season` — 读取缓存或按需向 TMDB 拉取剧集分季选集。
+- `POST /api/media/:id/state` — Body: `{ status: 'watching'|'watchlist'|'watched'|'skipped'|null, progressText?: string, personalRating?: number|null, note?: string }`（标记 `watching`/`watchlist`/`watched` 且已配 TMDB Key 时自动入队 `P1` 相似推荐雪球）。
+- `POST /api/media/:id/refine` — 对单部影片立即执行 OpenAI 兼容 AI 文案精修（更新 `tagline_zh` / `overview_zh_refined` / `media_vibe_tags`）。
+
+### 片单与合集
+- `GET /api/lists` — 按状态返回 `watching` / `watchlist` / `watched` / `skipped` 与 `collections`（含各组计数与卡片）。
+- `GET /api/lists/random` — Body/Query: `status` (默认 `watchlist`), `genre?`, `maxRuntime?` — 返回随机抽取的 1 部影片。
+- `GET /api/collections` / `POST /api/collections` / `DELETE /api/collections/:id`
+- `POST /api/collections/:id/items`（`{ mediaId }`）/ `DELETE /api/collections/:id/items/:mediaId`
+
+### 影人
+- `GET /api/people` — 影人列表（支持 `q` 与分页）。
+- `GET /api/people/:id` — 影人详情 + 按年份/评分排序的本地作品墙（附个人状态与进度统计）。
+- `POST /api/people/:id/sync` — 向 TMDB 同步该影人的代表作入本地库。
+
+### 搜索与联网入库
+- `GET /api/search?q=` — 本地秒搜（`media` + `people`）。
+- `GET /api/tmdb/search?q=` — TMDB 联网搜索（自动识别 TMDB URL 与 `tt...` IMDb ID）。
+- `POST /api/tmdb/import` — Body: `{ tmdbId, mediaType: 'movie'|'tv', initialStatus? }`，拉取入库并返回 `{ mediaId, item }`。
+
+### 管理、配置与局域网
+- `GET /api/health` — 健康检查。
+- `GET /api/config` / `PATCH /api/config` — 读取（脱敏 Key）与热更新配置。
+- `POST /api/admin/test-tmdb` — 使用当前/传入的 Key 与代理测试 TMDB 连通性。
+- `POST /api/admin/test-ai` — 测试 OpenAI 兼容 AI 接口（DeepSeek / Ollama / 自定义）连通性。
+- `POST /api/admin/refine-batch` — 批量为未精修影视入队 `P2` AI 精修任务。
+- `POST /api/admin/backfill-studios` — 为存量真实片库补齐 `studios_json`（出品方/首播台）与剧集原属网络。
+- `GET /api/admin/status` — 同步任务状态、进度条、`jobs` 队列统计、片库统计（含 `refinedCount`）、最近同步日志。
+- `POST /api/admin/init` — 后台启动冷启动一键初始化片库。
+- `POST /api/admin/sync` — 后台启动一次增量同步（追新 + 在追剧集更新 + 每日考古）。
+- `POST /api/admin/seed-demo` / `POST /api/admin/clear-demo` — 载入/清除 18 部演示片库。
+- `GET /api/admin/lan-info` — 返回局域网 IP、访问 URL 列表与内联 SVG 二维码。
+
+### 可选鉴权
+- `GET /api/auth/me` — 返回 `{ authEnabled, authenticated }`。
+- `POST /api/auth/login` — Body: `{ password }`，校验通过设置 HttpOnly Cookie。
+- `POST /api/auth/logout` — 清除会话 Cookie。
+
+### 本地静态与按需缓存
+- `GET /media/*` — 直接输出 `data/media/` 下的 WebP 资源并带强缓存头；若请求路径匹配数据库中的远端路径且本地尚未缓存，自动通过分流代理拉取转码落盘（Pull-through Cache）。

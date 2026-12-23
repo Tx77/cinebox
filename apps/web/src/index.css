@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+:root {
+  --bg-main: #0B0C10;
+  --bg-surface: #13151B;
+  --bg-elevated: #1A1D26;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-glow: rgba(255, 255, 255, 0.24);
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html,
+body {
+  background-color: var(--bg-main);
+  color: #f4f4f5;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow-x: hidden;
+}
+
+/* Prevent Radix Select / Vaul (react-remove-scroll) from double-compensating scrollbar width on Windows.
+   Use higher specificity `html body[...]` to beat the late-injected <style> tag in <head>. */
+html body[data-scroll-locked] {
+  margin-right: 0 !important;
+  padding-right: 0 !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Giant outlined Top 10 numbers matching reference 01-pc-home.jpg */
+.top10-stroke-num {
+  color: #0B0C10;
+  -webkit-text-stroke: 2px rgba(255, 255, 255, 0.42);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.85;
+  letter-spacing: -0.06em;
+  user-select: none;
+}
+
+/* Subtle glass panel (used sparingly on navbar, modals, drawers) */
+.glass-panel {
+  background: rgba(11, 12, 16, 0.88);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+/* Custom dark toggle switch style */
+.dark-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background 180ms ease, border-color 180ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.dark-toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.72);
+  transition: transform 180ms ease, background 180ms ease;
+}
+.dark-toggle:checked {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.95);
+}
+.dark-toggle:checked::after {
+  transform: translateX(16px);
+  background: #0B0C10;
+}
+
+/* Subtle dark cinematic shimmer while images load */
+@keyframes cinema-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.cinema-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.05) 48%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.05) 52%,
+    transparent 80%
+  );
+  animation: cinema-shimmer 1.8s ease-in-out infinite;
+}

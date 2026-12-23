@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Local runtime data (keep directory marker)
+data/*
+!data/.gitkeep
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Env & logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Temp & coverage
+coverage/
+tmp/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

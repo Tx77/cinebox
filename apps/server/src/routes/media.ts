@@ -1,0 +1,278 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { CreditPerson, MediaDetail, MediaVideo, TvEpisode, TvSeasonDetail, TvSeasonSummary } from '@cinebox/shared';
+import type { CineboxDb } from '../db/index.js';
+import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
+import type { TmdbService } from '../services/tmdb.js';
+import type { AiService } from '../services/ai.js';
+import type { JobWorker } from '../services/job-worker.js';
+import type { ConfigManager } from '../config.js';
+
+const stateSchema = z.object({
+  status: z.enum(['watching', 'watchlist', 'watched', 'skipped']).nullable(),
+  progressText: z.string().max(80).nullable().optional(),
+  personalRating: z.number().int().min(1).max(10).nullable().optional(),
+  note: z.string().max(600).nullable().optional(),
+});
+
+export function createMediaRoutes(
+  db: CineboxDb,
+  tmdb: TmdbService,
+  ai: AiService,
+  jobWorker: JobWorker,
+  configManager: ConfigManager
+): Hono {
+  const app = new Hono();
+
+  app.get('/media/:id', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isFinite(id)) return c.json({ error: 'Invalid media id' }, 400);
+
+    const row = db
+      .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id = ?`)
+      .get(id) as unknown as RawMediaRow | undefined;
+    if (!row) return c.json({ error: 'Media not found' }, 404);
+
+    const [card] = hydrateMediaCards(db, [row]);
+
+    const creditRows = db
+      .prepare(
+        `SELECT p.id, p.tmdb_person_id, p.name_zh, p.name_original, p.profile_path,
+                mc.role_type, mc.character_name, mc.display_order
+         FROM media_credits mc
+         JOIN people p ON p.id = mc.person_id
+         WHERE mc.media_id = ?
+         ORDER BY CASE mc.role_type WHEN 'director' THEN 0 WHEN 'writer' THEN 1 WHEN 'cinematography' THEN 2 ELSE 3 END,
+                  mc.display_order ASC`
+      )
+      .all(id) as any[];
+
+    const credits: CreditPerson[] = creditRows.map((r) => ({
+      id: r.id,
+      tmdbPersonId: r.tmdb_person_id,
+      nameZh: r.name_zh,
+      nameOriginal: r.name_original,
+      profileUrl: mediaUrlFromPath(r.profile_path),
+      roleType: r.role_type,
+      characterName: r.character_name,
+      displayOrder: r.display_order,
+    }));
+
+    const videoRows = db
+      .prepare(
+        `SELECT id, youtube_key, title, video_type, language, published_at
+         FROM media_videos
+         WHERE media_id = ?
+         ORDER BY CASE video_type WHEN 'Trailer' THEN 0 WHEN 'Teaser' THEN 1 ELSE 2 END, id ASC`
+      )
+      .all(id) as any[];
+
+    const videos: MediaVideo[] = videoRows.map((v) => ({
+      id: v.id,
+      youtubeKey: v.youtube_key,
+      title: v.title,
+      videoType: v.video_type,
+      language: v.language,
+      publishedAt: v.published_at,
+    }));
+
+    // Similar items (prefer explicit media_relations, fallback to shared genres)
+    let simRows = db
+      .prepare(
+        `${MEDIA_SELECT_WITH_USER}
+         JOIN media_relations r ON r.target_media_id = m.id
+         WHERE r.source_media_id = ?
+         ORDER BY r.rank ASC
+         LIMIT 12`
+      )
+      .all(id) as unknown as RawMediaRow[];
+
+    if (simRows.length < 4 && card.genres.length > 0) {
+      const existingIds = new Set([id, ...simRows.map((s) => s.id)]);
+      const gp = card.genres.map(() => '?').join(',');
+      const fallback = db
+        .prepare(
+          `${MEDIA_SELECT_WITH_USER}
+           WHERE m.id != ?
+             AND EXISTS (SELECT 1 FROM media_genres mg WHERE mg.media_id = m.id AND mg.genre_key IN (${gp}))
+           ORDER BY COALESCE(m.rating_imdb, m.rating_tmdb, 0) DESC, m.popularity DESC
+           LIMIT 12`
+        )
+        .all(id, ...card.genres) as unknown as RawMediaRow[];
+      for (const f of fallback) {
+        if (!existingIds.has(f.id) && simRows.length < 12) {
+          simRows.push(f);
+          existingIds.add(f.id);
+        }
+      }
+    }
+
+    const seasonRows = db
+      .prepare(
+        `SELECT season_number, name, episode_count, air_date, overview, poster_path, episodes_json
+         FROM tv_seasons WHERE media_id = ? ORDER BY season_number ASC`
+      )
+      .all(id) as any[];
+
+    const seasons: TvSeasonSummary[] = seasonRows.map((s) => ({
+      seasonNumber: s.season_number,
+      name: s.name,
+      episodeCount: s.episode_count,
+      airDate: s.air_date,
+      overview: s.overview,
+      posterUrl: mediaUrlFromPath(s.poster_path),
+      hasCachedEpisodes: Boolean(s.episodes_json),
+    }));
+
+    const colRows = db
+      .prepare(`SELECT collection_id FROM collection_items WHERE media_id = ?`)
+      .all(id) as { collection_id: number }[];
+
+    const detail: MediaDetail = {
+      ...card,
+      doubanId: row.douban_id,
+      originalLanguage: row.original_language,
+      studios: safeJsonArray(row.studios_json),
+      llmModel: row.llm_model ?? null,
+      refinedAt: row.refined_at ?? null,
+      credits,
+      videos,
+      similar: hydrateMediaCards(db, simRows),
+      seasons,
+      collectionIds: colRows.map((r) => r.collection_id),
+    };
+
+    return c.json(detail);
+  });
+
+  app.get('/media/:id/seasons/:season', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    const seasonNumber = Number(c.req.param('season'));
+    if (!Number.isFinite(mediaId) || !Number.isFinite(seasonNumber)) {
+      return c.json({ error: 'Invalid parameters' }, 400);
+    }
+
+    const row = db
+      .prepare(
+        `SELECT season_number, name, episode_count, air_date, overview, poster_path, episodes_json
+         FROM tv_seasons WHERE media_id = ? AND season_number = ?`
+      )
+      .get(mediaId, seasonNumber) as any | undefined;
+
+    if (!row) return c.json({ error: 'Season not found' }, 404);
+
+    let episodes: TvEpisode[] = [];
+    if (row.episodes_json) {
+      try {
+        episodes = JSON.parse(row.episodes_json) as TvEpisode[];
+      } catch {
+        episodes = [];
+      }
+    } else {
+      try {
+        episodes = await tmdb.syncTvSeason(mediaId, seasonNumber);
+      } catch {
+        // Fallback placeholder list for demo / offline mode
+        episodes = Array.from({ length: row.episode_count || 0 }, (_, idx) => ({
+          episodeNumber: idx + 1,
+          name: `第 ${idx + 1} 集`,
+          airDate: null,
+          runtime: null,
+          overview: '当前为离线或演示模式，配置 TMDB Key 后可拉取完整分集剧情。',
+          stillUrl: null,
+          voteAverage: null,
+        }));
+      }
+    }
+
+    const payload: TvSeasonDetail = {
+      seasonNumber: row.season_number,
+      name: row.name,
+      episodeCount: row.episode_count,
+      airDate: row.air_date,
+      overview: row.overview,
+      posterUrl: mediaUrlFromPath(row.poster_path),
+      hasCachedEpisodes: Boolean(row.episodes_json),
+      episodes,
+    };
+    return c.json(payload);
+  });
+
+  app.post('/media/:id/state', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
+
+    const exists = db.prepare(`SELECT id FROM media_items WHERE id = ?`).get(mediaId);
+    if (!exists) return c.json({ error: 'Media not found' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = stateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid state payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const { status, progressText, personalRating, note } = parsed.data;
+    if (status === null) {
+      db.prepare(`DELETE FROM user_states WHERE media_id = ?`).run(mediaId);
+      return c.json({ mediaId, userState: null });
+    }
+
+    const prev = db
+      .prepare(`SELECT progress_text, personal_rating, note FROM user_states WHERE media_id = ?`)
+      .get(mediaId) as { progress_text: string | null; personal_rating: number | null; note: string | null } | undefined;
+
+    const nextProgress = progressText === undefined ? prev?.progress_text ?? null : progressText;
+    const nextRating = personalRating === undefined ? prev?.personal_rating ?? null : personalRating;
+    const nextNote = note === undefined ? prev?.note ?? null : note;
+
+    db.prepare(
+      `INSERT INTO user_states (media_id, status, progress_text, personal_rating, note, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(media_id) DO UPDATE SET
+         status = excluded.status,
+         progress_text = excluded.progress_text,
+         personal_rating = excluded.personal_rating,
+         note = excluded.note,
+         updated_at = datetime('now')`
+    ).run(mediaId, status, nextProgress, nextRating, nextNote);
+
+    const updated = db
+      .prepare(`SELECT status, progress_text, personal_rating, note, updated_at FROM user_states WHERE media_id = ?`)
+      .get(mediaId) as any;
+
+    // Trigger depth=1 snowball recommendation sync silently in the background when user engages
+    if (
+      (status === 'watching' || status === 'watchlist' || status === 'watched') &&
+      configManager.get().tmdbApiKey
+    ) {
+      jobWorker.enqueue('snowball_recommend', { mediaId }, 10);
+    }
+
+    return c.json({
+      mediaId,
+      userState: {
+        status: updated.status,
+        progressText: updated.progress_text,
+        personalRating: updated.personal_rating,
+        note: updated.note,
+        updatedAt: updated.updated_at,
+      },
+    });
+  });
+
+  app.post('/media/:id/refine', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
+    try {
+      const result = await ai.refineMediaItem(mediaId, { force: true });
+      if (result.skipped) {
+        return c.json({ ok: false, skipped: true, message: result.reason ?? '已跳过' }, 400);
+      }
+      return c.json({ ok: true, result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  return app;
+}
