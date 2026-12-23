@@ -117,7 +117,11 @@ if (-not (Test-CineboxHealth)) {
     throw 'node.exe not found in PATH.'
   }
 
-  Write-Host "[Cinebox] Starting local server on port $port..."
+  if ([string]::IsNullOrWhiteSpace($env:AUTO_CLOUD_SYNC)) {
+    $env:AUTO_CLOUD_SYNC = 'true'
+  }
+
+  Write-Host "[Cinebox] Starting local server on port $port (AUTO_CLOUD_SYNC=$($env:AUTO_CLOUD_SYNC))..."
   $proc = Start-Process -FilePath $nodeCmd.Source `
     -ArgumentList "`"$serverEntry`"" `
     -WorkingDirectory $repoRoot `

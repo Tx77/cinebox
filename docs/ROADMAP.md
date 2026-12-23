@@ -31,6 +31,12 @@
 - [x] `READ_ONLY_MODE` 只读展示模式：环境变量驱动，后端强制拦截所有写操作与 `/api/admin/*`、`/api/tmdb/*`（403）并脱敏配置，前端隐藏控制台、入库、标记与编辑入口
 - [x] 两阶段安全扩库策略：12 条精选赛道（`balanced` / `latest_first` / `classics_first`），建库期默认 `180 部/天`、达到目标库容上限（默认 `3,000 部`）自动停止历史扩库仅保留每日追新；支持开机代理就绪重试
 - [x] 第三 Tab 改版为「专题」策展中心（`/discover`）：焦点轮播、主题策展、王牌厂牌与出品方（`studio` 精确筛选）、大师导演志、影史年代巡礼、高产银幕面孔；升级影人详情页沉浸剧照头图与角色筛选，提供 `scripts/warm-people-bios.mjs` 批量补全简介
-- [x] 运维脚本：新增 `scripts/warm-media-cache.mjs` 与默认纯 DB 轻量的 `scripts/sync-to-server.mjs`（支持按需 `--with-media` / `--with-app`），默认关闭自动推云
+- [x] 运维脚本：新增 `scripts/warm-media-cache.mjs` 与默认纯 DB 轻量的 `scripts/sync-to-server.mjs`（支持按需 `--with-media` / `--with-app`）；桌面启动脚本默认开启 `AUTO_CLOUD_SYNC=true`（扩库后自动同步 DB/增量媒体，可手动覆盖）
 - [ ] 后续专题深化探索（详见 `docs/CURATED_IDEAS.md`）：展示型编年史时间轴、算法驱动动态轮换专题与多形态沉浸式专题详情页
-- [ ] 绑定正式域名与 Caddy 自动 HTTPS 上线（新会话推进）
+- [x] 绑定正式域名与 Caddy 自动 HTTPS 上线（`https://cinebox.neoqiqi.com`，Let's Encrypt 自动续期）
+
+## Phase 6：公网安全防护、日志监控与合规加固（规划中）
+> 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)
+- [ ] P0：收紧源站端口（`127.0.0.1:3456` + 防火墙关 `3456`）、开启 Caddy JSON 访问日志与轮转、轻量日志统计/告警脚本、同步前保留历史 DB 快照
+- [ ] P1：扫描路径拦截与安全响应头、`/api/*` 与 `/media/*` 限流、`fail2ban` 联动、`robots.txt`、页脚备案/免责配置与公网条目过滤
+- [ ] P2：评估接入腾讯云 EdgeOne / CDN 与非 root 进程权限隔离

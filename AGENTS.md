@@ -14,7 +14,7 @@
   - `apps/web/`：**React 19 + Vite 6 + Tailwind CSS v4 + React Router v7 + TanStack Query v5 + `@radix-ui/react-select` + `motion/react` + `vaul` + `embla-carousel-react` + `blurhash` + `lucide-react`**。
   - `data/`：唯一持久化目录（`cinebox.db`、`config.json`、`media/`），已被 `.gitignore` 忽略（仅保留 `.gitkeep`）。
   - `cinebox-design-refs/`：已确认的设计参考图 `01~04.jpg` 与 `README.md`。
-  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`ROADMAP.md`。
+  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`LOCAL_GUIDE.md`、`CURATED_IDEAS.md`、`SECURITY_AND_COMPLIANCE_PLAN.md`、`ROADMAP.md`。
   - `.agents/skills/`：项目级技能（`cinebox-ui-rules`、`cinebox-dev`）。
 
 ## 3. 常用命令（Windows PowerShell 5.1）
@@ -51,5 +51,5 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 7. **非 HTTPS 局域网剪贴板兼容**：复制功能必须走 `copyTextSafe()`（含 `execCommand('copy')` 降级）。
 
 ## 5. 当前进度
-- **Phase 1 & Phase 2 已完成并验证**（全栈骨架、SQLite 覆盖索引加固 + 代理 + TMDB 同步、统一 4 入口导航、国家/地区与 `section` 专题筛选、Radix 暗黑下拉与无边框弹簧胶囊、BlurHash `CinemaImage` + 空间位移入场动效、三层 `ProviderBadge` 与出品方/首播台双维度展示、OpenAI 兼容 AI 文案精修 + 持久化 `jobs` 优先级队列 + 标记触发自动雪球扩充）。
-- 后续阶段（Phase 3 多端 PWA/Capacitor Android 壳、Phase 4 多源评分增强）详见 `docs/ROADMAP.md`。
+- **Phase 1 ~ Phase 5 已完成并上线**（全栈骨架与 SQLite 覆盖索引加固、AI 文案精修与持久化 `jobs` 优先级队列、Web PWA 与 PC 一键桌面启动、OMDb/MDBList 多源评分与全局配额防封、公网只读展示 `READ_ONLY_MODE`、第三 Tab「专题」策展中心 `/discover`、正式域名 `https://cinebox.neoqiqi.com` Caddy 自动 HTTPS 上线，且 `scripts/cinebox-desktop.ps1` 默认开启 `AUTO_CLOUD_SYNC=true` 扩库后自动推云）。
+- **Phase 6（规划中）**：公网安全防护、Caddy 日志统计告警与法律合规加固，详见 `docs/SECURITY_AND_COMPLIANCE_PLAN.md` 与 `docs/ROADMAP.md`。

@@ -12,6 +12,8 @@
 
 运行时日志与 PID 保存在 `data/`（`data/.cinebox.pid`、`data/server.log`、`data/server.err.log`），已被 `.gitignore` 忽略。
 
+> **自动云同步**：`scripts/cinebox-desktop.ps1`（由 `Start-Cinebox.bat` 与 `scripts/cinebox-autostart.vbs` 调用）默认设置 `AUTO_CLOUD_SYNC=true`，本地扩库完成后会自动触发 `scripts/sync-to-server.mjs --warm` 同步数据库、脱敏配置与增量图片到云端（日志见 `data/cloud-sync.log`）。如需临时关闭可手动设置 `AUTO_CLOUD_SYNC=false`；代码更新仍使用 `node scripts/sync-to-server.mjs --with-app`。
+
 ---
 
 ## 2. 安装为桌面 PWA（推荐）
