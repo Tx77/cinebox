@@ -13,6 +13,8 @@ import {
   cacheRemoteImage,
   cacheYoutubeThumbnail,
   enforceMediaCacheCap,
+  getOrCreateResizedMedia,
+  parseAllowedMediaWidth,
   resolveMediaFilePath,
   type MediaBucket,
 } from './services/media-cache.js';
@@ -76,7 +78,7 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   app.use(
     '/api/*',
     cors({
-      origin: (origin) => origin || '*',
+      origin: (origin) => origin || null,
       credentials: true,
     })
   );
@@ -118,12 +120,31 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
     const full = resolveMediaFilePath(configManager.mediaDir, rel);
     if (!full) return c.text('Forbidden', 403);
 
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-      const data = fs.readFileSync(full);
+    const reqWidth = parseAllowedMediaWidth(c.req.query('w'));
+    const serveImageFile = async (filePath: string) => {
+      if (reqWidth && filePath.toLowerCase().endsWith('.webp')) {
+        const resized = await getOrCreateResizedMedia(
+          configManager.mediaDir,
+          rel,
+          filePath,
+          reqWidth
+        );
+        if (resized) {
+          return c.body(new Uint8Array(resized), 200, {
+            'Content-Type': 'image/webp',
+            'Cache-Control': 'public, max-age=2592000, immutable',
+          });
+        }
+      }
+      const data = fs.readFileSync(filePath);
       return c.body(data, 200, {
-        'Content-Type': getMime(full),
+        'Content-Type': getMime(filePath),
         'Cache-Control': 'public, max-age=2592000, immutable',
       });
+    };
+
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      return serveImageFile(full);
     }
 
     // Attempt pull-through cache from DB remote path records
@@ -153,12 +174,8 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
                  WHERE ${column}_path = ?`
               ).run(cached.blurhash, cached.dominantColor, rel);
             }
-            const data = fs.readFileSync(cachedFull);
             maybeEnforceCacheCap();
-            return c.body(data, 200, {
-              'Content-Type': 'image/webp',
-              'Cache-Control': 'public, max-age=2592000, immutable',
-            });
+            return serveImageFile(cachedFull);
           }
         }
       }
@@ -183,10 +200,7 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
               const cachedFull = resolveMediaFilePath(configManager.mediaDir, cached.localPath);
               if (cachedFull && fs.existsSync(cachedFull)) {
                 maybeEnforceCacheCap();
-                return c.body(fs.readFileSync(cachedFull), 200, {
-                  'Content-Type': 'image/webp',
-                  'Cache-Control': 'public, max-age=2592000, immutable',
-                });
+                return serveImageFile(cachedFull);
               }
             }
           }

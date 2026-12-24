@@ -127,7 +127,7 @@ export function DiscoverPage() {
             >
               {activeSpot.backdropUrl && (
                 <CinemaImage
-                  src={resolveMediaUrl(activeSpot.backdropUrl)}
+                  src={resolveMediaUrl(activeSpot.backdropUrl, 1600)}
                   alt={activeSpot.titleZh}
                   blurhash={activeSpot.blurhash}
                   dominantColor={activeSpot.dominantColor}
@@ -212,7 +212,7 @@ export function DiscoverPage() {
                     }`}
                   >
                     <CinemaImage
-                      src={resolveMediaUrl(posterUrl)}
+                      src={resolveMediaUrl(posterUrl, 320)}
                       alt=""
                       className="h-full w-full"
                       imgClassName="object-cover"
@@ -309,7 +309,7 @@ export function DiscoverPage() {
               >
                 {col.backdropUrl && (
                   <CinemaImage
-                    src={resolveMediaUrl(col.backdropUrl)}
+                    src={resolveMediaUrl(col.backdropUrl, 680)}
                     alt={col.titleZh}
                     blurhash={col.blurhash}
                     dominantColor={col.dominantColor}
@@ -350,7 +350,7 @@ export function DiscoverPage() {
                           idx === 0 ? '-mr-3 opacity-80' : 'z-10'
                         }`}
                       >
-                        <CinemaImage src={resolveMediaUrl(pUrl)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                        <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
                       </div>
                     ))}
                   </div>
@@ -383,7 +383,7 @@ export function DiscoverPage() {
                 {st.backdropUrl && (
                   <div className="absolute inset-0">
                     <CinemaImage
-                      src={resolveMediaUrl(st.backdropUrl)}
+                      src={resolveMediaUrl(st.backdropUrl, 680)}
                       alt={st.name}
                       blurhash={st.blurhash}
                       dominantColor={st.dominantColor}
@@ -422,7 +422,7 @@ export function DiscoverPage() {
                   <div className="flex shrink-0 items-center gap-1">
                     {st.previewPosters.slice(0, 3).map((pUrl) => (
                       <div key={pUrl} className="aspect-[2/3] w-8 overflow-hidden rounded-md border border-white/15 bg-zinc-900">
-                        <CinemaImage src={resolveMediaUrl(pUrl)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                        <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
                       </div>
                     ))}
                   </div>
@@ -455,7 +455,7 @@ export function DiscoverPage() {
                 {dir.backdropUrl && (
                   <div className="absolute inset-0">
                     <CinemaImage
-                      src={resolveMediaUrl(dir.backdropUrl)}
+                      src={resolveMediaUrl(dir.backdropUrl, 680)}
                       alt={dir.nameZh || dir.nameOriginal}
                       blurhash={dir.blurhash}
                       dominantColor={dir.dominantColor}
@@ -512,7 +512,7 @@ export function DiscoverPage() {
                       <div className="mt-2.5 flex items-center gap-1.5">
                         {dir.previewPosters.slice(0, 3).map((pUrl) => (
                           <div key={pUrl} className="aspect-[2/3] w-7 overflow-hidden rounded border border-white/15 bg-zinc-900">
-                            <CinemaImage src={resolveMediaUrl(pUrl)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                            <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
                           </div>
                         ))}
                         <span className="ml-auto text-[11px] text-zinc-500 transition group-hover:text-zinc-200">
@@ -546,7 +546,7 @@ export function DiscoverPage() {
               >
                 {era.backdropUrl && (
                   <CinemaImage
-                    src={resolveMediaUrl(era.backdropUrl)}
+                    src={resolveMediaUrl(era.backdropUrl, 680)}
                     alt={era.labelZh}
                     blurhash={era.blurhash}
                     dominantColor={era.dominantColor}

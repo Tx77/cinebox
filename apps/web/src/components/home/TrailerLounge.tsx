@@ -39,7 +39,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
   const safeIdx = activeIdx < items.length ? activeIdx : 0;
   const active = items[safeIdx];
   const activeTitles = getDisplayTitles(active.media, lang);
-  const activeImg = resolveMediaUrl(active.media.backdropUrl || active.media.posterUrl);
+  const activeImg = resolveMediaUrl(active.media.backdropUrl || active.media.posterUrl, 1280);
   const activeOverview =
     lang === 'en'
       ? active.media.overviewOriginal || active.media.overviewZh
@@ -147,7 +147,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
             const isActive = idx === safeIdx;
             const titles = getDisplayTitles(item.media, lang);
             const score = getPrimaryScore(item.media);
-            const thumb = resolveMediaUrl(item.media.backdropUrl || item.media.posterUrl);
+            const thumb = resolveMediaUrl(item.media.backdropUrl || item.media.posterUrl, 320);
             return (
               <button
                 key={`${item.media.id}-${item.youtubeKey}`}
@@ -211,7 +211,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
         {items.map((item, idx) => {
           const isActive = idx === safeIdx;
           const titles = getDisplayTitles(item.media, lang);
-          const thumb = resolveMediaUrl(item.media.backdropUrl || item.media.posterUrl);
+          const thumb = resolveMediaUrl(item.media.backdropUrl || item.media.posterUrl, 320);
           return (
             <button
               key={`${item.media.id}-${item.youtubeKey}`}

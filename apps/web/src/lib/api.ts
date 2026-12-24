@@ -38,10 +38,16 @@ export function setApiBase(url: string): void {
   }
 }
 
-export function resolveMediaUrl(url: string | null): string | null {
+export type MediaWidthTier = 320 | 420 | 680 | 1280 | 1600;
+
+export function resolveMediaUrl(url: string | null, width?: MediaWidthTier): string | null {
   if (!url) return null;
   if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  return `${getApiBase()}${url}`;
+  const full = `${getApiBase()}${url}`;
+  if (width && url.startsWith('/media/') && !url.startsWith('/media/yt/')) {
+    return `${full}${full.includes('?') ? '&' : '?'}w=${width}`;
+  }
+  return full;
 }
 
 export class ApiError extends Error {

@@ -169,7 +169,7 @@ function VideoThumbCard({
       ) : (
         fallbackBackdrop && (
           <CinemaImage
-            src={resolveMediaUrl(fallbackBackdrop)}
+            src={resolveMediaUrl(fallbackBackdrop, 680)}
             alt={title}
             blurhash={blurhash}
             dominantColor={dominantColor}
@@ -381,7 +381,7 @@ export function DetailPage() {
           <div className="absolute -inset-px">
             <CinemaImage
               key={`bd-${item.id}`}
-              src={resolveMediaUrl(item.backdropUrl)}
+              src={resolveMediaUrl(item.backdropUrl, 1600)}
               alt={primary}
               blurhash={item.blurhash}
               dominantColor={item.dominantColor}
@@ -820,7 +820,7 @@ export function DetailPage() {
                       const epCode = `E${String(ep.episodeNumber).padStart(2, '0')}`;
                       const progressTag = `看到 S${String(selectedSeason).padStart(2, '0')}${epCode}`;
                       const isCurrent = item.userState?.progressText === progressTag;
-                      const stillSrc = resolveMediaUrl(ep.stillUrl || item.backdropUrl);
+                      const stillSrc = resolveMediaUrl(ep.stillUrl || item.backdropUrl, 420);
                       return (
                         <div
                           key={ep.episodeNumber}

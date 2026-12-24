@@ -229,7 +229,7 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
               className="group relative order-1 aspect-video overflow-hidden bg-zinc-900 lg:order-2 lg:col-span-7 lg:aspect-auto lg:min-h-[360px]"
             >
               <CinemaImage
-                src={resolveMediaUrl(media.backdropUrl || media.posterUrl)}
+                src={resolveMediaUrl(media.backdropUrl || media.posterUrl, 1280)}
                 alt={titles.primary}
                 blurhash={media.blurhash}
                 dominantColor={media.dominantColor}

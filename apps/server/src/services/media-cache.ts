@@ -8,6 +8,120 @@ import { fetchExternal } from './http.js';
 
 export type MediaBucket = 'backdrop' | 'poster' | 'profile' | 'still' | 'yt';
 
+export const MEDIA_WIDTH_TIERS = [320, 420, 680, 1280, 1600] as const;
+export type MediaWidthTier = (typeof MEDIA_WIDTH_TIERS)[number];
+
+const ALLOWED_WIDTH_SET = new Set<number>(MEDIA_WIDTH_TIERS);
+const RESIZABLE_BUCKETS = new Set<string>(['backdrop', 'poster', 'profile', 'still']);
+const inFlightResize = new Map<string, Promise<Buffer | null>>();
+
+export function parseAllowedMediaWidth(raw: string | undefined): MediaWidthTier | null {
+  if (!raw) return null;
+  if (!/^\d{3,4}$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  return ALLOWED_WIDTH_SET.has(n) ? (n as MediaWidthTier) : null;
+}
+
+function collectFilesRecursive(
+  dir: string,
+  out: { fullPath: string; size: number; lastUsedMs: number; name: string }[]
+): void {
+  if (!fs.existsSync(dir)) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursive(fullPath, out);
+    } else if (entry.isFile()) {
+      try {
+        const stat = fs.statSync(fullPath);
+        out.push({
+          fullPath,
+          size: stat.size,
+          lastUsedMs: Math.max(stat.atimeMs, stat.mtimeMs),
+          name: entry.name,
+        });
+      } catch {
+        // ignore missing/locked files
+      }
+    }
+  }
+}
+
+/**
+ * Lazily generate and disk-cache a right-sized WebP variant under `data/media/_opt/<width>/<relPath>`.
+ * Original master files are never modified.
+ */
+export async function getOrCreateResizedMedia(
+  mediaDir: string,
+  relPath: string,
+  sourceFullPath: string,
+  width: MediaWidthTier
+): Promise<Buffer | null> {
+  const normalized = relPath.replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!normalized.toLowerCase().endsWith('.webp')) return null;
+  const bucket = normalized.split('/')[0] ?? '';
+  if (!RESIZABLE_BUCKETS.has(bucket)) return null;
+
+  const cacheRel = `_opt/${width}/${normalized}`;
+  const cacheFull = resolveMediaFilePath(mediaDir, cacheRel);
+  if (!cacheFull) return null;
+
+  if (fs.existsSync(cacheFull)) {
+    try {
+      return fs.readFileSync(cacheFull);
+    } catch {
+      // fall through to regenerate
+    }
+  }
+
+  const key = `${width}:${normalized}`;
+  const pending = inFlightResize.get(key);
+  if (pending) return pending;
+
+  const task = (async (): Promise<Buffer | null> => {
+    try {
+      const srcBuf = fs.readFileSync(sourceFullPath);
+      const resized = await sharp(srcBuf)
+        .resize({ width, withoutEnlargement: true })
+        .webp({
+          quality: width <= 420 ? 80 : 82,
+          smartSubsample: true,
+          effort: 4,
+        })
+        .toBuffer();
+
+      const outBuf = resized.length < srcBuf.length ? resized : srcBuf;
+      fs.mkdirSync(path.dirname(cacheFull), { recursive: true });
+      const tmpPath = `${cacheFull}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        fs.writeFileSync(tmpPath, outBuf);
+        fs.renameSync(tmpPath, cacheFull);
+      } catch {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        fs.writeFileSync(cacheFull, outBuf);
+      }
+      return outBuf;
+    } catch {
+      return null;
+    } finally {
+      inFlightResize.delete(key);
+    }
+  })();
+
+  inFlightResize.set(key, task);
+  return task;
+}
+
 const BUCKET_SPEC: Record<Exclude<MediaBucket, 'yt'>, { tmdbSize: string; width: number; quality: number }> = {
   backdrop: { tmdbSize: 'original', width: 2560, quality: 88 },
   poster: { tmdbSize: 'w780', width: 780, quality: 86 },
@@ -327,32 +441,16 @@ export function enforceMediaCacheCap(
 ): { removedFiles: number; freedBytes: number } {
   const maxBytes = Math.max(50, maxMb) * 1024 * 1024;
   const targetBytes = Math.floor(maxBytes * 0.85);
-  const files: { fullPath: string; size: number; lastUsedMs: number }[] = [];
+  const files: { fullPath: string; size: number; lastUsedMs: number; name: string }[] = [];
   let totalBytes = 0;
 
-  for (const bucket of CACHE_BUCKETS) {
-    const dir = path.join(mediaDir, bucket);
-    if (!fs.existsSync(dir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith('demo_')) continue;
-      const fullPath = path.join(dir, entry.name);
-      try {
-        const stat = fs.statSync(fullPath);
-        totalBytes += stat.size;
-        files.push({
-          fullPath,
-          size: stat.size,
-          lastUsedMs: Math.max(stat.atimeMs, stat.mtimeMs),
-        });
-      } catch {
-        // ignore missing/locked files
-      }
+  for (const bucket of [...CACHE_BUCKETS, '_opt']) {
+    const bucketFiles: { fullPath: string; size: number; lastUsedMs: number; name: string }[] = [];
+    collectFilesRecursive(path.join(mediaDir, bucket), bucketFiles);
+    for (const f of bucketFiles) {
+      if (bucket !== '_opt' && f.name.startsWith('demo_')) continue;
+      totalBytes += f.size;
+      files.push(f);
     }
   }
 
@@ -386,23 +484,15 @@ export function clearAllMediaCache(mediaDir: string): { removedFiles: number; fr
   let removedFiles = 0;
   let freedBytes = 0;
 
-  for (const bucket of CACHE_BUCKETS) {
-    const dir = path.join(mediaDir, bucket);
-    if (!fs.existsSync(dir)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith('demo_')) continue;
-      const fullPath = path.join(dir, entry.name);
+  for (const bucket of [...CACHE_BUCKETS, '_opt']) {
+    const bucketFiles: { fullPath: string; size: number; lastUsedMs: number; name: string }[] = [];
+    collectFilesRecursive(path.join(mediaDir, bucket), bucketFiles);
+    for (const f of bucketFiles) {
+      if (bucket !== '_opt' && f.name.startsWith('demo_')) continue;
       try {
-        const size = fs.statSync(fullPath).size;
-        fs.unlinkSync(fullPath);
+        fs.unlinkSync(f.fullPath);
         removedFiles++;
-        freedBytes += size;
+        freedBytes += f.size;
       } catch {
         // ignore missing/locked files
       }

@@ -60,7 +60,7 @@ export function TrailerModal() {
   const activeKey = activeVideo?.youtubeKey ?? selectedKey ?? undefined;
   const activeLabel = activeVideo?.title || videoTitle || videoType;
   const primary = item ? getDisplayTitles(item, lang).primary : '';
-  const backdropUrl = item ? resolveMediaUrl(item.backdropUrl || item.posterUrl) : null;
+  const backdropUrl = item ? resolveMediaUrl(item.backdropUrl || item.posterUrl, 1280) : null;
   const youtubeWatchUrl = activeKey
     ? `https://www.youtube.com/watch?v=${activeKey}`
     : item

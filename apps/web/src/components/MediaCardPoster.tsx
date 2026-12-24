@@ -39,7 +39,7 @@ export function MediaCardPoster({
 
   const { primary, secondary } = getDisplayTitles(item, lang);
   const score = getPrimaryScore(item);
-  const posterUrl = resolveMediaUrl(item.posterUrl || item.backdropUrl);
+  const posterUrl = resolveMediaUrl(item.posterUrl || item.backdropUrl, 420);
   const status = item.userState?.status;
   const inWatchlist = status === 'watchlist';
 

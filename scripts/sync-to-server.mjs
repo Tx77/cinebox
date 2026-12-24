@@ -40,6 +40,7 @@ function loadDeployConfig() {
 function walkFiles(dir, baseDir = dir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name === '_opt') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkFiles(full, baseDir, out);

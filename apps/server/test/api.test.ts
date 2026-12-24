@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { createCineboxApp } from '../src/app.js';
 import { normalizeTmdbGenres } from '@cinebox/shared';
 import { QuotaLimitError } from '../src/services/quota.js';
@@ -575,5 +576,47 @@ describe('Cinebox Server Integration', () => {
     assert.equal(hboRes.status, 200);
     const hbo = (await hboRes.json()) as any;
     assert.equal(hbo.total, 2);
+  });
+
+  it('serves whitelisted responsive WebP variants cached under _opt and avoids wildcard CORS with credentials', async () => {
+    // Same-origin / no-Origin request must NOT emit Access-Control-Allow-Origin: *
+    const healthRes = await ctx.app.request('/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.notEqual(healthRes.headers.get('access-control-allow-origin'), '*');
+
+    const homeRes = await ctx.app.request('/api/home');
+    const home = (await homeRes.json()) as any;
+    const posterUrl = home.top10[0].posterUrl as string;
+    const relPoster = posterUrl.replace(/^\/media\//, '').split('?')[0];
+
+    // Demo bucket is intentionally skipped from _opt resizing and returns original cleanly
+    const optRes = await ctx.app.request(`/media/${relPoster}?w=320`);
+    assert.equal(optRes.status, 200);
+    assert.equal(optRes.headers.get('content-type'), 'image/webp');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'media', '_opt', '320', relPoster)), false);
+
+    // Real-scale synthetic noisy 1920x1080 backdrop must resize down to 320px wide and cache under _opt/320
+    const noiseBuf = await sharp({
+      create: { width: 1920, height: 1080, channels: 3, background: { r: 20, g: 30, b: 40 }, noise: { type: 'gaussian', mean: 128, sigma: 60 } },
+    })
+      .webp({ quality: 88 })
+      .toBuffer();
+    const bigRel = 'backdrop/test_big_noise.webp';
+    const bigFull = path.join(tmpDir, 'media', bigRel);
+    fs.mkdirSync(path.dirname(bigFull), { recursive: true });
+    fs.writeFileSync(bigFull, noiseBuf);
+    const bigOptRes = await ctx.app.request(`/media/${bigRel}?w=320`);
+    assert.equal(bigOptRes.status, 200);
+    assert.equal(bigOptRes.headers.get('content-type'), 'image/webp');
+    const bigOptBuf = Buffer.from(await bigOptRes.arrayBuffer());
+    const bigMeta = await sharp(bigOptBuf).metadata();
+    assert.equal(bigMeta.width, 320);
+    assert.ok(bigOptBuf.length < noiseBuf.length / 5, '320w variant should be dramatically smaller than 1920w master');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'media', '_opt', '320', bigRel)), true);
+
+    // Non-whitelisted width falls back to original without creating _opt/9999
+    const badRes = await ctx.app.request(`/media/${bigRel}?w=9999`);
+    assert.equal(badRes.status, 200);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'media', '_opt', '9999')), false);
   });
 });

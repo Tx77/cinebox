@@ -294,19 +294,17 @@ export function HomePage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [heroList.length, searchOpen, settingsOpen, trailerItem, stepHero]);
 
-  // Preload next & previous hero backdrops for seamless crossfade / swipe transitions
+  // Delay preloading the NEXT hero backdrop so active hero gets full initial bandwidth
   useEffect(() => {
     if (heroList.length <= 1) return;
-    const targets = [
-      heroList[(safeHeroIdx + 1) % heroList.length],
-      heroList[(safeHeroIdx - 1 + heroList.length) % heroList.length],
-    ];
-    for (const item of targets) {
-      const url = resolveMediaUrl(item?.backdropUrl ?? null);
-      if (!url) continue;
+    const nextItem = heroList[(safeHeroIdx + 1) % heroList.length];
+    const url = resolveMediaUrl(nextItem?.backdropUrl ?? null, 1600);
+    if (!url) return;
+    const timer = window.setTimeout(() => {
       const preload = new Image();
       preload.src = url;
-    }
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [heroList, safeHeroIdx]);
 
   if (homeQuery.isLoading) {
@@ -468,7 +466,7 @@ export function HomePage() {
                 className="absolute inset-0"
               >
                 <CinemaImage
-                  src={resolveMediaUrl(activeHero.backdropUrl)}
+                  src={resolveMediaUrl(activeHero.backdropUrl, 1600)}
                   alt={heroTitles.primary}
                   blurhash={activeHero.blurhash}
                   dominantColor={activeHero.dominantColor}
@@ -625,7 +623,7 @@ export function HomePage() {
                       }`}
                     >
                       <CinemaImage
-                        src={resolveMediaUrl(h.backdropUrl || h.posterUrl)}
+                        src={resolveMediaUrl(h.backdropUrl || h.posterUrl, 320)}
                         alt={hTitle}
                         blurhash={h.blurhash}
                         dominantColor={h.dominantColor}
@@ -755,7 +753,7 @@ export function HomePage() {
                     <div className="cinema-card-motion relative z-10 aspect-[2/3] w-[140px] shrink-0 overflow-hidden rounded-xl bg-[#13151B] shadow-2xl group-hover:-translate-y-1.5 group-hover:scale-[1.035] group-hover:shadow-[0_24px_52px_rgba(0,0,0,0.8)] md:w-[165px]">
                       {item.posterUrl && (
                         <CinemaImage
-                          src={resolveMediaUrl(item.posterUrl)}
+                          src={resolveMediaUrl(item.posterUrl, 420)}
                           alt={primary}
                           blurhash={item.blurhash}
                           dominantColor={item.dominantColor}
@@ -800,7 +798,7 @@ export function HomePage() {
                     <div className="cinema-card-motion aspect-[2/3] overflow-hidden rounded-xl bg-[#13151B] group-hover:-translate-y-1.5 group-hover:scale-[1.035] group-hover:shadow-[0_22px_46px_rgba(0,0,0,0.75)]">
                       {item.posterUrl && (
                         <CinemaImage
-                          src={resolveMediaUrl(item.posterUrl)}
+                          src={resolveMediaUrl(item.posterUrl, 420)}
                           alt={primary}
                           blurhash={item.blurhash}
                           dominantColor={item.dominantColor}

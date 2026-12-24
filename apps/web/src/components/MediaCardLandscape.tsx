@@ -26,7 +26,7 @@ export function MediaCardLandscape({
   const { primary } = getDisplayTitles(item, lang);
   const score = getPrimaryScore(item);
   const inList = item.userState?.status === 'watchlist' || item.userState?.status === 'watching';
-  const imgUrl = resolveMediaUrl(item.backdropUrl || item.posterUrl);
+  const imgUrl = resolveMediaUrl(item.backdropUrl || item.posterUrl, 680);
   const hook = lang === 'en' ? item.taglineOriginal : item.taglineZh || item.overviewZh;
 
   const prefetch = () => {
