@@ -120,17 +120,91 @@ export interface MediaDetail extends MediaCard {
   collectionIds: number[];
 }
 
+export type HomeHeroSlotKey =
+  | 'today_feature'
+  | 'series_spotlight'
+  | 'archive_rescreen'
+  | 'world_cinema'
+  | 'fresh_arrival'
+  | 'watchlist_radar'
+  | 'editors_pick';
+
+export interface HomeHeroItem extends MediaCard {
+  slotKey: HomeHeroSlotKey;
+  kickerZh: string;
+  kickerEn: string;
+  reasonZh: string;
+  reasonEn: string;
+}
+
+export type TonightMoodKey =
+  | 'all'
+  | 'quick'
+  | 'masterpiece'
+  | 'hidden_gem'
+  | 'recent'
+  | 'watchlist';
+
+export interface TonightCreditBrief {
+  id: number;
+  nameZh: string | null;
+  nameOriginal: string;
+  profileUrl: string | null;
+  roleType: CreditPerson['roleType'];
+}
+
+export interface TonightPickItem {
+  media: MediaCard;
+  mood: TonightMoodKey;
+  kickerZh: string;
+  kickerEn: string;
+  reasonZh: string;
+  reasonEn: string;
+  credits: TonightCreditBrief[];
+  poolCount: number;
+}
+
+export interface TonightPickResponse {
+  item: TonightPickItem | null;
+  availableMoods: TonightMoodKey[];
+}
+
+export interface HomeTrailerItem {
+  media: MediaCard;
+  youtubeKey: string;
+  videoTitle: string;
+  videoType: string | null;
+  language: string | null;
+}
+
+export interface HomeArchaeologySection {
+  themeKey: string;
+  titleZh: string;
+  titleEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  catalogUrl: string | null;
+  items: MediaCard[];
+}
+
 export interface HomePayload {
-  hero: MediaCard[];
+  curatedDay: string;
+  seed: string;
+  isCustomSeed: boolean;
+  hero: HomeHeroItem[];
   watching: MediaCard[];
   trending: MediaCard[];
+  tonightInitial: TonightPickItem | null;
+  watchlistCount: number;
   top10: MediaCard[];
   recommended: {
     anchorTitleZh: string | null;
     anchorTitleOriginal: string | null;
     items: MediaCard[];
   } | null;
-  archaeology: MediaCard[];
+  trailerLounge: HomeTrailerItem[];
+  archaeology: HomeArchaeologySection;
+  /** @deprecated 保留空对象向后兼容，后端不再执行 14 次无效查询 */
   genreCovers: Record<string, string>;
   stats: {
     totalItems: number;

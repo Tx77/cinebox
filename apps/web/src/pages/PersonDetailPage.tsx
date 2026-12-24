@@ -8,6 +8,7 @@ import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
+import { CinemaLoader } from '../components/CinemaLoader';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 
 const ROLE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -39,6 +40,7 @@ export function PersonDetailPage() {
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['person', personId] });
       void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       toast(`已同步 ${res.synced} 部代表作`);
     },
     onError: (err) => toast(err instanceof Error ? err.message : '同步失败'),
@@ -46,11 +48,7 @@ export function PersonDetailPage() {
 
   const person = personQuery.data;
   if (personQuery.isLoading) {
-    return (
-      <div className="min-h-screen bg-[#0B0C10]">
-        <div className="h-[440px] w-full animate-pulse bg-zinc-900/60" />
-      </div>
-    );
+    return <CinemaLoader fullPage />;
   }
   if (!person) {
     return <div className="pt-28 text-center text-sm text-zinc-400">未找到该影人</div>;

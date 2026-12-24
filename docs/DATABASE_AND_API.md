@@ -31,6 +31,8 @@
 - `idx_genres_key_media ON media_genres(genre_key, media_id)`
 - `idx_providers_key_media ON media_providers(provider_key, media_id)`
 - `idx_vibe_tag_media ON media_vibe_tags(tag, media_id)`
+- `idx_media_created_at ON media_items(created_at DESC)`
+- `idx_media_videos_media_type ON media_videos(media_id, video_type)`
 
 ### 统一分类映射（`@cinebox/shared`）
 TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
@@ -49,7 +51,13 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 所有接口前缀为 `/api`，返回 JSON；启用 `authPassword` 后，除 `/api/health`、`/api/auth/*` 外均要求有效 Cookie 会话。
 
 ### 发现与筛选
-- `GET /api/home` — 返回 `hero`（3–5 部）、`watching`（在追剧集，条件显示）、`trending`（16:9 横滑）、`top10`（贝叶斯加权口碑 Top 10）、`recommended`（为你延展，含来源片名）、`archaeology`（今日考古）、`stats`（总数、是否仅演示数据）。
+- `GET /api/home` — 首页「今日放映大厅」聚合接口（只读，兼容 `READ_ONLY_MODE`）：
+  - 查询参数：`day?`（`YYYY-MM-DD`，缺省 `Asia/Shanghai` 当日，校验在服务端 UTC ±1 天内）、`seed?`（可选自定义洗牌种子，最多 32 字符）。
+  - 返回：`curatedDay`、`seed`、`isCustomSeed`、`hero`（5 席位策展 + 冷启动守卫）、`watching`（在追剧集，条件显示）、`trending`（16:9 横滑）、`tonightInitial`（融合「每日一部」的选片台默认态，含最多 3 位主创头像与真实推荐理由）、`watchlistCount`、`top10`（贝叶斯加权评分，走 `effective_rating`）、`recommended`（最近 5 部watched/watching按日种子轮换锚点）、`trailerLounge`（最多 5 部官方预告/先导，仅复用本地 `backdropUrl`）、`archaeology`（动态合规主题 `{ themeKey, titleZh, titleEn, subtitleZh, subtitleEn, catalogUrl, items }`）、`genreCovers`（已废弃保留 `{}`）、`stats`。
+- `GET /api/home/tonight` — 「今晚看什么 · 影院选片台」交互抽片接口（复用 `services/tonight-picker.ts`）：
+  - 参数：`mood?` (`all|quick|masterpiece|hidden_gem|recent|watchlist`)、`exclude?`（逗号分隔 ID，耗尽后自动重置且避开上一部）、`day?` (`YYYY-MM-DD`)。
+  - 返回：`{ item: TonightPickItem | null, availableMoods: TonightMoodKey[] }`（`READ_ONLY_MODE` 下自动排除 `watchlist`）。
+- `GET /api/discover` — 第三 Tab「专题」策展中心聚合接口（焦点轮播、固定主题合集、王牌厂牌、大师导演志、年代巡礼、银幕面孔）。
 - `GET /api/catalog` — 多维筛选片库：
   - 参数：`section` (`trending|top_rated|archaeology`), `type` (`all|movie|tv`), `genre`, `region` (`all|chinese|us|jp|kr|gb|eu|other`), `yearStop`, `provider`, `vibe`, `minRating`, `hideWatched` (`true|false`), `includeSkipped` (`true|false`), `sort` (`rating|year|popularity|recent`), `page`, `limit`
 - `GET /api/catalog/count` — 与 `/api/catalog` 同筛选参数，仅返回 `{ count }`（供移动端抽屉滑块实时计算）。
@@ -63,7 +71,7 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 
 ### 片单与合集
 - `GET /api/lists` — 按状态返回 `watching` / `watchlist` / `watched` / `skipped` 与 `collections`（含各组计数与卡片）。
-- `GET /api/lists/random` — Body/Query: `status` (默认 `watchlist`), `genre?`, `maxRuntime?` — 返回随机抽取的 1 部影片。
+- `GET /api/lists/random` — Query: `status` (默认 `watchlist`), `genre?`, `maxRuntime?`, `exclude?`（逗号分隔 ID，复用 `services/tonight-picker.ts` 无撞车抽样逻辑，无 `ORDER BY RANDOM()`）— 返回 `{ item }`。
 - `GET /api/collections` / `POST /api/collections` / `DELETE /api/collections/:id`
 - `POST /api/collections/:id/items`（`{ mediaId }`）/ `DELETE /api/collections/:id/items/:mediaId`
 

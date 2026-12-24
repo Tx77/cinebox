@@ -88,7 +88,7 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   const api = new Hono();
   api.route('/', createAuthRoutes(configManager));
   api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker, ratings, quota));
-  api.route('/', createHomeRoutes(db));
+  api.route('/', createHomeRoutes(db, configManager));
   api.route('/', createCatalogRoutes(db));
   api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager, ratings));
   api.route('/', createListsRoutes(db));

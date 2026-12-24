@@ -20,6 +20,7 @@ import { useUpdateMediaState } from '../hooks/useUpdateMediaState';
 import { YearRuler } from '../components/YearRuler';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaSelect } from '../components/CinemaSelect';
+import { CinemaLoader } from '../components/CinemaLoader';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 
 interface CatalogPageProps {
@@ -330,11 +331,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
 
       {/* Poster Wall: PC 6 columns, Mobile 3 columns (strictly 2:3 vertical posters) */}
       {catalogQuery.isLoading ? (
-        <div className="mt-6 grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div key={i} className="aspect-[2/3] animate-pulse rounded-xl bg-zinc-900" />
-          ))}
-        </div>
+        <CinemaLoader delayed className="py-24" />
       ) : items.length === 0 ? (
         <div className="mt-16 rounded-2xl border border-white/[0.08] bg-[#13151B] py-16 text-center">
           <p className="text-sm text-zinc-400">

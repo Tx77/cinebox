@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -20,17 +20,93 @@ import {
   formatCopyText,
   getGenreLabel,
   renderCustomLink,
+  type CatalogResponse,
+  type HomePayload,
+  type ListsPayload,
+  type MediaCard,
+  type MediaDetail,
+  type PersonDetail,
+  type SearchResponse,
   type UserStatus,
 } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { copyTextSafe, formatRuntime, getDisplayTitles } from '../lib/clipboard';
+import { clampAmbientColor } from '../lib/color';
 import { useApp } from '../context/AppContext';
 import { useUpdateMediaState } from '../hooks/useUpdateMediaState';
 import { RatingsRow } from '../components/RatingsRow';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
+import { CinemaLoader } from '../components/CinemaLoader';
 import { ProviderBadge } from '../components/ProviderBadge';
 import { CINEMA_EASE, fadeSlideUp, sectionRevealProps, staggerContainer, TAB_SPRING } from '../lib/motion';
+
+function findCachedMediaCard(qc: QueryClient, targetId: number): MediaCard | undefined {
+  if (!Number.isFinite(targetId)) return undefined;
+
+  for (const [, home] of qc.getQueriesData<HomePayload>({ queryKey: ['home'] })) {
+    if (!home) continue;
+    const hit =
+      home.hero.find((m) => m.id === targetId) ??
+      home.watching.find((m) => m.id === targetId) ??
+      home.trending.find((m) => m.id === targetId) ??
+      (home.tonightInitial?.media.id === targetId ? home.tonightInitial.media : undefined) ??
+      home.top10.find((m) => m.id === targetId) ??
+      home.recommended?.items.find((m) => m.id === targetId) ??
+      home.trailerLounge.find((t) => t.media.id === targetId)?.media ??
+      home.archaeology.items.find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, catalog] of qc.getQueriesData<CatalogResponse>({ queryKey: ['catalog'] })) {
+    const hit = catalog?.items?.find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, lists] of qc.getQueriesData<ListsPayload>({ queryKey: ['lists'] })) {
+    if (!lists) continue;
+    const hit =
+      lists.watching.find((m) => m.id === targetId) ??
+      lists.watchlist.find((m) => m.id === targetId) ??
+      lists.watched.find((m) => m.id === targetId) ??
+      lists.skipped.find((m) => m.id === targetId) ??
+      lists.collections.flatMap((c) => c.items).find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, person] of qc.getQueriesData<PersonDetail>({ queryKey: ['person'] })) {
+    const hit = person?.works?.find((w) => w.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, detail] of qc.getQueriesData<MediaDetail>({ queryKey: ['media'] })) {
+    const hit = detail?.similar?.find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, search] of qc.getQueriesData<SearchResponse>({ queryKey: ['search'] })) {
+    const hit = search?.media?.find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  return undefined;
+}
+
+function seedDetailFromCard(card: MediaCard): MediaDetail {
+  return {
+    ...card,
+    doubanId: null,
+    originalLanguage: null,
+    studios: [],
+    llmModel: null,
+    refinedAt: null,
+    credits: [],
+    videos: [],
+    similar: [],
+    seasons: [],
+    collectionIds: [],
+  };
+}
 
 type DetailTab = 'overview' | 'videos' | 'cast' | 'similar' | 'seasons';
 
@@ -80,7 +156,7 @@ function VideoThumbCard({
     <button
       type="button"
       onClick={onClick}
-      className="group relative aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151B] text-left transition hover:border-white/30"
+      className="cinema-card-motion group relative aspect-video overflow-hidden rounded-xl bg-[#13151B] text-left hover:-translate-y-0.5 hover:scale-[1.022] hover:shadow-[0_18px_40px_rgba(0,0,0,0.68)]"
     >
       {ytThumbUrl ? (
         <img
@@ -88,7 +164,7 @@ function VideoThumbCard({
           alt={title}
           loading="lazy"
           onError={() => setThumbFailed(true)}
-          className="h-full w-full object-cover opacity-85 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
+          className="cinema-img-motion h-full w-full object-cover opacity-85 group-hover:scale-[1.05] group-hover:opacity-100"
         />
       ) : (
         fallbackBackdrop && (
@@ -98,12 +174,12 @@ function VideoThumbCard({
             blurhash={blurhash}
             dominantColor={dominantColor}
             className="h-full w-full"
-            imgClassName="object-cover opacity-80 transition duration-500 group-hover:scale-105"
+            imgClassName="object-cover opacity-80 group-hover:scale-[1.05]"
           />
         )
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-      <span className="absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white backdrop-blur-sm transition group-hover:scale-110 group-hover:bg-white group-hover:text-black">
+      <span className="cinema-card-motion absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm group-hover:scale-[1.08] group-hover:bg-white group-hover:text-black">
         <Play className="ml-0.5 h-5 w-5 fill-current" />
       </span>
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 p-3.5">
@@ -174,6 +250,10 @@ export function DetailPage() {
     queryKey: ['media', mediaId],
     queryFn: () => api.getMediaDetail(mediaId),
     enabled: Number.isFinite(mediaId),
+    placeholderData: () => {
+      const cached = findCachedMediaCard(qc, mediaId);
+      return cached ? seedDetailFromCard(cached) : undefined;
+    },
   });
 
   const configQuery = useQuery({
@@ -231,35 +311,7 @@ export function DetailPage() {
   const item = detailQuery.data;
 
   if (detailQuery.isLoading) {
-    return (
-      <div className="min-h-screen bg-[#0B0C10]">
-        <section className="relative min-h-[520px] w-full overflow-hidden bg-gradient-to-b from-[#11141C] via-[#0D0F16] to-[#0B0C10] md:min-h-[600px]">
-          <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col justify-end px-4 pb-10 pt-36 md:px-10 md:pb-12 md:pt-44">
-            <div className="max-w-2xl space-y-4">
-              <div className="cinema-skeleton h-3.5 w-48 rounded-full" />
-              <div className="cinema-skeleton h-10 w-80 max-w-full rounded-xl md:h-12" />
-              <div className="cinema-skeleton h-4 w-56 rounded-lg" />
-              <div className="space-y-2 pt-2">
-                <div className="cinema-skeleton h-3.5 w-full max-w-lg rounded" />
-                <div className="cinema-skeleton h-3.5 w-4/5 max-w-md rounded" />
-              </div>
-              <div className="flex gap-2.5 pt-3">
-                <div className="cinema-skeleton h-10 w-28 rounded-full" />
-                <div className="cinema-skeleton h-10 w-24 rounded-full" />
-                <div className="cinema-skeleton h-10 w-24 rounded-full" />
-              </div>
-            </div>
-          </div>
-        </section>
-        <div className="mx-auto max-w-[1600px] px-4 pt-6 md:px-10">
-          <div className="flex gap-7 border-b border-white/[0.08] pb-3.5">
-            <div className="cinema-skeleton h-4 w-12 rounded" />
-            <div className="cinema-skeleton h-4 w-16 rounded" />
-            <div className="cinema-skeleton h-4 w-14 rounded" />
-          </div>
-        </div>
-      </div>
-    );
+    return <CinemaLoader fullPage />;
   }
   if (!item) {
     return (
@@ -319,14 +371,14 @@ export function DetailPage() {
       : []),
   ];
 
-  const ambientColor = item.dominantColor || '#1e293b';
+  const ambientGlow = clampAmbientColor(item.dominantColor, 0.36);
 
   return (
     <div className="min-h-screen bg-[#0B0C10]">
       {/* Hero Banner matching 03-pc-detail.jpg */}
-      <section className="relative min-h-[520px] w-full overflow-hidden md:min-h-[600px]">
+      <section className="relative flex min-h-[520px] w-full flex-col justify-end overflow-hidden bg-[#0B0C10] md:min-h-[580px]">
         {item.backdropUrl && (
-          <div className="absolute inset-0">
+          <div className="absolute -inset-px">
             <CinemaImage
               key={`bd-${item.id}`}
               src={resolveMediaUrl(item.backdropUrl)}
@@ -335,19 +387,27 @@ export function DetailPage() {
               dominantColor={item.dominantColor}
               priority
               kenBurns
-              className="h-full w-full"
+              className="absolute inset-0 h-full w-full"
               imgClassName="object-cover"
             />
           </div>
         )}
         <div
-          className="absolute inset-0 opacity-35"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
           style={{
-            background: `radial-gradient(circle at 20% 40%, ${ambientColor}, transparent 62%)`,
+            background: `radial-gradient(60% 70% at 20% 42%, ${ambientGlow}, transparent 68%)`,
           }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0B0C10]/95 via-[#0B0C10]/65 to-[#0B0C10]/15" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/30 to-[#0B0C10]/55" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0C10]/95 via-[#0B0C10]/65 to-[#0B0C10]/15" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(to top, #0B0C10 0%, #0B0C10 10%, rgba(11, 12, 16, 0.88) 24%, rgba(11, 12, 16, 0.34) 52%, rgba(11, 12, 16, 0.12) 76%, rgba(11, 12, 16, 0.56) 100%)',
+          }}
+        />
 
         {/* Mobile back button */}
         <button
@@ -359,7 +419,7 @@ export function DetailPage() {
           <ArrowLeft className="h-4 w-4" />
         </button>
 
-        <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col justify-end px-4 pb-10 pt-36 md:px-10 md:pb-12 md:pt-44">
+        <div className="relative z-10 mx-auto w-full max-w-[1600px] px-4 pb-8 pt-28 md:px-10 md:pb-10 md:pt-36">
           <motion.div
             key={`hero-info-${item.id}`}
             variants={staggerContainer(0.055, 0.04)}
@@ -646,7 +706,8 @@ export function DetailPage() {
       </section>
 
       {/* Underline Tabs matching 03-pc-detail.jpg */}
-      <div className="mx-auto max-w-[1600px] px-4 md:px-10">
+      <div className="relative z-10 -mt-1 bg-[#0B0C10]">
+        <div className="mx-auto max-w-[1600px] px-4 md:px-10">
         <div className="no-scrollbar flex gap-7 overflow-x-auto border-b border-white/[0.08]">
           {tabs.map((t) => {
             const active = tab === t.key;
@@ -684,12 +745,19 @@ export function DetailPage() {
           transition={{ duration: 0.26, ease: CINEMA_EASE }}
           className="space-y-12 py-8"
         >
+          {detailQuery.isPlaceholderData && tab !== 'overview' && (
+            <CinemaLoader
+              label={lang === 'zh' ? '正在载入详细资料…' : 'Loading details…'}
+              className="py-10"
+            />
+          )}
+
           {/* TV Episodes (shown at top of overview for TV shows, and full list in seasons tab) */}
           {(tab === 'overview' || tab === 'seasons') && item.mediaType === 'tv' && item.seasons.length > 0 && (() => {
             const allEpisodes = seasonQuery.data?.episodes ?? [];
             const visibleEpisodes = tab === 'overview' ? allEpisodes.slice(0, 6) : allEpisodes;
             return (
-              <motion.section {...sectionRevealProps}>
+              <motion.section {...(tab === 'overview' ? sectionRevealProps : {})}>
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
                     <h2 className="text-lg font-semibold text-white">
@@ -737,17 +805,14 @@ export function DetailPage() {
                 </div>
 
                 {seasonQuery.isLoading ? (
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {[1, 2, 3, 4].map((i) => (
-                      <div key={i} className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-[#13151B] p-3 sm:flex-row">
-                        <div className="cinema-skeleton aspect-video w-full shrink-0 rounded-lg sm:w-48" />
-                        <div className="flex flex-1 flex-col justify-center gap-2.5 py-1">
-                          <div className="cinema-skeleton h-4 w-2/3 rounded-md" />
-                          <div className="cinema-skeleton h-3 w-full rounded" />
-                          <div className="cinema-skeleton h-3 w-4/5 rounded" />
-                        </div>
-                      </div>
-                    ))}
+                  <div className="flex items-center justify-center rounded-2xl bg-[#13151B]/65 py-14">
+                    <CinemaLoader
+                      label={
+                        lang === 'zh'
+                          ? `正在载入第 ${selectedSeason} 季分集…`
+                          : `Loading Season ${selectedSeason} episodes…`
+                      }
+                    />
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -759,7 +824,7 @@ export function DetailPage() {
                       return (
                         <div
                           key={ep.episodeNumber}
-                          className="group flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-[#13151B] p-3 transition hover:border-white/20 sm:flex-row"
+                          className="cinema-card-motion group flex flex-col gap-3 rounded-xl bg-[#13151B] p-3 hover:-translate-y-0.5 hover:bg-[#181C26] sm:flex-row"
                         >
                           <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-lg bg-zinc-900 sm:w-48">
                             {stillSrc && (
@@ -837,7 +902,7 @@ export function DetailPage() {
 
           {/* Overview shows up to 3 curated trailers; Trailers tab shows all */}
           {(tab === 'overview' || tab === 'videos') && item.videos.length > 0 && (
-            <motion.section {...sectionRevealProps}>
+            <motion.section {...(tab === 'overview' ? sectionRevealProps : {})}>
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-white">
                   {lang === 'zh' ? '预告与特辑' : 'Trailers & Featurettes'}
@@ -873,7 +938,7 @@ export function DetailPage() {
           )}
 
           {(tab === 'overview' || tab === 'cast') && item.credits.length > 0 && (
-            <motion.section {...sectionRevealProps}>
+            <motion.section {...(tab === 'overview' ? sectionRevealProps : {})}>
               <h2 className="mb-4 text-lg font-semibold text-white">
                 {lang === 'zh' ? '演职人员' : 'Cast & Crew'}
               </h2>
@@ -999,7 +1064,7 @@ export function DetailPage() {
           ) : null)}
 
           {(tab === 'overview' || tab === 'similar') && item.similar.length > 0 && (
-            <motion.section {...sectionRevealProps}>
+            <motion.section {...(tab === 'overview' ? sectionRevealProps : {})}>
               <h2 className="mb-4 text-lg font-semibold text-white">
                 {lang === 'zh' ? '相似推荐' : 'Similar Titles'}
               </h2>
@@ -1011,6 +1076,7 @@ export function DetailPage() {
             </motion.section>
           )}
         </motion.div>
+        </div>
       </div>
     </div>
   );

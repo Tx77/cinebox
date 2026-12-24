@@ -113,7 +113,7 @@ export function MediaCardPoster({
             setLongPressed(false);
           }
         }}
-        className="relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 ease-out md:group-hover:z-20 md:group-hover:-translate-y-1 md:group-hover:scale-[1.03] md:group-hover:ring-white/25 md:group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
+        className="cinema-card-motion relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#13151B] md:group-hover:z-20 md:group-hover:-translate-y-1.5 md:group-hover:scale-[1.035] md:group-hover:shadow-[0_24px_54px_rgba(0,0,0,0.78)]"
       >
         {posterUrl ? (
           <CinemaImage
@@ -122,7 +122,7 @@ export function MediaCardPoster({
             blurhash={item.blurhash}
             dominantColor={item.dominantColor}
             className="h-full w-full"
-            imgClassName="object-cover"
+            imgClassName="object-cover md:group-hover:scale-[1.03]"
             fallbackText={primary}
           />
         ) : (
@@ -155,7 +155,7 @@ export function MediaCardPoster({
         )}
 
         {/* PC-only hover overlay (default state stays clean to prevent double-text) */}
-        <div className="pointer-events-none absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/65 to-transparent p-3.5 opacity-0 transition-opacity duration-200 md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100">
+        <div className="pointer-events-none absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/65 to-transparent p-3.5 opacity-0 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100">
           <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-white">{primary}</h3>
           {secondary && (
             <p className="mt-0.5 truncate text-[10px] uppercase tracking-wider text-zinc-300/80">
@@ -185,7 +185,7 @@ export function MediaCardPoster({
                   e.stopPropagation();
                   openTrailer(item);
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black transition hover:scale-105"
+                className="cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:scale-[1.06] hover:bg-zinc-200"
               >
                 <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
               </button>
@@ -202,7 +202,7 @@ export function MediaCardPoster({
                     status: inWatchlist ? null : 'watchlist',
                   });
                 }}
-                className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
+                className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full border hover:scale-[1.06] ${
                   inWatchlist
                     ? 'border-white/50 bg-white/25 text-white'
                     : 'border-white/25 bg-black/50 text-white hover:bg-white/15'

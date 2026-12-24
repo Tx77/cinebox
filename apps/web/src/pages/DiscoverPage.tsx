@@ -7,6 +7,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, RefreshCw, Star, User, WifiOff }
 import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { CinemaImage } from '../components/CinemaImage';
+import { CinemaLoader } from '../components/CinemaLoader';
 import { CINEMA_EASE, sectionRevealProps, TAB_SPRING } from '../lib/motion';
 
 type SectionKey = 'all' | 'themes' | 'studios' | 'masters' | 'eras' | 'cast';
@@ -57,18 +58,7 @@ export function DiscoverPage() {
   }, [initialFocus]);
 
   if (discoverQuery.isLoading) {
-    return (
-      <div className="min-h-screen bg-[#0B0C10]">
-        <div className="h-[56vh] min-h-[420px] w-full animate-pulse bg-zinc-900/60" />
-        <div className="mx-auto max-w-[1600px] space-y-8 px-4 pt-8 md:px-10">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="aspect-video animate-pulse rounded-2xl bg-zinc-900" />
-            ))}
-          </div>
-        </div>
-      </div>
-    );
+    return <CinemaLoader fullPage />;
   }
 
   if (discoverQuery.isError) {
@@ -315,7 +305,7 @@ export function DiscoverPage() {
               <Link
                 key={col.id}
                 to={col.targetUrl}
-                className="group relative aspect-video overflow-hidden rounded-2xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 ease-out hover:z-10 hover:-translate-y-1 hover:ring-white/25 hover:shadow-[0_20px_50px_rgba(0,0,0,0.68)]"
+                className="cinema-card-motion group relative aspect-video overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.02] hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
               >
                 {col.backdropUrl && (
                   <CinemaImage
@@ -388,7 +378,7 @@ export function DiscoverPage() {
               <Link
                 key={st.name}
                 to={`/catalog?studio=${encodeURIComponent(st.name)}&sort=rating`}
-                className="group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl bg-[#13151B] p-4 ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 ease-out hover:z-10 hover:-translate-y-0.5 hover:ring-white/25 hover:shadow-[0_18px_40px_rgba(0,0,0,0.6)]"
+                className="cinema-card-motion group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl bg-[#13151B] p-4 hover:z-10 hover:-translate-y-1 hover:scale-[1.018] hover:shadow-[0_20px_44px_rgba(0,0,0,0.65)]"
               >
                 {st.backdropUrl && (
                   <div className="absolute inset-0">
@@ -460,7 +450,7 @@ export function DiscoverPage() {
               <Link
                 key={dir.id}
                 to={`/people/${dir.id}`}
-                className="group relative flex min-h-[168px] overflow-hidden rounded-2xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 ease-out hover:z-10 hover:-translate-y-0.5 hover:ring-white/25 hover:shadow-[0_20px_48px_rgba(0,0,0,0.65)]"
+                className="cinema-card-motion group relative flex min-h-[168px] overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.016] hover:shadow-[0_22px_48px_rgba(0,0,0,0.68)]"
               >
                 {dir.backdropUrl && (
                   <div className="absolute inset-0">
@@ -552,7 +542,7 @@ export function DiscoverPage() {
               <Link
                 key={era.key}
                 to={`/catalog?yearStop=${encodeURIComponent(era.key)}&sort=rating`}
-                className="group relative aspect-[16/10] overflow-hidden rounded-2xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transform-gpu transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:ring-white/25"
+                className="cinema-card-motion group relative aspect-[16/10] overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.022] hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]"
               >
                 {era.backdropUrl && (
                   <CinemaImage
@@ -617,7 +607,7 @@ export function DiscoverPage() {
                   to={`/people/${actor.id}`}
                   className="group min-w-0 flex-[0_0_38%] sm:flex-[0_0_22%] lg:flex-[0_0_13.2%]"
                 >
-                  <div className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#13151B] ring-1 ring-inset ring-white/[0.08] transition duration-300 group-hover:-translate-y-1 group-hover:ring-white/25">
+                  <div className="cinema-card-motion relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#13151B] group-hover:-translate-y-1 group-hover:scale-[1.025] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
                     {actor.profileUrl ? (
                       <CinemaImage
                         src={resolveMediaUrl(actor.profileUrl)}

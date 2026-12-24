@@ -16,6 +16,8 @@ import type {
   SearchResponse,
   SyncStatusPayload,
   TmdbSearchResult,
+  TonightMoodKey,
+  TonightPickResponse,
   TvSeasonDetail,
   UserStatus,
 } from '@cinebox/shared';
@@ -96,7 +98,16 @@ export const api = {
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
-  getHome: () => apiFetch<HomePayload>('/api/home'),
+  getHome: (params?: { day?: string; seed?: string }) =>
+    apiFetch<HomePayload>(`/api/home${toQueryString({ day: params?.day, seed: params?.seed })}`),
+  getTonight: (params?: { mood?: TonightMoodKey; exclude?: number[]; day?: string }) =>
+    apiFetch<TonightPickResponse>(
+      `/api/home/tonight${toQueryString({
+        mood: params?.mood,
+        exclude: params?.exclude && params.exclude.length > 0 ? params.exclude.join(',') : undefined,
+        day: params?.day,
+      })}`
+    ),
   getDiscover: () => apiFetch<DiscoverPayload>('/api/discover'),
   getCatalog: (q: CatalogQuery) =>
     apiFetch<CatalogResponse>(`/api/catalog${toQueryString(q as Record<string, any>)}`),
@@ -121,8 +132,15 @@ export const api = {
     }),
 
   getLists: () => apiFetch<ListsPayload>('/api/lists'),
-  getRandomFromList: (q: { status?: string; genre?: string; maxRuntime?: number }) =>
-    apiFetch<{ item: MediaCard | null }>(`/api/lists/random${toQueryString(q)}`),
+  getRandomFromList: (q: { status?: string; genre?: string; maxRuntime?: number; exclude?: number[] }) =>
+    apiFetch<{ item: MediaCard | null }>(
+      `/api/lists/random${toQueryString({
+        status: q.status,
+        genre: q.genre,
+        maxRuntime: q.maxRuntime,
+        exclude: q.exclude && q.exclude.length > 0 ? q.exclude.join(',') : undefined,
+      })}`
+    ),
   createCollection: (name: string, description?: string) =>
     apiFetch<{ id: number; name: string }>('/api/collections', {
       method: 'POST',

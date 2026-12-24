@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ListsPayload } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
 import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, type RawMediaRow } from '../db/mapper.js';
+import { parseExcludeIds, pickRandomFromList } from '../services/tonight-picker.js';
 
 const createCollectionSchema = z.object({
   name: z.string().trim().min(1).max(60),
@@ -79,30 +80,16 @@ export function createListsRoutes(db: CineboxDb): Hono {
     const status = q.status || 'watchlist';
     const genre = q.genre;
     const maxRuntime = q.maxRuntime ? Number(q.maxRuntime) : 0;
+    const excludeIds = parseExcludeIds(q.exclude);
 
-    const clauses: string[] = ['u.status = ?'];
-    const params: (string | number)[] = [status];
+    const item = pickRandomFromList(db, {
+      status,
+      genre,
+      maxRuntime,
+      excludeIds,
+    });
 
-    if (genre && genre !== 'all') {
-      clauses.push('EXISTS (SELECT 1 FROM media_genres mg WHERE mg.media_id = m.id AND mg.genre_key = ?)');
-      params.push(genre);
-    }
-    if (Number.isFinite(maxRuntime) && maxRuntime > 0) {
-      clauses.push('(m.runtime_minutes IS NULL OR m.runtime_minutes <= ?)');
-      params.push(maxRuntime);
-    }
-
-    const row = db
-      .prepare(
-        `${MEDIA_SELECT_WITH_USER}
-         WHERE ${clauses.join(' AND ')}
-         ORDER BY RANDOM()
-         LIMIT 1`
-      )
-      .get(...params) as unknown as RawMediaRow | undefined;
-
-    if (!row) return c.json({ item: null });
-    return c.json({ item: hydrateMediaCards(db, [row])[0] });
+    return c.json({ item });
   });
 
   app.get('/collections', (c) => {

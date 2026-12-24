@@ -238,6 +238,8 @@ export function runMigrations(db: CineboxDb): void {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_media_effective_rating ON media_items(effective_rating DESC, popularity DESC);
     CREATE INDEX IF NOT EXISTS idx_media_type_effective_rating ON media_items(media_type, effective_rating DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_created_at ON media_items(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_videos_media_type ON media_videos(media_id, video_type);
   `);
 
   // Idempotent backfill of normalized media_vibe_tags from vibe_tags_json

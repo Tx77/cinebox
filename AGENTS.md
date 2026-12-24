@@ -39,6 +39,7 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 4. **SPA 深链防遮蔽**：`/media/*` 静态缓存路由必须将纯数字路径（如 `/media/49`）透传给 `index.html`，不得返回 404。
 5. **Tailwind v4 / Radix 避坑红线**：
    - Tailwind v4 编译产物中 `.relative` 可能排在 `.absolute` 后；封装容器（如 `CinemaImage`）若外部已传 `absolute` 或 `fixed`，严禁再拼 `relative`；
+   - Tailwind v4 将 `scale-*` / `translate-*` 编译为独立 CSS 属性（非 `transform`），因此卡片与图片过渡必须使用 `.cinema-card-motion` / `.cinema-img-motion` 或显式包含 `scale,translate` 的 `transition-[...]`，避免 `transition-[transform,...]` 导致缩放生硬；
    - `index.css` 必须保留 `html { scrollbar-gutter: stable; }` 与 `html body[data-scroll-locked]` 高优先级清零规则，防止 `@radix-ui/react-select` / `vaul` 打开时触发页面横向收缩。
 6. **视觉与信息架构红线**（详见 `.agents/skills/cinebox-ui-rules/SKILL.md`）：
    - 主背景 `#0B0C10`，纯白主按钮，克制边缘微光，无高饱和花哨角标。
@@ -51,5 +52,5 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 7. **非 HTTPS 局域网剪贴板兼容**：复制功能必须走 `copyTextSafe()`（含 `execCommand('copy')` 降级）。
 
 ## 5. 当前进度
-- **Phase 1 ~ Phase 5 已完成并上线**（全栈骨架与 SQLite 覆盖索引加固、AI 文案精修与持久化 `jobs` 优先级队列、Web PWA 与 PC 一键桌面启动、OMDb/MDBList 多源评分与全局配额防封、公网只读展示 `READ_ONLY_MODE`、第三 Tab「专题」策展中心 `/discover`、正式域名 `https://cinebox.neoqiqi.com` Caddy 自动 HTTPS 上线，且 `scripts/cinebox-desktop.ps1` 默认开启 `AUTO_CLOUD_SYNC=true` 扩库后自动推云）。
+- **Phase 1 ~ Phase 5.5 已完成并上线**（全栈骨架与 SQLite 覆盖索引加固、AI 文案精修与持久化 `jobs` 优先级队列、Web PWA 与 PC 一键桌面启动、OMDb/MDBList 多源评分与全局配额防封、公网只读展示 `READ_ONLY_MODE`、第三 Tab「专题」策展中心 `/discover`、首页「今日放映大厅」升级与全站无框丝滑动效/`CinemaLoader` 打磨、正式域名 `https://cinebox.neoqiqi.com` Caddy 自动 HTTPS 上线，且 `scripts/cinebox-desktop.ps1` 默认开启 `AUTO_CLOUD_SYNC=true` 扩库后自动推云）。
 - **Phase 6（规划中）**：公网安全防护、Caddy 日志统计告警与法律合规加固，详见 `docs/SECURITY_AND_COMPLIANCE_PLAN.md` 与 `docs/ROADMAP.md`。

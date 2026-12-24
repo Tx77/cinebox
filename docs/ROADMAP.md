@@ -35,6 +35,12 @@
 - [ ] 后续专题深化探索（详见 `docs/CURATED_IDEAS.md`）：展示型编年史时间轴、算法驱动动态轮换专题与多形态沉浸式专题详情页
 - [x] 绑定正式域名与 Caddy 自动 HTTPS 上线（`https://cinebox.neoqiqi.com`，Let's Encrypt 自动续期）
 
+## Phase 5.5：首页「今日放映大厅」升级与全站动效/加载打磨（已完成）
+- [x] 后端策展引擎（`services/home-curator.ts`）与统一选片服务（`services/tonight-picker.ts`）：FNV-1a 确定性采样、软去重回补、Hero 5 席位与冷启动守卫、延伸锚点轮换、Trailer Lounge（零 `/media/yt/*`）、合规考古主题轮换；评分统一走 `effective_rating`，移除 14 次无效 `genreCovers` 查询，新增 `idx_media_created_at` 与 `idx_media_videos_media_type` 索引
+- [x] 首页升级（详见 [HOME_UPGRADE_DESIGN.md](HOME_UPGRADE_DESIGN.md)）：Hero 席位眉标 + HSL 钳位环境光 + `xl:` 5 张胶片预览坞与 `2px` 同步走秒条（支持 Hover/触摸定格与键盘 `←/→`）、`正在热播` 日期印记与「换一批 / 还原今日」、融合「每日一部」的 `TonightStage` 选片台、`TrailerLounge`（PC 62/38 双栏 + 移动胶片条）、动态主题考古头与只读模式适配
+- [x] 视觉与动效精修：修复 Tailwind v4 独立 `scale`/`translate` 属性过渡失效问题（新增 `.cinema-card-motion` / `.cinema-img-motion`），全站卡片去白框并保留丝滑 hover 放大；修复首页与详情页头图底边亚像素接缝（多段底部渐隐至 `10%` 实色 `#0B0C10` + `-inset-px` + 下方全宽 `-mt-1`）；修复详情页 `分季选集` Tab `whileInView` 空白问题；新建极简单色细环 `CinemaLoader` 替换首页/片库/专题/详情/分季/影人页全部灰块骨架，详情页支持缓存预填秒开
+- [x] 验证：新增 `apps/server/test/home.test.ts`，全量 `pnpm test`（19/19）、`pnpm typecheck`、`pnpm build` 及多模式三断点实机浏览器回归通过
+
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)
 - [ ] P0：收紧源站端口（`127.0.0.1:3456` + 防火墙关 `3456`）、开启 Caddy JSON 访问日志与轮转、轻量日志统计/告警脚本、同步前保留历史 DB 快照

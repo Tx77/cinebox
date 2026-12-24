@@ -39,7 +39,7 @@ export function MediaCardLandscape({
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-xl bg-[#13151B] ring-1 ring-inset ring-white/[0.07] transform-gpu transition-[transform,box-shadow] duration-300 ease-out hover:z-10 hover:scale-[1.03] hover:ring-white/25 hover:shadow-[0_18px_45px_rgba(0,0,0,0.65)] ${className}`}
+      className={`cinema-card-motion group relative overflow-hidden rounded-xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.028] hover:shadow-[0_22px_48px_rgba(0,0,0,0.72)] ${className}`}
       onMouseEnter={prefetch}
     >
       <Link to={`/media/${item.id}`} className="block">
@@ -51,7 +51,7 @@ export function MediaCardLandscape({
               blurhash={item.blurhash}
               dominantColor={item.dominantColor}
               className="h-full w-full"
-              imgClassName="object-cover transition-transform duration-500 group-hover:scale-105"
+              imgClassName="object-cover group-hover:scale-[1.05]"
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/20 to-transparent" />
@@ -78,7 +78,7 @@ export function MediaCardLandscape({
           </div>
 
           {/* Hover reveal rich overlay (PC) */}
-          <div className="pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/70 to-transparent p-3.5 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
+          <div className="pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/70 to-transparent p-3.5 opacity-0 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:pointer-events-auto group-hover:opacity-100">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 {item.primaryTrailerKey && (
@@ -90,7 +90,7 @@ export function MediaCardLandscape({
                       e.stopPropagation();
                       openTrailer(item);
                     }}
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black transition hover:scale-105"
+                    className="cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:scale-[1.06] hover:bg-zinc-200"
                   >
                     <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                   </button>
@@ -107,10 +107,10 @@ export function MediaCardLandscape({
                         status: inList ? null : 'watchlist',
                       });
                     }}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full border transition hover:scale-105 ${
+                    className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full border hover:scale-[1.06] ${
                       inList
                         ? 'border-white/50 bg-white/20 text-white'
-                        : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
+                        : 'border-white/25 bg-black/50 text-white hover:bg-white/20'
                     }`}
                   >
                     {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}

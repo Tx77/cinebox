@@ -107,7 +107,16 @@ html body[data-scroll-locked] {
   background: #0B0C10;
 }
 
-/* Refined dark cinema breathing skeleton (always contained, no harsh diagonal glare) */
+/* Refined dark cinema silk shimmer (whisper-light, smooth sweep) */
+@keyframes cinema-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 @keyframes cinema-breathe {
   0%, 100% {
     opacity: 0.42;
@@ -117,11 +126,46 @@ html body[data-scroll-locked] {
   }
 }
 
+@keyframes cinema-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Shared Tailwind v4 safe motion utilities (explicitly transitions standalone scale/translate) */
+.cinema-card-motion {
+  transition-property: transform, scale, translate, box-shadow, opacity, background-color;
+  transition-duration: 380ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, scale, translate;
+}
+
+.cinema-img-motion {
+  transition-property: transform, scale, opacity;
+  transition-duration: 560ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, scale;
+}
+
 .cinema-skeleton {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.025) 100%);
-  animation: cinema-breathe 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.025) 0%,
+    rgba(255, 255, 255, 0.055) 50%,
+    rgba(255, 255, 255, 0.025) 100%
+  );
+  background-size: 200% 100%;
+  animation: cinema-shimmer 2.2s linear infinite;
+}
+
+.cinema-loading-delayed {
+  opacity: 0;
+  animation: cinema-fade-in 320ms ease-out 140ms forwards;
 }
 
 .cinema-img-pulse {
@@ -129,9 +173,32 @@ html body[data-scroll-locked] {
   animation: cinema-breathe 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes hero-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hero-progress-bar {
+  transform-origin: left;
+  animation: hero-progress-fill 7500ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cinema-skeleton,
-  .cinema-img-pulse {
+  .cinema-img-pulse,
+  .hero-progress-bar {
     animation: none;
+  }
+  .cinema-loading-delayed {
+    animation: none;
+    opacity: 1;
+  }
+  .cinema-card-motion,
+  .cinema-img-motion {
+    transition-duration: 0ms;
   }
 }

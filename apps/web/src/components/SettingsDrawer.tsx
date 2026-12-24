@@ -137,6 +137,28 @@ export function SettingsDrawer() {
     void qc.invalidateQueries({ queryKey: ['admin-status'] });
   };
 
+  // Auto-refresh home and library caches when a background init/sync/expand job finishes or library grows
+  const prevRunningRef = useRef<boolean>(false);
+  const prevTotalMediaRef = useRef<number | null>(null);
+  const currentRunning = Boolean(statusQuery.data?.task.running);
+  const currentTotalMedia = statusQuery.data?.stats.totalMedia ?? null;
+  useEffect(() => {
+    const finishedTask = prevRunningRef.current && !currentRunning;
+    const grew =
+      prevTotalMediaRef.current !== null &&
+      currentTotalMedia !== null &&
+      currentTotalMedia > prevTotalMediaRef.current;
+
+    if (finishedTask || grew) {
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: ['lists'] });
+      void qc.invalidateQueries({ queryKey: ['people'] });
+    }
+    prevRunningRef.current = currentRunning;
+    prevTotalMediaRef.current = currentTotalMedia;
+  }, [currentRunning, currentTotalMedia, qc]);
+
   const saveConfigMutation = useMutation({
     mutationFn: () =>
       api.updateConfig({

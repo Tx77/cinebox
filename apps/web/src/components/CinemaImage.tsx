@@ -77,7 +77,7 @@ export function CinemaImage({
 
   const settleTiming = kenBurns
     ? 'duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
-    : 'duration-500 ease-out';
+    : 'duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]';
   const hiddenScale = kenBurns ? 'scale-[1.06]' : 'scale-[1.03]';
 
   return (
@@ -117,7 +117,7 @@ export function CinemaImage({
           fetchPriority={priority ? 'high' : 'auto'}
           onLoad={() => setLoadedSrc(src)}
           onError={() => setFailedSrc(src)}
-          className={`h-full w-full transition-[opacity,transform] ${settleTiming} ${
+          className={`h-full w-full transition-[opacity,transform,scale] ${settleTiming} ${
             isLoaded ? 'scale-100 opacity-100' : `${hiddenScale} opacity-0`
           } ${imgClassName}`}
         />
