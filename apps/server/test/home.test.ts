@@ -402,4 +402,32 @@ describe('Home Curation Engine & Tonight Picker', () => {
       assert.ok(cat.total > 0, `catalogUrl ${home.archaeology.catalogUrl} should return items`);
     }
   });
+
+  it('excludes upcoming unreleased titles from /api/home/tonight and /api/lists/random', async () => {
+    const { ctx } = createTempApp();
+    const today = shanghaiDay();
+    const futureYear = Number(today.slice(0, 4)) + 1;
+    const futureDate = `${futureYear}-04-28`;
+
+    const res = ctx.db
+      .prepare(
+        `INSERT INTO media_items (
+          tmdb_id, media_type, title_zh, title_original, release_year, release_date,
+          runtime_minutes, rating_tmdb, effective_rating, vote_count, popularity, backdrop_path, poster_path
+        ) VALUES (777001, 'movie', '未上映测试片', 'Upcoming Test', ?, ?, 110, 9.5, 9.5, 500, 999, 'backdrop/u.webp', 'poster/u.webp')`
+      )
+      .run(futureYear, futureDate);
+    const upcomingId = Number(res.lastInsertRowid);
+    ctx.db.prepare(`INSERT INTO user_states (media_id, status) VALUES (?, 'watchlist')`).run(upcomingId);
+
+    const tonightAll = (await (await ctx.app.request(`/api/home/tonight?mood=all&day=${today}`)).json()) as TonightPickResponse;
+    assert.equal(tonightAll.item, null);
+    assert.deepEqual(tonightAll.availableMoods, []);
+
+    const tonightWl = (await (await ctx.app.request(`/api/home/tonight?mood=watchlist&day=${today}`)).json()) as TonightPickResponse;
+    assert.equal(tonightWl.item, null);
+
+    const listRand = (await (await ctx.app.request('/api/lists/random?status=watchlist')).json()) as { item: { id: number } | null };
+    assert.equal(listRand.item, null);
+  });
 });

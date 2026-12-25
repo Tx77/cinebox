@@ -228,6 +228,12 @@ export function runMigrations(db: CineboxDb): void {
     db.exec(`ALTER TABLE media_items ADD COLUMN ratings_updated_at TEXT;`);
   }
 
+  // Idempotent migration: decouple TMDB metadata sync time from AI refine / ratings updates
+  if (!cols.some((c) => c.name === 'tmdb_synced_at')) {
+    db.exec(`ALTER TABLE media_items ADD COLUMN tmdb_synced_at TEXT;`);
+    db.exec(`UPDATE media_items SET tmdb_synced_at = updated_at WHERE tmdb_synced_at IS NULL;`);
+  }
+
   // Backfill effective_rating for any rows missing or out of sync with individual ratings
   db.exec(`
     UPDATE media_items
@@ -239,6 +245,8 @@ export function runMigrations(db: CineboxDb): void {
     CREATE INDEX IF NOT EXISTS idx_media_effective_rating ON media_items(effective_rating DESC, popularity DESC);
     CREATE INDEX IF NOT EXISTS idx_media_type_effective_rating ON media_items(media_type, effective_rating DESC);
     CREATE INDEX IF NOT EXISTS idx_media_created_at ON media_items(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_release_date ON media_items(release_date);
+    CREATE INDEX IF NOT EXISTS idx_media_tmdb_synced_at ON media_items(tmdb_synced_at);
     CREATE INDEX IF NOT EXISTS idx_media_videos_media_type ON media_videos(media_id, video_type);
   `);
 

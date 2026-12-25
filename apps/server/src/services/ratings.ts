@@ -1,8 +1,9 @@
-import type { MediaType } from '@cinebox/shared';
+import { isUpcomingRelease, type MediaType } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
 import { fetchExternal } from './http.js';
 import { QuotaLimitError, type QuotaGuard } from './quota.js';
+import { resolveCuratedDay } from './tonight-picker.js';
 
 export type RatingsProvider = 'omdb' | 'mdblist';
 
@@ -181,7 +182,7 @@ export class RatingsService {
 
     const row = this.db
       .prepare(
-        `SELECT id, tmdb_id, media_type, imdb_id, ratings_updated_at
+        `SELECT id, tmdb_id, media_type, imdb_id, release_date, ratings_updated_at
          FROM media_items WHERE id = ?`
       )
       .get(mediaId) as
@@ -190,6 +191,7 @@ export class RatingsService {
           tmdb_id: number;
           media_type: MediaType;
           imdb_id: string | null;
+          release_date: string | null;
           ratings_updated_at: string | null;
         }
       | undefined;
@@ -197,6 +199,9 @@ export class RatingsService {
     if (!row) return { skipped: true, reason: '作品不存在' };
     if (row.tmdb_id >= 910001 && row.tmdb_id <= 910099) {
       return { skipped: true, reason: '演示条目跳过外部评分拉取' };
+    }
+    if (!opts.force && isUpcomingRelease(row.release_date, resolveCuratedDay())) {
+      return { skipped: true, reason: '影片尚未上映，跳过外部评分拉取' };
     }
 
     if (!opts.force && row.ratings_updated_at) {

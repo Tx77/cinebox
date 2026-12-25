@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Bookmark, Check, EyeOff, Play, Plus, Tv } from 'lucide-react';
-import { getPrimaryScore, PROVIDER_MAP, type MediaCard, type UserStatus } from '@cinebox/shared';
+import { getPrimaryScore, isUpcomingRelease, PROVIDER_MAP, type MediaCard, type UserStatus } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { getDisplayTitles } from '../lib/clipboard';
 import { useApp } from '../context/AppContext';
@@ -39,6 +39,10 @@ export function MediaCardPoster({
 
   const { primary, secondary } = getDisplayTitles(item, lang);
   const score = getPrimaryScore(item);
+  const upcoming = isUpcomingRelease(item.releaseDate);
+  const hasImdb = item.ratings.imdb != null && item.ratings.imdb > 0;
+  const hasDouban = item.ratings.douban != null && item.ratings.douban > 0;
+  const hasTmdb = item.ratings.tmdb != null && item.ratings.tmdb > 0;
   const posterUrl = resolveMediaUrl(item.posterUrl || item.backdropUrl, 420);
   const status = item.userState?.status;
   const inWatchlist = status === 'watchlist';
@@ -140,12 +144,16 @@ export function MediaCardPoster({
           />
         )}
 
-        {/* Mobile subtle score pill (top-right) */}
-        {score && (
+        {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}
+        {score ? (
           <span className="absolute right-1.5 top-1.5 rounded-md bg-black/68 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums backdrop-blur-xs md:hidden">
             {score.value}
           </span>
-        )}
+        ) : upcoming ? (
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-black/68 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 backdrop-blur-xs md:hidden">
+            {lang === 'zh' ? '待映' : 'Soon'}
+          </span>
+        ) : null}
 
         {/* Optional corner status marker */}
         {showStatusDot && status && (
@@ -163,12 +171,19 @@ export function MediaCardPoster({
             </p>
           )}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-300 tabular-nums">
-            {item.ratings.imdb != null && <span>IMDb {item.ratings.imdb.toFixed(1)}</span>}
-            {item.ratings.douban != null && <span>豆瓣 {item.ratings.douban.toFixed(1)}</span>}
-            {item.ratings.imdb == null && item.ratings.douban == null && item.ratings.tmdb != null && (
-              <span>TMDB {item.ratings.tmdb.toFixed(1)}</span>
+            {hasImdb && <span>IMDb {item.ratings.imdb!.toFixed(1)}</span>}
+            {hasDouban && <span>豆瓣 {item.ratings.douban!.toFixed(1)}</span>}
+            {!hasImdb && !hasDouban && hasTmdb && (
+              <span>TMDB {item.ratings.tmdb!.toFixed(1)}</span>
             )}
-            {item.releaseYear && <span className="text-zinc-500">· {item.releaseYear}</span>}
+            {upcoming && item.releaseDate ? (
+              <span className="text-zinc-200">
+                {(hasImdb || hasDouban || hasTmdb ? '· ' : '') +
+                  (lang === 'zh' ? `即将上映 · ${item.releaseDate}` : `Upcoming · ${item.releaseDate}`)}
+              </span>
+            ) : (
+              item.releaseYear && <span className="text-zinc-500">· {item.releaseYear}</span>
+            )}
             {displayProvider && (
               <span className="text-zinc-400">
                 · {PROVIDER_MAP.get(displayProvider)?.shortLabel ?? displayProvider}
@@ -220,7 +235,11 @@ export function MediaCardPoster({
         <div className="mt-1.5 px-0.5 md:hidden">
           <div className="truncate text-[12px] font-medium text-zinc-100">{primary}</div>
           <div className="truncate text-[10px] text-zinc-500 tabular-nums">
-            {item.releaseYear ?? ''}
+            {upcoming && item.releaseDate
+              ? lang === 'zh'
+                ? `待映 · ${item.releaseDate}`
+                : `Upcoming · ${item.releaseDate}`
+              : item.releaseYear ?? ''}
             {item.userState?.personalRating ? ` · ★${item.userState.personalRating}` : ''}
           </div>
         </div>

@@ -382,6 +382,7 @@ function moodThresholds(totalItems: number, currentYear: number) {
 }
 
 const NOT_SKIPPED_SQL = `(u.status IS NULL OR u.status != 'skipped')`;
+const RELEASED_SQL = `(m.release_date IS NULL OR m.release_date = '' OR m.release_date <= ?)`;
 const QUICK_CONDITION_SQL = `((m.media_type = 'movie' AND m.runtime_minutes BETWEEN 60 AND 115) OR (m.media_type = 'tv' AND m.runtime_minutes BETWEEN 15 AND 45))`;
 
 export function getAvailableTonightMoods(
@@ -405,9 +406,9 @@ export function getAvailableTonightMoods(
          SUM(CASE WHEN u.status = 'watchlist' THEN 1 ELSE 0 END) AS watchlist_cnt
        FROM media_items m
        LEFT JOIN user_states u ON u.media_id = m.id
-       WHERE ${NOT_SKIPPED_SQL}`
+       WHERE ${NOT_SKIPPED_SQL} AND ${RELEASED_SQL}`
     )
-    .get(masterpieceMinVotes, hiddenGemMinVotes, recentMinYear) as {
+    .get(masterpieceMinVotes, hiddenGemMinVotes, recentMinYear, opts.curatedDay) as {
     active_cnt: number;
     quick_cnt: number | null;
     masterpiece_cnt: number | null;
@@ -432,9 +433,10 @@ function queryMoodCandidates(
   db: CineboxDb,
   mood: TonightMoodKey,
   totalItems: number,
-  currentYear: number,
+  curatedDay: string,
   limit = 120
 ): LiteTonightRow[] {
+  const currentYear = Number(curatedDay.slice(0, 4));
   const { masterpieceMinVotes, hiddenGemMinVotes, recentMinYear } = moodThresholds(totalItems, currentYear);
 
   const selectCols = `
@@ -471,33 +473,36 @@ function queryMoodCandidates(
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.backdrop_path IS NOT NULL
            AND m.effective_rating >= 7.6
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
       )
-      .all(limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, limit) as unknown as LiteTonightRow[];
     if (strict.length > 0) return strict;
 
     const withBackdrop = db
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.backdrop_path IS NOT NULL
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
       )
-      .all(limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, limit) as unknown as LiteTonightRow[];
     if (withBackdrop.length > 0) return withBackdrop;
 
     return db
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
       )
-      .all(limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, limit) as unknown as LiteTonightRow[];
   }
 
   if (mood === 'quick') {
@@ -505,22 +510,24 @@ function queryMoodCandidates(
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND ${QUICK_CONDITION_SQL}
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
       )
-      .all(limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, limit) as unknown as LiteTonightRow[];
     if (strict.length > 0) return strict;
 
     return db
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.runtime_minutes IS NOT NULL
          ORDER BY m.runtime_minutes ASC, m.effective_rating DESC
          LIMIT ?`
       )
-      .all(Math.min(limit, 24)) as unknown as LiteTonightRow[];
+      .all(curatedDay, Math.min(limit, 24)) as unknown as LiteTonightRow[];
   }
 
   if (mood === 'masterpiece') {
@@ -528,12 +535,13 @@ function queryMoodCandidates(
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.effective_rating >= 8.0
            AND m.vote_count >= ?
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
       )
-      .all(masterpieceMinVotes, limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, masterpieceMinVotes, limit) as unknown as LiteTonightRow[];
   }
 
   if (mood === 'hidden_gem') {
@@ -541,12 +549,13 @@ function queryMoodCandidates(
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.effective_rating >= 7.6
            AND m.vote_count BETWEEN ? AND 2500
          ORDER BY m.effective_rating DESC, m.vote_count ASC
          LIMIT ?`
       )
-      .all(hiddenGemMinVotes, limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, hiddenGemMinVotes, limit) as unknown as LiteTonightRow[];
   }
 
   if (mood === 'recent') {
@@ -554,12 +563,13 @@ function queryMoodCandidates(
       .prepare(
         `${selectCols}
          WHERE ${NOT_SKIPPED_SQL}
+           AND ${RELEASED_SQL}
            AND m.release_year >= ?
            AND m.effective_rating >= 6.8
          ORDER BY m.release_year DESC, m.effective_rating DESC
          LIMIT ?`
       )
-      .all(recentMinYear, limit) as unknown as LiteTonightRow[];
+      .all(curatedDay, recentMinYear, limit) as unknown as LiteTonightRow[];
   }
 
   // watchlist (strict: never fall back to non-watchlist)
@@ -567,10 +577,11 @@ function queryMoodCandidates(
     .prepare(
       `${selectCols}
        WHERE u.status = 'watchlist'
+         AND ${RELEASED_SQL}
        ORDER BY u.updated_at DESC, m.effective_rating DESC
        LIMIT ?`
     )
-    .all(limit) as unknown as LiteTonightRow[];
+    .all(curatedDay, limit) as unknown as LiteTonightRow[];
 }
 
 export interface TonightInitialCandidate {
@@ -598,9 +609,8 @@ export function pickTonightInitialCandidate(
   }
 ): TonightInitialCandidate | null {
   if (opts.totalItems === 0) return null;
-  const currentYear = Number(opts.curatedDay.slice(0, 4));
   const currentMonth = opts.curatedDay.slice(5, 7);
-  const candidates = queryMoodCandidates(db, 'all', opts.totalItems, currentYear, 80);
+  const candidates = queryMoodCandidates(db, 'all', opts.totalItems, opts.curatedDay, 80);
   if (candidates.length === 0) return null;
 
   const scored = candidates.map((row) => {
@@ -664,9 +674,8 @@ export function pickTonightInteractive(
     return { item: null, availableMoods };
   }
 
-  const currentYear = Number(opts.curatedDay.slice(0, 4));
   const currentMonth = opts.curatedDay.slice(5, 7);
-  const candidates = queryMoodCandidates(db, normalizedMood, totalItems, currentYear, 120);
+  const candidates = queryMoodCandidates(db, normalizedMood, totalItems, opts.curatedDay, 120);
   if (candidates.length === 0) {
     return { item: null, availableMoods };
   }
@@ -723,8 +732,9 @@ export function pickRandomFromList(
     excludeIds?: number[];
   }
 ): MediaCard | null {
-  const clauses: string[] = ['u.status = ?'];
-  const params: (string | number)[] = [opts.status];
+  const today = resolveCuratedDay();
+  const clauses: string[] = ['u.status = ?', RELEASED_SQL];
+  const params: (string | number)[] = [opts.status, today];
 
   if (opts.genre && opts.genre !== 'all') {
     clauses.push('EXISTS (SELECT 1 FROM media_genres mg WHERE mg.media_id = m.id AND mg.genre_key = ?)');

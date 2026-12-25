@@ -226,6 +226,15 @@ export const api = {
       ok: boolean;
       result?: { provider: string; imdb: number | null; rt: number | null; mc: number | null };
     }>(`/api/media/${id}/ratings`, { method: 'POST' }),
+  refreshMediaMetadata: (id: number) =>
+    apiFetch<{
+      ok: boolean;
+      id: number;
+      releaseDate: string | null;
+      episodeStatus: string | null;
+      ratingTmdb: number | null;
+      tmdbSyncedAt: string | null;
+    }>(`/api/media/${id}/refresh`, { method: 'POST' }),
   importBackup: (payload: BackupPayload) =>
     apiFetch<{
       ok: boolean;

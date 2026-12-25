@@ -58,22 +58,30 @@ if (configManager.readOnly) {
     }
   });
 
+  tmdb.setOnSyncCompleted(({ updated }) => {
+    if (updated > 0 && process.env.AUTO_CLOUD_SYNC === 'true') {
+      triggerCloudSync();
+    }
+  });
+
   // Start persistent single-concurrency background job queue (AI refine + snowball recommendations + ratings)
   jobWorker.start(2000);
 
-  // Smart startup catch-up: wait for local proxy readiness with retries at 45s / 3m / 8m
+  // Smart startup catch-up: wait for local proxy readiness with retries at 45s / 3m / 8m.
+  // Check DB logs BEFORE probing TMDB so restarts on the same day emit zero API requests.
   let catchupStarted = false;
   const retryDelaysMs = [45_000, 180_000, 480_000];
   for (const delay of retryDelaysMs) {
     const timer = setTimeout(async () => {
       if (catchupStarted) return;
       const cfg = configManager.get();
-      if (
-        !cfg.tmdbApiKey ||
-        !cfg.limits.autoExpandDaily ||
-        tmdb.hasExpandedToday() ||
-        !quota.isAvailable('tmdb', 20)
-      ) {
+      const needSync = !tmdb.hasSyncedToday();
+      const needExpand =
+        cfg.limits.autoExpandDaily &&
+        !tmdb.hasExpandedToday() &&
+        tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems;
+
+      if (!cfg.tmdbApiKey || (!needSync && !needExpand) || !quota.isAvailable('tmdb', 20)) {
         return;
       }
       const probe = await tmdb.testConnection().catch(() => ({ ok: false, message: 'unreachable' }));
@@ -82,12 +90,10 @@ if (configManager.readOnly) {
         return;
       }
       catchupStarted = true;
-      await tmdb.runDailySync();
-      if (
-        !tmdb.hasExpandedToday() &&
-        tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems &&
-        quota.isAvailable('tmdb', 20)
-      ) {
+      if (needSync) {
+        await tmdb.runDailySync();
+      }
+      if (needExpand && !tmdb.hasExpandedToday() && quota.isAvailable('tmdb', 20)) {
         tmdb.startExpandLibrary({ limit: cfg.limits.expandBatchSize });
       }
     }, delay);
@@ -98,7 +104,9 @@ if (configManager.readOnly) {
   cron.schedule('0 4 * * *', async () => {
     const cfg = configManager.get();
     enforceMediaCacheCap(configManager.mediaDir, cfg.limits.mediaCacheMaxMb);
-    await tmdb.runDailySync();
+    if (cfg.tmdbApiKey && !tmdb.hasSyncedToday()) {
+      await tmdb.runDailySync();
+    }
     if (
       cfg.tmdbApiKey &&
       cfg.limits.autoExpandDaily &&

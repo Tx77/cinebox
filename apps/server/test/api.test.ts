@@ -5,10 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { createCineboxApp } from '../src/app.js';
-import { normalizeTmdbGenres } from '@cinebox/shared';
-import { QuotaLimitError } from '../src/services/quota.js';
+import { isUpcomingRelease, normalizeTmdbGenres } from '@cinebox/shared';
+import { QuotaLimitError, getTodayUtc } from '../src/services/quota.js';
 import { parseMdblistResponse, parseOmdbResponse } from '../src/services/ratings.js';
-import { curateTmdbVideos } from '../src/services/tmdb.js';
+import { STALE_REFRESH_QUOTA_RESERVE, curateTmdbVideos } from '../src/services/tmdb.js';
 import { enforceMediaCacheCap } from '../src/services/media-cache.js';
 
 describe('Cinebox Server Integration', () => {
@@ -541,6 +541,7 @@ describe('Cinebox Server Integration', () => {
         ['GET', '/api/admin/backup-db'],
         ['GET', '/api/admin/export'],
         ['POST', '/api/people/1/sync'],
+        ['POST', '/api/media/1/refresh'],
       ];
       for (const [method, p] of blocked) {
         const res = await reader.app.request(p, {
@@ -618,5 +619,111 @@ describe('Cinebox Server Integration', () => {
     const badRes = await ctx.app.request(`/media/${bigRel}?w=9999`);
     assert.equal(badRes.status, 200);
     assert.equal(fs.existsSync(path.join(tmpDir, 'media', '_opt', '9999')), false);
+  });
+
+  it('checks isUpcomingRelease boundaries and rejects manual refresh on demo items', async () => {
+    assert.equal(isUpcomingRelease('2027-04-28', '2026-12-25'), true);
+    assert.equal(isUpcomingRelease('2026-12-25', '2026-12-25'), false);
+    assert.equal(isUpcomingRelease('2026-12-24', '2026-12-25'), false);
+    assert.equal(isUpcomingRelease(null, '2026-12-25'), false);
+    assert.equal(isUpcomingRelease('', '2026-12-25'), false);
+    assert.equal(isUpcomingRelease('2027', '2026-12-25'), false);
+
+    // Demo item (id 1) must be rejected cleanly with 400
+    const res = await ctx.app.request('/api/media/1/refresh', { method: 'POST' });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as { error: string };
+    assert.ok(body.error.includes('演示'));
+  });
+
+  it('selects stale refresh targets across all 4 buckets, enforces restart dedup and quota reserve, and skips ratings for upcoming titles', async () => {
+    const fDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-fresh-test-'));
+    let app1: ReturnType<typeof createCineboxApp> | undefined;
+    let app2: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      app1 = createCineboxApp({ dataDir: fDir });
+      app1.configManager.update({
+        tmdbApiKey: 'dummy-test-key',
+        ratings: { enabled: true, omdbApiKey: 'dummy-omdb' },
+        limits: { tmdbDailyLimit: 200 },
+      });
+
+      const insert = app1.db.prepare(
+        `INSERT INTO media_items (
+          tmdb_id, media_type, imdb_id, title_original, release_date, episode_status,
+          rating_tmdb, vote_count, tmdb_synced_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      // Demo item (must always be excluded)
+      insert.run(910005, 'movie', 'tt0000005', 'Demo Stale', '2026-12-01', null, 0, 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+      // Bucket 1: release_transition (released within 180d, synced before release, 0 rating)
+      const b1Id = Number(
+        insert.run(500001, 'movie', 'tt5000001', 'Just Released', '2026-12-20', null, 0, 0, '2026-12-01 00:00:00', '2026-12-01 00:00:00').lastInsertRowid
+      );
+      // Bucket 2: ongoing_tv (synced > 7d ago)
+      const b2Id = Number(
+        insert.run(500002, 'tv', 'tt5000002', 'Ongoing Show', '2026-10-01', '更新至 S01E04', 8.1, 200, '2026-12-10 00:00:00', '2026-12-10 00:00:00').lastInsertRowid
+      );
+      // Bucket 3: missing_providers (recent movie <= 180d, no providers, synced > 14d ago)
+      const b3Id = Number(
+        insert.run(500003, 'movie', 'tt5000003', 'No Providers Yet', '2026-11-01', null, 7.6, 500, '2026-12-01 00:00:00', '2026-12-01 00:00:00').lastInsertRowid
+      );
+      // Bucket 4: upcoming_reschedule (> 7d in future, synced > 30d ago)
+      const b4Id = Number(
+        insert.run(500004, 'movie', 'tt5000004', 'Zelda Future', '2027-04-28', null, 0, 0, '2026-11-01 00:00:00', '2026-11-01 00:00:00').lastInsertRowid
+      );
+      // Recently synced ongoing TV (within 7d cooldown, must NOT be picked even if updated_at is old)
+      insert.run(500005, 'tv', 'tt5000005', 'Fresh TV', '2026-10-01', '更新至 S01E05', 8.2, 300, new Date().toISOString().replace('T', ' ').slice(0, 19), '2026-01-01 00:00:00');
+
+      const targets = app1.tmdb.selectStaleRefreshTargets(12, '2026-12-25');
+      const byId = new Map(targets.map((t) => [t.id, t.reason]));
+      assert.equal(targets.length, 4);
+      assert.equal(byId.get(b1Id), 'release_transition');
+      assert.equal(byId.get(b2Id), 'ongoing_tv');
+      assert.equal(byId.get(b3Id), 'missing_providers');
+      assert.equal(byId.get(b4Id), 'upcoming_reschedule');
+      assert.deepEqual(
+        targets.map((t) => t.id),
+        [b1Id, b2Id, b3Id, b4Id]
+      );
+
+      // Upcoming title skips external ratings fetch without burning quota
+      const ratingRes = await app1.ratings.fetchRatingsForMedia(b4Id);
+      assert.equal(ratingRes.skipped, true);
+      assert.ok(ratingRes.reason?.includes('尚未上映'));
+      assert.equal(app1.quota.getSnapshot('omdb').used, 0);
+
+      // Quota reserve guard: when remaining < STALE_REFRESH_QUOTA_RESERVE, freshness pass skips cleanly
+      const dayUtc = getTodayUtc();
+      const nearLimit = 200 - STALE_REFRESH_QUOTA_RESERVE + 1;
+      app1.db
+        .prepare(
+          `INSERT INTO api_usage (provider, day_utc, request_count) VALUES ('tmdb', ?, ?)
+           ON CONFLICT(provider, day_utc) DO UPDATE SET request_count = excluded.request_count`
+        )
+        .run(dayUtc, nearLimit);
+      const qRes = await app1.tmdb.runFreshnessPass({ today: '2026-12-25' });
+      assert.equal(qRes.refreshed, 0);
+      assert.equal(qRes.skippedReason, 'quota_reserve');
+      assert.equal(app1.quota.getSnapshot('tmdb').used, nearLimit);
+
+      // Restart dedup: record today's sync + freshness, close DB, reopen fresh app instance
+      app1.db.prepare(`INSERT INTO sync_logs (action, status, message, items_added) VALUES ('sync', 'ok', 'done', 3)`).run();
+      app1.db.prepare(`INSERT INTO sync_logs (action, status, message, items_added) VALUES ('freshness', 'ok', 'done', 2)`).run();
+      app1.db.close();
+      app1 = undefined;
+
+      app2 = createCineboxApp({ dataDir: fDir });
+      assert.equal(app2.tmdb.hasSyncedToday(), true);
+      assert.equal(app2.tmdb.hasFreshnessRefreshedToday(), true);
+      const dedupRes = await app2.tmdb.runFreshnessPass({ today: '2026-12-25' });
+      assert.equal(dedupRes.refreshed, 0);
+      assert.equal(dedupRes.skippedReason, 'already_refreshed_today');
+    } finally {
+      app1?.db.close();
+      app2?.db.close();
+      fs.rmSync(fDir, { recursive: true, force: true });
+    }
   });
 });

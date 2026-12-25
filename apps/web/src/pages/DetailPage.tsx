@@ -19,6 +19,7 @@ import {
 import {
   formatCopyText,
   getGenreLabel,
+  isUpcomingRelease,
   renderCustomLink,
   type CatalogResponse,
   type HomePayload,
@@ -246,6 +247,24 @@ export function DetailPage() {
     onError: (err) => toast(err instanceof Error ? err.message : '评分刷新失败'),
   });
 
+  const refreshMetadataMutation = useMutation({
+    mutationFn: () => api.refreshMediaMetadata(mediaId),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['media', mediaId] });
+      void qc.invalidateQueries({ queryKey: ['tv-season', mediaId] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      void qc.invalidateQueries({ queryKey: ['lists'] });
+      const info = res.episodeStatus || res.releaseDate || '';
+      toast(
+        lang === 'zh'
+          ? `已同步最新资料${info ? `：${info}` : ''}`
+          : `Metadata synced${info ? `: ${info}` : ''}`
+      );
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : lang === 'zh' ? '同步失败' : 'Sync failed'),
+  });
+
   const detailQuery = useQuery({
     queryKey: ['media', mediaId],
     queryFn: () => api.getMediaDetail(mediaId),
@@ -333,8 +352,9 @@ export function DetailPage() {
         ? item.overviewZh || item.overviewOriginal
         : item.overviewZhRefined || item.overviewZh || item.overviewOriginal;
 
+  const upcoming = isUpcomingRelease(item.releaseDate);
   const metaParts = [
-    item.releaseYear ? String(item.releaseYear) : null,
+    !upcoming && item.releaseYear ? String(item.releaseYear) : null,
     formatRuntime(item.runtimeMinutes, lang),
     item.genres.slice(0, 2).map((g) => getGenreLabel(g, lang)).join(' · ') || null,
     item.episodeStatus || item.certification || null,
@@ -431,9 +451,14 @@ export function DetailPage() {
               variants={fadeSlideUp(18, 0.42)}
               className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-300 tabular-nums md:text-[13px]"
             >
+              {upcoming && item.releaseDate && (
+                <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums">
+                  {lang === 'zh' ? `即将上映 · ${item.releaseDate}` : `Upcoming · ${item.releaseDate}`}
+                </span>
+              )}
               {metaParts.map((part, idx) => (
                 <span key={`${part}-${idx}`} className="inline-flex items-center gap-2">
-                  {idx > 0 && <span className="text-zinc-500">·</span>}
+                  {(idx > 0 || (upcoming && item.releaseDate)) && <span className="text-zinc-500">·</span>}
                   <span>{part}</span>
                 </span>
               ))}
@@ -485,6 +510,21 @@ export function DetailPage() {
 
             <motion.div variants={fadeSlideUp(18, 0.45)} className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
               <RatingsRow ratings={item.ratings} className="text-xs md:text-[13px]" />
+              {!readOnly &&
+                !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
+                configQuery.data?.hasTmdbApiKey && (
+                  <button
+                    type="button"
+                    disabled={refreshMetadataMutation.isPending}
+                    onClick={() => refreshMetadataMutation.mutate()}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-200 transition hover:bg-white/[0.14] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshMetadataMutation.isPending ? 'animate-spin' : ''}`} />
+                    {refreshMetadataMutation.isPending
+                      ? lang === 'zh' ? '同步中...' : 'Syncing...'
+                      : lang === 'zh' ? '同步最新资料' : 'Sync Metadata'}
+                  </button>
+                )}
               {!readOnly &&
                 !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
                 (configQuery.data?.ratings?.hasOmdbApiKey || configQuery.data?.ratings?.hasMdblistApiKey) && (

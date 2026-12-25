@@ -1,4 +1,5 @@
 import {
+  getLocalDateString,
   normalizeTmdbGenres,
   normalizeTmdbNetworkId,
   normalizeTmdbProviderId,
@@ -10,6 +11,17 @@ import {
   type TvEpisode,
   type UserStatus,
 } from '@cinebox/shared';
+
+export const STALE_REFRESH_MAX_PER_DAY = 12;
+export const STALE_REFRESH_QUOTA_RESERVE = 80;
+
+export interface StaleRefreshTarget {
+  id: number;
+  tmdbId: number;
+  mediaType: MediaType;
+  sourceTag: string | null;
+  reason: 'release_transition' | 'ongoing_tv' | 'missing_providers' | 'upcoming_reschedule';
+}
 import type { ConfigManager } from '../config.js';
 import { withTransaction, type CineboxDb } from '../db/index.js';
 import { refreshMediaFts } from '../db/migrations.js';
@@ -259,6 +271,7 @@ export class TmdbService {
   };
   private onMediaSynced: ((mediaId: number) => void) | null = null;
   private onExpandCompleted: ((info: { added: number }) => void) | null = null;
+  private onSyncCompleted: ((info: { updated: number }) => void) | null = null;
 
   constructor(
     private db: CineboxDb,
@@ -272,6 +285,10 @@ export class TmdbService {
 
   setOnExpandCompleted(cb: (info: { added: number }) => void): void {
     this.onExpandCompleted = cb;
+  }
+
+  setOnSyncCompleted(cb: (info: { updated: number }) => void): void {
+    this.onSyncCompleted = cb;
   }
 
   getTaskState(): SyncTaskState {
@@ -289,13 +306,13 @@ export class TmdbService {
   private isFreshInDb(tmdbId: number, mediaType: MediaType, maxAgeHours: number): boolean {
     const row = this.db
       .prepare(
-        `SELECT updated_at FROM media_items
+        `SELECT COALESCE(tmdb_synced_at, updated_at) AS synced_at FROM media_items
          WHERE tmdb_id = ? AND media_type = ? AND NOT (tmdb_id BETWEEN 910001 AND 910099)
          LIMIT 1`
       )
-      .get(tmdbId, mediaType) as { updated_at: string } | undefined;
-    if (!row?.updated_at) return false;
-    const updatedMs = parseSqliteUtcMs(row.updated_at);
+      .get(tmdbId, mediaType) as { synced_at: string } | undefined;
+    if (!row?.synced_at) return false;
+    const updatedMs = parseSqliteUtcMs(row.synced_at);
     if (!Number.isFinite(updatedMs)) return false;
     return Date.now() - updatedMs < maxAgeHours * 3600 * 1000;
   }
@@ -635,6 +652,14 @@ export class TmdbService {
       }
     }
 
+    const prevEpisodeStatus = !isMovie
+      ? ((
+          this.db
+            .prepare(`SELECT episode_status FROM media_items WHERE tmdb_id = ? AND media_type = 'tv' LIMIT 1`)
+            .get(tmdbId) as { episode_status: string | null } | undefined
+        )?.episode_status ?? null)
+      : null;
+
     const mediaId = withTransaction(this.db, () => {
       this.db
         .prepare(
@@ -643,13 +668,13 @@ export class TmdbService {
             release_year, release_date, runtime_minutes, certification, origin_country, episode_status,
             tagline_zh, tagline_original, overview_zh, overview_original, studios_json,
             rating_tmdb, vote_count, backdrop_path, backdrop_remote, poster_path, poster_remote,
-            blurhash, dominant_color, popularity, is_hero_candidate, source_tag, updated_at
+            blurhash, dominant_color, popularity, is_hero_candidate, source_tag, tmdb_synced_at, updated_at
           ) VALUES (
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, datetime('now')
+            ?, ?, ?, ?, ?, datetime('now'), datetime('now')
           )
           ON CONFLICT(tmdb_id, media_type) DO UPDATE SET
             imdb_id = COALESCE(excluded.imdb_id, media_items.imdb_id),
@@ -677,6 +702,7 @@ export class TmdbService {
             blurhash = COALESCE(excluded.blurhash, media_items.blurhash),
             dominant_color = COALESCE(excluded.dominant_color, media_items.dominant_color),
             popularity = excluded.popularity,
+            tmdb_synced_at = datetime('now'),
             updated_at = datetime('now')`
         )
         .run(
@@ -823,6 +849,7 @@ export class TmdbService {
              overview = COALESCE(excluded.overview, tv_seasons.overview),
              poster_path = COALESCE(excluded.poster_path, tv_seasons.poster_path),
              poster_remote = COALESCE(excluded.poster_remote, tv_seasons.poster_remote),
+             episodes_json = CASE WHEN excluded.episode_count != tv_seasons.episode_count THEN NULL ELSE tv_seasons.episodes_json END,
              updated_at = datetime('now')`
         );
         for (const s of zh.seasons) {
@@ -838,6 +865,16 @@ export class TmdbService {
             spLocal,
             s.poster_path || null
           );
+        }
+        if (
+          prevEpisodeStatus &&
+          episodeStatus &&
+          prevEpisodeStatus !== episodeStatus &&
+          typeof zh.last_episode_to_air?.season_number === 'number'
+        ) {
+          this.db
+            .prepare(`UPDATE tv_seasons SET episodes_json = NULL WHERE media_id = ? AND season_number = ?`)
+            .run(id, zh.last_episode_to_air.season_number);
         }
       }
 
@@ -1192,12 +1229,229 @@ export class TmdbService {
       }
     }
 
-    void this.runDailySync();
+    void this.runDailySync({ force });
     return { started: true };
   }
 
-  async runDailySync(): Promise<void> {
+  hasSyncedToday(): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM sync_logs
+         WHERE action = 'sync' AND status = 'ok'
+           AND date(created_at, 'localtime') = date('now', 'localtime')
+         LIMIT 1`
+      )
+      .get();
+    return Boolean(row);
+  }
+
+  hasFreshnessRefreshedToday(): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM sync_logs
+         WHERE action = 'freshness' AND status = 'ok'
+           AND date(created_at, 'localtime') = date('now', 'localtime')
+         LIMIT 1`
+      )
+      .get();
+    return Boolean(row);
+  }
+
+  selectStaleRefreshTargets(
+    limit = STALE_REFRESH_MAX_PER_DAY,
+    today = getLocalDateString(),
+    excludeKeys: Set<string> = new Set()
+  ): StaleRefreshTarget[] {
+    const safeLimit = Math.max(0, Math.min(STALE_REFRESH_MAX_PER_DAY, Math.round(limit)));
+    if (safeLimit === 0) return [];
+
+    const selected: StaleRefreshTarget[] = [];
+    const seen = new Set<string>(excludeKeys);
+
+    const pushRows = (
+      rows: { id: number; tmdb_id: number; media_type: MediaType; source_tag: string | null }[],
+      reason: StaleRefreshTarget['reason']
+    ) => {
+      for (const r of rows) {
+        if (selected.length >= safeLimit) break;
+        const key = `${r.media_type}:${r.tmdb_id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        selected.push({
+          id: r.id,
+          tmdbId: r.tmdb_id,
+          mediaType: r.media_type,
+          sourceTag: r.source_tag,
+          reason,
+        });
+      }
+    };
+
+    const baseWhere = `NOT (tmdb_id BETWEEN 910001 AND 910099)`;
+    const orderSql = `ORDER BY COALESCE(tmdb_synced_at, updated_at) ASC, id ASC LIMIT ?`;
+
+    // Bucket 1: Release transition (upcoming within 7d or released within 180d still missing scores / synced before release)
+    if (selected.length < safeLimit) {
+      const b1 = this.db
+        .prepare(
+          `SELECT id, tmdb_id, media_type, source_tag FROM media_items
+           WHERE ${baseWhere}
+             AND release_date IS NOT NULL AND release_date != ''
+             AND release_date <= date(?, '+7 days')
+             AND release_date >= date(?, '-180 days')
+             AND COALESCE(tmdb_synced_at, updated_at) <= datetime('now', '-3 days')
+             AND (
+               date(COALESCE(tmdb_synced_at, updated_at)) < release_date
+               OR (release_date <= ? AND (rating_tmdb IS NULL OR rating_tmdb = 0 OR vote_count = 0))
+             )
+           ${orderSql}`
+        )
+        .all(today, today, today, safeLimit) as {
+        id: number;
+        tmdb_id: number;
+        media_type: MediaType;
+        source_tag: string | null;
+      }[];
+      pushRows(b1, 'release_transition');
+    }
+
+    // Bucket 2: Ongoing TV series (returning or recent TV without episode status)
+    if (selected.length < safeLimit) {
+      const b2 = this.db
+        .prepare(
+          `SELECT id, tmdb_id, media_type, source_tag FROM media_items
+           WHERE ${baseWhere}
+             AND media_type = 'tv'
+             AND COALESCE(tmdb_synced_at, updated_at) <= datetime('now', '-7 days')
+             AND (
+               episode_status LIKE '更新至%'
+               OR (
+                 episode_status IS NULL
+                 AND release_date IS NOT NULL AND release_date != ''
+                 AND release_date <= ?
+                 AND release_date >= date(?, '-365 days')
+               )
+             )
+           ${orderSql}`
+        )
+        .all(today, today, safeLimit - selected.length + seen.size) as {
+        id: number;
+        tmdb_id: number;
+        media_type: MediaType;
+        source_tag: string | null;
+      }[];
+      pushRows(b2, 'ongoing_tv');
+    }
+
+    // Bucket 3: Recent movies (<= 180d) missing streaming providers
+    if (selected.length < safeLimit) {
+      const b3 = this.db
+        .prepare(
+          `SELECT id, tmdb_id, media_type, source_tag FROM media_items
+           WHERE ${baseWhere}
+             AND media_type = 'movie'
+             AND release_date IS NOT NULL AND release_date != ''
+             AND release_date <= ?
+             AND release_date >= date(?, '-180 days')
+             AND COALESCE(tmdb_synced_at, updated_at) <= datetime('now', '-14 days')
+             AND NOT EXISTS (SELECT 1 FROM media_providers mp WHERE mp.media_id = media_items.id)
+           ${orderSql}`
+        )
+        .all(today, today, safeLimit - selected.length + seen.size) as {
+        id: number;
+        tmdb_id: number;
+        media_type: MediaType;
+        source_tag: string | null;
+      }[];
+      pushRows(b3, 'missing_providers');
+    }
+
+    // Bucket 4: Far-future upcoming titles (monthly check for rescheduled release dates)
+    if (selected.length < safeLimit) {
+      const b4 = this.db
+        .prepare(
+          `SELECT id, tmdb_id, media_type, source_tag FROM media_items
+           WHERE ${baseWhere}
+             AND release_date IS NOT NULL AND release_date != ''
+             AND release_date > date(?, '+7 days')
+             AND COALESCE(tmdb_synced_at, updated_at) <= datetime('now', '-30 days')
+           ${orderSql}`
+        )
+        .all(today, safeLimit - selected.length + seen.size) as {
+        id: number;
+        tmdb_id: number;
+        media_type: MediaType;
+        source_tag: string | null;
+      }[];
+      pushRows(b4, 'upcoming_reschedule');
+    }
+
+    return selected;
+  }
+
+  async runFreshnessPass(
+    opts: { limit?: number; today?: string; excludeKeys?: Set<string>; force?: boolean } = {}
+  ): Promise<{ refreshed: number; skippedReason?: string }> {
+    if (!this.configManager.get().tmdbApiKey) {
+      return { refreshed: 0, skippedReason: 'no_api_key' };
+    }
+    if (!opts.force && this.hasFreshnessRefreshedToday()) {
+      return { refreshed: 0, skippedReason: 'already_refreshed_today' };
+    }
+    if (!this.quota.isAvailable('tmdb', STALE_REFRESH_QUOTA_RESERVE)) {
+      return { refreshed: 0, skippedReason: 'quota_reserve' };
+    }
+
+    const targets = this.selectStaleRefreshTargets(
+      Math.min(opts.limit ?? STALE_REFRESH_MAX_PER_DAY, STALE_REFRESH_MAX_PER_DAY),
+      opts.today ?? getLocalDateString(),
+      opts.excludeKeys ?? new Set()
+    );
+
+    let refreshed = 0;
+    let quotaStopped = false;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (!this.quota.isAvailable('tmdb', STALE_REFRESH_QUOTA_RESERVE)) {
+        quotaStopped = true;
+        break;
+      }
+      const t = targets[i];
+      if (this.taskState.running) {
+        this.taskState.stage = `状态保鲜 ${i + 1}/${targets.length}`;
+      }
+      try {
+        await this.syncMediaDetail(t.tmdbId, t.mediaType, t.sourceTag || 'trending', {
+          cacheImages: false,
+        });
+        refreshed++;
+      } catch (err) {
+        if (err instanceof QuotaLimitError) {
+          quotaStopped = true;
+          break;
+        }
+        // skip individual item errors
+      }
+    }
+
+    if (!quotaStopped) {
+      const msg =
+        targets.length === 0
+          ? '状态保鲜巡检完成（今日无待更新项）'
+          : `状态保鲜巡检完成（更新 ${refreshed}/${targets.length} 部）`;
+      this.logSync('freshness', 'ok', msg, refreshed);
+    } else {
+      this.logSync('freshness', 'ok', `状态保鲜触及配额保底线，已安全停止（更新 ${refreshed} 部）`, refreshed);
+    }
+
+    return { refreshed, skippedReason: quotaStopped ? 'quota_reserve' : undefined };
+  }
+
+  async runDailySync(opts: { force?: boolean } = {}): Promise<void> {
     if (!this.configManager.get().tmdbApiKey) return;
+    if (this.taskState.running) return;
+    if (!opts.force && this.hasSyncedToday()) return;
+
     this.taskState = {
       running: true,
       taskType: 'sync',
@@ -1240,18 +1494,21 @@ export class TmdbService {
       let added = 0;
       let skipped = 0;
       let quotaMessage: string | null = null;
+      const syncedKeys = new Set<string>();
 
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         this.taskState.current = i + 1;
         if (this.isFreshInDb(t.id, t.type, t.maxAgeHours)) {
           skipped++;
+          syncedKeys.add(`${t.type}:${t.id}`);
           this.taskState.stage = `跳过近期已同步 ${i + 1}/${targets.length}`;
           continue;
         }
         this.taskState.stage = `增量更新 ${i + 1}/${targets.length}`;
         try {
           await this.syncMediaDetail(t.id, t.type, t.tag, { cacheImages: i < 8 });
+          syncedKeys.add(`${t.type}:${t.id}`);
           added++;
         } catch (err) {
           if (err instanceof QuotaLimitError) {
@@ -1262,9 +1519,20 @@ export class TmdbService {
         }
       }
 
+      let freshnessRefreshed = 0;
+      if (!quotaMessage) {
+        const fresh = await this.runFreshnessPass({
+          excludeKeys: syncedKeys,
+          force: opts.force,
+        });
+        freshnessRefreshed = fresh.refreshed;
+      }
+
+      const totalUpdated = added + freshnessRefreshed;
+      const freshnessNote = freshnessRefreshed > 0 ? `，保鲜 ${freshnessRefreshed} 部` : '';
       const stage = quotaMessage
         ? quotaMessage
-        : `增量同步完成（${added} 部${skipped > 0 ? `，跳过近期 ${skipped}` : ''}）`;
+        : `增量同步完成（${added} 部${freshnessNote}${skipped > 0 ? `，跳过近期 ${skipped}` : ''}）`;
       this.taskState = {
         ...this.taskState,
         running: false,
@@ -1272,7 +1540,14 @@ export class TmdbService {
         finishedAt: new Date().toISOString(),
         error: quotaMessage,
       };
-      this.logSync('sync', 'ok', stage, added);
+      this.logSync('sync', 'ok', stage, totalUpdated);
+      if (totalUpdated > 0) {
+        try {
+          this.onSyncCompleted?.({ updated: totalUpdated });
+        } catch {
+          // ignore callback errors
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.taskState = {

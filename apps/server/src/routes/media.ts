@@ -9,6 +9,7 @@ import type { JobWorker } from '../services/job-worker.js';
 import type { ConfigManager } from '../config.js';
 import type { RatingsService } from '../services/ratings.js';
 import { getExpectedRelativePath } from '../services/media-cache.js';
+import { QuotaLimitError } from '../services/quota.js';
 
 const stateSchema = z.object({
   status: z.enum(['watching', 'watchlist', 'watched', 'skipped']).nullable(),
@@ -336,6 +337,57 @@ export function createMediaRoutes(
       }
       return c.json({ ok: true, result });
     } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/media/:id/refresh', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
+
+    const row = db
+      .prepare(`SELECT id, tmdb_id, media_type, source_tag FROM media_items WHERE id = ?`)
+      .get(mediaId) as
+      | { id: number; tmdb_id: number; media_type: 'movie' | 'tv'; source_tag: string | null }
+      | undefined;
+
+    if (!row) return c.json({ error: 'Media not found' }, 404);
+    if (row.tmdb_id >= 910001 && row.tmdb_id <= 910099) {
+      return c.json({ error: '演示条目不支持联网同步 TMDB 资料' }, 400);
+    }
+    if (!configManager.get().tmdbApiKey.trim()) {
+      return c.json({ error: '尚未配置 TMDB API Key' }, 400);
+    }
+
+    try {
+      await tmdb.syncMediaDetail(row.tmdb_id, row.media_type, row.source_tag || 'manual', {
+        cacheImages: false,
+        interactive: true,
+      });
+      const updated = db
+        .prepare(
+          `SELECT id, release_date, episode_status, rating_tmdb, tmdb_synced_at
+           FROM media_items WHERE id = ?`
+        )
+        .get(mediaId) as {
+        id: number;
+        release_date: string | null;
+        episode_status: string | null;
+        rating_tmdb: number | null;
+        tmdb_synced_at: string | null;
+      };
+      return c.json({
+        ok: true,
+        id: updated.id,
+        releaseDate: updated.release_date,
+        episodeStatus: updated.episode_status,
+        ratingTmdb: updated.rating_tmdb,
+        tmdbSyncedAt: updated.tmdb_synced_at,
+      });
+    } catch (err) {
+      if (err instanceof QuotaLimitError) {
+        return c.json({ error: err.message }, 429);
+      }
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
   });

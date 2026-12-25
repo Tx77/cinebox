@@ -81,3 +81,27 @@ export function parseExternalSearchInput(raw: string): ParsedExternalQuery {
   }
   return { kind: 'text', query: input };
 }
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Format a Date as a local calendar date string (YYYY-MM-DD), avoiding UTC shift from toISOString().
+ */
+export function getLocalDateString(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Return true iff releaseDate is a strict YYYY-MM-DD string strictly after today.
+ */
+export function isUpcomingRelease(
+  releaseDate: string | null | undefined,
+  today?: string
+): boolean {
+  if (!releaseDate || !ISO_DATE_RE.test(releaseDate)) return false;
+  const ref = today && ISO_DATE_RE.test(today) ? today : getLocalDateString();
+  return releaseDate > ref;
+}
