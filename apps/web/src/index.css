@@ -187,10 +187,16 @@ html body[data-scroll-locked] {
   animation: hero-progress-fill 7500ms linear forwards;
 }
 
+.trailer-progress-bar {
+  transform-origin: left;
+  animation: hero-progress-fill 6500ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cinema-skeleton,
   .cinema-img-pulse,
-  .hero-progress-bar {
+  .hero-progress-bar,
+  .trailer-progress-bar {
     animation: none;
   }
   .cinema-loading-delayed {

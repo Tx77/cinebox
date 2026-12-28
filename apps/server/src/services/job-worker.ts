@@ -95,15 +95,15 @@ export class JobWorker {
   }
 
   enqueueRatingsBatch(limit = 30, includeUpdated = false): number {
-    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
     const sql = includeUpdated
       ? `SELECT id FROM media_items
          WHERE NOT (tmdb_id BETWEEN 910001 AND 910099)
-         ORDER BY popularity DESC LIMIT ?`
+         ORDER BY effective_rating DESC, vote_count DESC, popularity DESC LIMIT ?`
       : `SELECT id FROM media_items
          WHERE NOT (tmdb_id BETWEEN 910001 AND 910099)
            AND (ratings_updated_at IS NULL OR rating_imdb IS NULL)
-         ORDER BY popularity DESC LIMIT ?`;
+         ORDER BY effective_rating DESC, vote_count DESC, popularity DESC LIMIT ?`;
     const rows = this.db.prepare(sql).all(safeLimit) as { id: number }[];
     let added = 0;
     for (const r of rows) {

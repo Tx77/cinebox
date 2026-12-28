@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { CreditPerson, MediaDetail, MediaVideo, TvEpisode, TvSeasonDetail, TvSeasonSummary } from '@cinebox/shared';
+import { computeEffectiveRating, type CreditPerson, type MediaDetail, type MediaVideo, type TvEpisode, type TvSeasonDetail, type TvSeasonSummary } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
 import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
@@ -16,6 +16,11 @@ const stateSchema = z.object({
   progressText: z.string().max(80).nullable().optional(),
   personalRating: z.number().int().min(1).max(10).nullable().optional(),
   note: z.string().max(600).nullable().optional(),
+});
+
+const doubanPatchSchema = z.object({
+  doubanRating: z.number().min(1).max(10).nullable(),
+  doubanId: z.string().max(200).nullable().optional(),
 });
 
 export function createMediaRoutes(
@@ -325,6 +330,95 @@ export function createMediaRoutes(
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
+  });
+
+  app.patch('/media/:id/douban', async (c) => {
+    const mediaId = Number(c.req.param('id'));
+    if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
+
+    const parsed = doubanPatchSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: '豆瓣评分须为 1.0–10.0 或留空', details: parsed.error.flatten() }, 400);
+    }
+
+    const row = db
+      .prepare(
+        `SELECT id, douban_id, rating_imdb, imdb_votes, rating_tmdb, rating_rt,
+                rating_rt_audience, rating_mc, rating_letterboxd
+         FROM media_items WHERE id = ?`
+      )
+      .get(mediaId) as
+      | {
+          id: number;
+          douban_id: string | null;
+          rating_imdb: number | null;
+          imdb_votes: number | null;
+          rating_tmdb: number | null;
+          rating_rt: number | null;
+          rating_rt_audience: number | null;
+          rating_mc: number | null;
+          rating_letterboxd: number | null;
+        }
+      | undefined;
+
+    if (!row) return c.json({ error: 'Media not found' }, 404);
+
+    const nextDoubanRating =
+      parsed.data.doubanRating === null ? null : Number(parsed.data.doubanRating.toFixed(1));
+
+    let nextDoubanId: string | null = row.douban_id;
+    if (parsed.data.doubanId !== undefined) {
+      if (parsed.data.doubanId === null) {
+        nextDoubanId = null;
+      } else {
+        const trimmed = parsed.data.doubanId.trim();
+        if (!trimmed) {
+          nextDoubanId = null;
+        } else {
+          const urlMatch = trimmed.match(/movie\.douban\.com\/subject\/(\d+)/i);
+          if (urlMatch) {
+            nextDoubanId = urlMatch[1];
+          } else if (/^\d+$/.test(trimmed)) {
+            nextDoubanId = trimmed;
+          } else {
+            return c.json({ error: '豆瓣链接或条目 ID 格式无效（请输入数字 ID 或 douban.com/subject/xxx）' }, 400);
+          }
+        }
+      }
+    }
+
+    const effective = computeEffectiveRating({
+      imdb: row.rating_imdb,
+      douban: nextDoubanRating,
+      letterboxd: row.rating_letterboxd,
+      tmdb: row.rating_tmdb,
+    });
+
+    db.prepare(
+      `UPDATE media_items
+       SET rating_douban = ?,
+           douban_id = ?,
+           effective_rating = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(nextDoubanRating, nextDoubanId, effective, mediaId);
+
+    return c.json({
+      ok: true,
+      id: mediaId,
+      doubanId: nextDoubanId,
+      effectiveRating: effective,
+      ratings: {
+        tmdb: row.rating_tmdb,
+        imdb: row.rating_imdb,
+        imdbVotes: row.imdb_votes,
+        rt: row.rating_rt,
+        rtAudience: row.rating_rt_audience,
+        mc: row.rating_mc,
+        letterboxd: row.rating_letterboxd,
+        douban: nextDoubanRating,
+      },
+    });
   });
 
   app.post('/media/:id/ratings', async (c) => {

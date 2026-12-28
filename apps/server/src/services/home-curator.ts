@@ -16,6 +16,7 @@ import {
   pickTonightInitialCandidate,
   resolveCuratedDay,
 } from './tonight-picker.js';
+import { queryTop10Boards } from './top-rated.js';
 
 interface LiteCuratorRow {
   id: number;
@@ -599,29 +600,9 @@ export function curateHomePayload(
     usedIds.add(tonightCandidate.id);
   }
 
-  // --- Top 10 (authoritative Bayesian weighted rating using effective_rating) ---
-  const avgRow = db
-    .prepare(`SELECT AVG(effective_rating) AS avg_r FROM media_items WHERE effective_rating > 0`)
-    .get() as { avg_r: number | null };
-  const globalAvg = avgRow.avg_r ?? 7.0;
-  const minVotes = totalItems > 20 ? 200 : 10;
-
-  const top10Ids = (
-    db
-      .prepare(
-        `SELECT m.id
-         FROM media_items m
-         LEFT JOIN user_states u ON u.media_id = m.id
-         WHERE ${NOT_SKIPPED_SQL}
-           AND m.effective_rating > 0
-         ORDER BY (
-           (CAST(m.vote_count AS REAL) / (m.vote_count + ?)) * m.effective_rating
-           + (CAST(? AS REAL) / (m.vote_count + ?)) * ?
-         ) DESC, m.popularity DESC
-         LIMIT 10`
-      )
-      .all(minVotes, minVotes, minVotes, globalAvg) as { id: number }[]
-  ).map((r) => r.id);
+  // --- Top 10 Boards (anti-bias Bayesian ranking across recent / movie / tv / all_time) ---
+  const top10BoardIds = queryTop10Boards(db, { totalItems, curatedDay });
+  const top10Ids = top10BoardIds.all_time;
 
   // --- Recommended ("因为你喜欢《X》", rotating anchor across recent 5 watched/watching) ---
   let recAnchor: { id: number; title_zh: string | null; title_original: string } | null = null;
@@ -847,6 +828,9 @@ export function curateHomePayload(
   for (const t of trendingPicked) allIds.add(t.id);
   if (tonightCandidate) allIds.add(tonightCandidate.id);
   for (const id of top10Ids) allIds.add(id);
+  for (const board of Object.values(top10BoardIds)) {
+    for (const id of board) allIds.add(id);
+  }
   for (const id of recIds) allIds.add(id);
   for (const tr of selectedTrailers) allIds.add(tr.id);
   for (const a of archPicked) allIds.add(a.id);
@@ -942,6 +926,12 @@ export function curateHomePayload(
     tonightInitial,
     watchlistCount,
     top10: pickCards(top10Ids),
+    top10Boards: {
+      recent: pickCards(top10BoardIds.recent),
+      movie: pickCards(top10BoardIds.movie),
+      tv: pickCards(top10BoardIds.tv),
+      all_time: pickCards(top10BoardIds.all_time),
+    },
     recommended,
     trailerLounge,
     archaeology,

@@ -15,8 +15,11 @@ export interface UserStateInfo {
 export interface RatingsBundle {
   tmdb: number | null;
   imdb: number | null;
+  imdbVotes?: number | null;
   rt: number | null;
+  rtAudience?: number | null;
   mc: number | null;
+  letterboxd?: number | null;
   douban: number | null;
 }
 
@@ -187,6 +190,8 @@ export interface HomeArchaeologySection {
   items: MediaCard[];
 }
 
+export type Top10TabKey = 'recent' | 'movie' | 'tv' | 'all_time';
+
 export interface HomePayload {
   curatedDay: string;
   seed: string;
@@ -197,6 +202,7 @@ export interface HomePayload {
   tonightInitial: TonightPickItem | null;
   watchlistCount: number;
   top10: MediaCard[];
+  top10Boards: Record<Top10TabKey, MediaCard[]>;
   recommended: {
     anchorTitleZh: string | null;
     anchorTitleOriginal: string | null;
@@ -217,6 +223,7 @@ export type CatalogSection = 'trending' | 'top_rated' | 'archaeology';
 
 export interface CatalogQuery {
   section?: CatalogSection;
+  topScope?: 'recent' | 'all';
   type?: 'all' | MediaType;
   genre?: string;
   region?: string;

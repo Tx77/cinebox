@@ -1,16 +1,29 @@
 import { Hono } from 'hono';
-import { CORE_REGION_COUNTRIES, REGION_MAP, YEAR_STOP_MAP, type CatalogResponse } from '@cinebox/shared';
+import { CORE_REGION_COUNTRIES, REGION_MAP, YEAR_STOP_MAP, type CatalogResponse, type MediaType } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
 import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, type RawMediaRow } from '../db/mapper.js';
+import { resolveCuratedDay } from '../services/tonight-picker.js';
+import { TOP_RATED_MAX_ITEMS, buildTopRatedSpec } from '../services/top-rated.js';
 
-function buildCatalogWhere(query: Record<string, string | undefined>): {
+function getTotalMediaCount(db: CineboxDb): number {
+  const row = db.prepare(`SELECT COUNT(*) AS total FROM media_items`).get() as { total: number };
+  return Number(row.total || 0);
+}
+
+function buildCatalogWhere(
+  query: Record<string, string | undefined>,
+  ctx: { totalItems: number; curatedDay: string }
+): {
   whereSql: string;
   params: (string | number)[];
+  topSpec: ReturnType<typeof buildTopRatedSpec> | null;
 } {
   const clauses: string[] = ['1=1'];
   const params: (string | number)[] = [];
+  let topSpec: ReturnType<typeof buildTopRatedSpec> | null = null;
 
   const type = query.type;
+  const resolvedType: 'all' | MediaType = type === 'movie' || type === 'tv' ? type : 'all';
   if (type === 'movie' || type === 'tv') {
     clauses.push('m.media_type = ?');
     params.push(type);
@@ -20,7 +33,15 @@ function buildCatalogWhere(query: Record<string, string | undefined>): {
   if (section === 'trending') {
     clauses.push("m.source_tag = 'trending'");
   } else if (section === 'top_rated') {
-    clauses.push('(m.rating_imdb IS NOT NULL OR m.rating_tmdb IS NOT NULL) AND m.vote_count >= 100');
+    const topScope: 'recent' | 'all' = query.topScope === 'recent' ? 'recent' : 'all';
+    topSpec = buildTopRatedSpec({
+      totalItems: ctx.totalItems,
+      type: resolvedType,
+      topScope,
+      curatedDay: ctx.curatedDay,
+    });
+    clauses.push(`(${topSpec.whereSql})`);
+    params.push(...topSpec.whereParams);
   } else if (section === 'archaeology') {
     clauses.push('(m.release_year IS NOT NULL AND m.release_year <= 2023)');
   }
@@ -95,7 +116,7 @@ function buildCatalogWhere(query: Record<string, string | undefined>): {
     clauses.push("(u.status IS NULL OR u.status != 'watched')");
   }
 
-  return { whereSql: clauses.join(' AND '), params };
+  return { whereSql: clauses.join(' AND '), params, topSpec };
 }
 
 export function createCatalogRoutes(db: CineboxDb): Hono {
@@ -103,7 +124,9 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
 
   app.get('/catalog/count', (c) => {
     const q = c.req.query();
-    const { whereSql, params } = buildCatalogWhere(q);
+    const totalItems = getTotalMediaCount(db);
+    const curatedDay = resolveCuratedDay();
+    const { whereSql, params } = buildCatalogWhere(q, { totalItems, curatedDay });
     const row = db
       .prepare(
         `SELECT COUNT(*) AS cnt
@@ -113,13 +136,18 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
       )
       .get(...params) as { cnt: number };
 
-    return c.json({ count: Number(row.cnt || 0) });
+    const rawCount = Number(row.cnt || 0);
+    const count = q.section === 'top_rated' ? Math.min(rawCount, TOP_RATED_MAX_ITEMS) : rawCount;
+    return c.json({ count });
   });
 
   app.get('/catalog', (c) => {
     const q = c.req.query();
-    const { whereSql, params } = buildCatalogWhere(q);
+    const totalItems = getTotalMediaCount(db);
+    const curatedDay = resolveCuratedDay();
+    const { whereSql, params, topSpec } = buildCatalogWhere(q, { totalItems, curatedDay });
 
+    const isTopRated = q.section === 'top_rated';
     const page = Math.max(1, Number(q.page || 1) || 1);
     const limit = Math.min(100, Math.max(1, Number(q.limit || 24) || 24));
     const offset = (page - 1) * limit;
@@ -128,19 +156,9 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
     let orderSql = 'm.effective_rating DESC, m.popularity DESC';
     let orderParams: (string | number)[] = [];
 
-    if (q.section === 'top_rated' && sort === 'rating') {
-      // Match Home Top 10 Bayesian weighted rating so View-All continues seamlessly
-      const cntRow = db.prepare(`SELECT COUNT(*) AS total FROM media_items`).get() as { total: number };
-      const avgRow = db
-        .prepare(`SELECT AVG(COALESCE(rating_imdb, rating_tmdb)) AS avg_r FROM media_items WHERE rating_tmdb IS NOT NULL OR rating_imdb IS NOT NULL`)
-        .get() as { avg_r: number | null };
-      const globalAvg = avgRow.avg_r ?? 7.0;
-      const minVotes = Number(cntRow.total || 0) > 20 ? 200 : 10;
-      orderSql = `(
-        (CAST(m.vote_count AS REAL) / (m.vote_count + ?)) * COALESCE(m.rating_imdb, m.rating_tmdb, 0)
-        + (CAST(? AS REAL) / (m.vote_count + ?)) * ?
-      ) DESC, m.popularity DESC`;
-      orderParams = [minVotes, minVotes, minVotes, globalAvg];
+    if (isTopRated && sort === 'rating' && topSpec) {
+      orderSql = topSpec.orderSql;
+      orderParams = topSpec.orderParams;
     } else if (sort === 'year') {
       orderSql = 'COALESCE(m.release_year, 0) DESC, m.effective_rating DESC';
     } else if (sort === 'popularity') {
@@ -157,16 +175,21 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
          WHERE ${whereSql}`
       )
       .get(...params) as { cnt: number };
-    const total = Number(totalRow.cnt || 0);
+    const rawTotal = Number(totalRow.cnt || 0);
+    const total = isTopRated ? Math.min(rawTotal, TOP_RATED_MAX_ITEMS) : rawTotal;
 
-    const rows = db
-      .prepare(
-        `${MEDIA_SELECT_WITH_USER}
-         WHERE ${whereSql}
-         ORDER BY ${orderSql}
-         LIMIT ? OFFSET ?`
-      )
-      .all(...params, ...orderParams, limit, offset) as unknown as RawMediaRow[];
+    const effectiveLimit = isTopRated ? Math.max(0, Math.min(limit, TOP_RATED_MAX_ITEMS - offset)) : limit;
+    const rows =
+      effectiveLimit > 0
+        ? (db
+            .prepare(
+              `${MEDIA_SELECT_WITH_USER}
+               WHERE ${whereSql}
+               ORDER BY ${orderSql}
+               LIMIT ? OFFSET ?`
+            )
+            .all(...params, ...orderParams, effectiveLimit, offset) as unknown as RawMediaRow[])
+        : [];
 
     const payload: CatalogResponse = {
       items: hydrateMediaCards(db, rows),

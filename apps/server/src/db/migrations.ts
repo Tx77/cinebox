@@ -228,17 +228,44 @@ export function runMigrations(db: CineboxDb): void {
     db.exec(`ALTER TABLE media_items ADD COLUMN ratings_updated_at TEXT;`);
   }
 
+  // Idempotent migration: extended multi-source rating columns (RT audience, Letterboxd, IMDb votes)
+  if (!cols.some((c) => c.name === 'rating_rt_audience')) {
+    db.exec(`ALTER TABLE media_items ADD COLUMN rating_rt_audience INTEGER;`);
+  }
+  if (!cols.some((c) => c.name === 'rating_letterboxd')) {
+    db.exec(`ALTER TABLE media_items ADD COLUMN rating_letterboxd REAL;`);
+  }
+  if (!cols.some((c) => c.name === 'imdb_votes')) {
+    db.exec(`ALTER TABLE media_items ADD COLUMN imdb_votes INTEGER;`);
+  }
+
   // Idempotent migration: decouple TMDB metadata sync time from AI refine / ratings updates
   if (!cols.some((c) => c.name === 'tmdb_synced_at')) {
     db.exec(`ALTER TABLE media_items ADD COLUMN tmdb_synced_at TEXT;`);
     db.exec(`UPDATE media_items SET tmdb_synced_at = updated_at WHERE tmdb_synced_at IS NULL;`);
   }
 
-  // Backfill effective_rating for any rows missing or out of sync with individual ratings
+  // Backfill effective_rating by blending authoritative sources (IMDb, Douban, Letterboxd * 2),
+  // falling back to TMDB only when none of those are present.
   db.exec(`
     UPDATE media_items
-    SET effective_rating = COALESCE(rating_imdb, rating_tmdb, rating_douban, 0)
-    WHERE effective_rating != COALESCE(rating_imdb, rating_tmdb, rating_douban, 0);
+    SET effective_rating = CASE
+      WHEN (CASE WHEN rating_imdb > 0 THEN 1 ELSE 0 END
+          + CASE WHEN rating_douban > 0 THEN 1 ELSE 0 END
+          + CASE WHEN rating_letterboxd > 0 THEN 1 ELSE 0 END) > 0
+      THEN ROUND(
+        (COALESCE(CASE WHEN rating_imdb > 0 THEN rating_imdb END, 0)
+       + COALESCE(CASE WHEN rating_douban > 0 THEN rating_douban END, 0)
+       + COALESCE(CASE WHEN rating_letterboxd > 0 THEN rating_letterboxd * 2.0 END, 0))
+        /
+        (CASE WHEN rating_imdb > 0 THEN 1 ELSE 0 END
+       + CASE WHEN rating_douban > 0 THEN 1 ELSE 0 END
+       + CASE WHEN rating_letterboxd > 0 THEN 1 ELSE 0 END),
+        2
+      )
+      ELSE COALESCE(rating_tmdb, 0)
+    END
+    WHERE effective_rating = 0 OR effective_rating IS NULL OR rating_imdb > 0 OR rating_douban > 0 OR rating_letterboxd > 0;
   `);
 
   db.exec(`

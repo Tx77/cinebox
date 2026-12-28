@@ -74,6 +74,7 @@ describe('Home Curation Engine & Tonight Picker', () => {
     assert.equal(home.tonightInitial, null);
     assert.equal(home.watchlistCount, 0);
     assert.deepEqual(home.top10, []);
+    assert.deepEqual(home.top10Boards, { recent: [], movie: [], tv: [], all_time: [] });
     assert.equal(home.recommended, null);
     assert.deepEqual(home.trailerLounge, []);
     assert.deepEqual(home.archaeology.items, []);
@@ -429,5 +430,116 @@ describe('Home Curation Engine & Tonight Picker', () => {
 
     const listRand = (await (await ctx.app.request('/api/lists/random?status=watchlist')).json()) as { item: { id: number } | null };
     assert.equal(listRand.item, null);
+  });
+
+  it('builds anti-bias multi-dimension Top 10 boards and caps catalog top_rated at 100 matching order', async () => {
+    const { ctx } = createTempApp();
+    const today = shanghaiDay();
+    const currentYear = Number(today.slice(0, 4));
+    const insert = ctx.db.prepare(
+      `INSERT INTO media_items (
+         tmdb_id, media_type, title_zh, title_original, release_year, release_date,
+         rating_tmdb, effective_rating, vote_count, popularity, backdrop_path, poster_path
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'backdrop/t.webp', 'poster/t.webp')`
+    );
+
+    // 70 high-vote classic movies
+    for (let i = 0; i < 70; i++) {
+      insert.run(
+        600001 + i,
+        'movie',
+        `经典电影 ${i + 1}`,
+        `Classic Movie ${i + 1}`,
+        1990 + (i % 25),
+        `${1990 + (i % 25)}-05-01`,
+        Number((8.0 + (i % 8) * 0.1).toFixed(1)),
+        Number((8.0 + (i % 8) * 0.1).toFixed(1)),
+        10000 + i * 200,
+        50 + i
+      );
+    }
+    // 45 high-vote TV shows
+    for (let i = 0; i < 45; i++) {
+      insert.run(
+        610001 + i,
+        'tv',
+        `经典剧集 ${i + 1}`,
+        `Classic TV ${i + 1}`,
+        2010 + (i % 12),
+        `${2010 + (i % 12)}-06-01`,
+        Number((8.1 + (i % 7) * 0.1).toFixed(1)),
+        Number((8.1 + (i % 7) * 0.1).toFixed(1)),
+        6000 + i * 150,
+        40 + i
+      );
+    }
+    // 15 recent movies (released within last 2 years)
+    for (let i = 0; i < 15; i++) {
+      insert.run(
+        620001 + i,
+        'movie',
+        `近期佳作 ${i + 1}`,
+        `Recent Hit ${i + 1}`,
+        currentYear - (i % 2),
+        `${currentYear - (i % 2)}-01-15`,
+        Number((7.9 + (i % 9) * 0.1).toFixed(1)),
+        Number((7.9 + (i % 9) * 0.1).toFixed(1)),
+        2000 + i * 150,
+        80 + i
+      );
+    }
+    // 1 low-vote fan-hyped 9.8 movie that MUST NOT dominate Top 10
+    const hypeRes = insert.run(
+      699999,
+      'movie',
+      '小样本虚高片',
+      'Low Vote Hype',
+      currentYear,
+      `${currentYear}-01-01`,
+      9.8,
+      9.8,
+      54,
+      999
+    );
+    const hypeId = Number(hypeRes.lastInsertRowid);
+
+    const home = (await (await ctx.app.request(`/api/home?day=${today}`)).json()) as HomePayload;
+    assert.equal(home.top10Boards.all_time.length, 10);
+    assert.equal(home.top10Boards.movie.length, 10);
+    assert.equal(home.top10Boards.tv.length, 10);
+    assert.equal(home.top10Boards.recent.length, 10);
+
+    // Every item in movie/tv boards has correct mediaType
+    assert.ok(home.top10Boards.movie.every((m) => m.mediaType === 'movie'));
+    assert.ok(home.top10Boards.tv.every((m) => m.mediaType === 'tv'));
+    // Low-vote fan-hyped movie excluded from all boards
+    assert.equal(home.top10Boards.all_time.some((m) => m.id === hypeId), false);
+    assert.equal(home.top10Boards.movie.some((m) => m.id === hypeId), false);
+    assert.equal(home.top10Boards.recent.some((m) => m.id === hypeId), false);
+
+    // Catalog top_rated caps at 100 and matches Home top10 order
+    const catAll = (await (
+      await ctx.app.request('/api/catalog?section=top_rated&sort=rating&limit=20')
+    ).json()) as { total: number; items: { id: number }[] };
+    assert.equal(catAll.total, 100);
+    assert.deepEqual(
+      catAll.items.slice(0, 10).map((i) => i.id),
+      home.top10Boards.all_time.map((i) => i.id)
+    );
+
+    // Catalog count endpoint also caps at 100
+    const countAll = (await (await ctx.app.request('/api/catalog/count?section=top_rated')).json()) as {
+      count: number;
+    };
+    assert.equal(countAll.count, 100);
+
+    // Recent scope matches Home recent board order
+    const catRecent = (await (
+      await ctx.app.request('/api/catalog?section=top_rated&topScope=recent&sort=rating&limit=20')
+    ).json()) as { total: number; items: { id: number }[] };
+    assert.deepEqual(
+      catRecent.items.slice(0, 10).map((i) => i.id),
+      home.top10Boards.recent.map((i) => i.id)
+    );
   });
 });

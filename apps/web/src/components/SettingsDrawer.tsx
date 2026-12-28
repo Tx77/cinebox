@@ -218,7 +218,7 @@ export function SettingsDrawer() {
   });
 
   const ratingsBatchMutation = useMutation({
-    mutationFn: () => api.ratingsBatch(30, false),
+    mutationFn: () => api.ratingsBatch(100, false),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['admin-status'] });
       toast(res.enqueued > 0 ? `已入队 ${res.enqueued} 部待补全评分` : '当前没有待补全评分的真实条目');
@@ -730,7 +730,7 @@ export function SettingsDrawer() {
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-2 font-medium text-white">
                 <Star className="h-4 w-4 text-zinc-300" />
-                多源评分增强（IMDb / 烂番茄 / MC）
+                多源评分增强（MDBList / OMDb）
               </span>
               <input
                 type="checkbox"
@@ -739,6 +739,9 @@ export function SettingsDrawer() {
                 className="dark-toggle"
               />
             </div>
+            <p className="text-[11px] leading-relaxed text-zinc-400">
+              推荐填写免费 MDBList API Key（1000 次/天）：单次请求可拉齐 IMDb + 烂番茄影评/爆米花观众分 + Metacritic + Letterboxd + 票数，并按评分高低优先补全百强榜。
+            </p>
             <div className="flex gap-2">
               {([
                 { key: 'auto', label: '自动优先' },
@@ -814,7 +817,7 @@ export function SettingsDrawer() {
                 onClick={() => ratingsBatchMutation.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 ring-1 ring-white/[0.08] hover:bg-white/[0.12]"
               >
-                批量补全评分
+                补全前 100 部
               </button>
             </div>
             {ratingsTestResult && (

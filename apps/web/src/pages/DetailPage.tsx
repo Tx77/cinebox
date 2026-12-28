@@ -35,7 +35,7 @@ import { copyTextSafe, formatRuntime, getDisplayTitles } from '../lib/clipboard'
 import { clampAmbientColor } from '../lib/color';
 import { useApp } from '../context/AppContext';
 import { useUpdateMediaState } from '../hooks/useUpdateMediaState';
-import { RatingsRow } from '../components/RatingsRow';
+import { DetailRatingsPanel } from '../components/RatingsRow';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
@@ -207,7 +207,7 @@ export function DetailPage() {
   const mediaId = Number(id);
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { lang, openTrailer, toast, readOnly } = useApp();
+  const { lang, openTrailer, toast, readOnly, setSettingsOpen } = useApp();
   const updateState = useUpdateMediaState();
 
   const [tab, setTab] = useState<DetailTab>('overview');
@@ -232,12 +232,16 @@ export function DetailPage() {
     mutationFn: () => api.refreshMediaRatings(mediaId),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['media', mediaId] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
       const r = res.result;
       if (r) {
         const parts = [
           r.imdb != null ? `IMDb ${r.imdb.toFixed(1)}` : null,
           r.rt != null ? `RT ${r.rt}%` : null,
+          r.rtAudience != null ? `RT观众 ${r.rtAudience}%` : null,
           r.mc != null ? `MC ${r.mc}` : null,
+          r.letterboxd != null ? `LB ${r.letterboxd.toFixed(1)}` : null,
         ].filter(Boolean);
         toast(parts.length > 0 ? `评分已更新：${parts.join(' · ')}` : '已刷新，暂无新评分');
       } else {
@@ -245,6 +249,26 @@ export function DetailPage() {
       }
     },
     onError: (err) => toast(err instanceof Error ? err.message : '评分刷新失败'),
+  });
+
+  const doubanMutation = useMutation({
+    mutationFn: (payload: { doubanRating: number | null; doubanId?: string | null }) =>
+      api.updateMediaDouban(mediaId, payload),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['media', mediaId] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: ['catalog'] });
+      toast(
+        res.ratings.douban != null
+          ? lang === 'zh'
+            ? `已保存豆瓣评分 ${res.ratings.douban.toFixed(1)}`
+            : `Saved Douban ${res.ratings.douban.toFixed(1)}`
+          : lang === 'zh'
+            ? '已清除豆瓣评分'
+            : 'Cleared Douban rating'
+      );
+    },
+    onError: (err) => toast(err instanceof Error ? err.message : lang === 'zh' ? '保存失败' : 'Save failed'),
   });
 
   const refreshMetadataMutation = useMutation({
@@ -508,36 +532,63 @@ export function DetailPage() {
               )}
             </motion.div>
 
-            <motion.div variants={fadeSlideUp(18, 0.45)} className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-              <RatingsRow ratings={item.ratings} className="text-xs md:text-[13px]" />
-              {!readOnly &&
-                !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
-                configQuery.data?.hasTmdbApiKey && (
-                  <button
-                    type="button"
-                    disabled={refreshMetadataMutation.isPending}
-                    onClick={() => refreshMetadataMutation.mutate()}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-200 transition hover:bg-white/[0.14] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${refreshMetadataMutation.isPending ? 'animate-spin' : ''}`} />
-                    {refreshMetadataMutation.isPending
-                      ? lang === 'zh' ? '同步中...' : 'Syncing...'
-                      : lang === 'zh' ? '同步最新资料' : 'Sync Metadata'}
-                  </button>
+            <motion.div variants={fadeSlideUp(18, 0.45)} className="mt-3.5">
+              <DetailRatingsPanel
+                ratings={item.ratings}
+                voteCount={item.voteCount}
+                doubanId={item.doubanId}
+                urls={{
+                  imdb: imdbUrl,
+                  douban: doubanUrl,
+                  tmdb: tmdbUrl,
+                  letterboxd: letterboxdUrl,
+                }}
+                lang={lang}
+                readOnly={readOnly}
+                hasMultiSourceKey={Boolean(
+                  configQuery.data?.ratings?.hasOmdbApiKey ||
+                    configQuery.data?.ratings?.hasMdblistApiKey
                 )}
-              {!readOnly &&
-                !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
-                (configQuery.data?.ratings?.hasOmdbApiKey || configQuery.data?.ratings?.hasMdblistApiKey) && (
-                  <button
-                    type="button"
-                    disabled={refreshRatingsMutation.isPending}
-                    onClick={() => refreshRatingsMutation.mutate()}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-200 transition hover:bg-white/[0.14] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${refreshRatingsMutation.isPending ? 'animate-spin' : ''}`} />
-                    {refreshRatingsMutation.isPending ? '刷新中...' : '刷新评分'}
-                  </button>
-                )}
+                savingDouban={doubanMutation.isPending}
+                onSaveDouban={
+                  readOnly ? undefined : (payload) => doubanMutation.mutateAsync(payload).then(() => undefined)
+                }
+                onOpenSettings={readOnly ? undefined : () => setSettingsOpen(true)}
+                actionsSlot={
+                  <>
+                    {!readOnly &&
+                      !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
+                      configQuery.data?.hasTmdbApiKey && (
+                        <button
+                          type="button"
+                          disabled={refreshMetadataMutation.isPending}
+                          onClick={() => refreshMetadataMutation.mutate()}
+                          className="inline-flex items-center gap-1 rounded-xl bg-white/[0.05] px-2.5 py-1.5 text-[11px] text-zinc-300 ring-1 ring-white/[0.08] transition hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${refreshMetadataMutation.isPending ? 'animate-spin' : ''}`} />
+                          {refreshMetadataMutation.isPending
+                            ? lang === 'zh' ? '同步中...' : 'Syncing...'
+                            : lang === 'zh' ? '同步最新资料' : 'Sync Metadata'}
+                        </button>
+                      )}
+                    {!readOnly &&
+                      !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
+                      (configQuery.data?.ratings?.hasOmdbApiKey || configQuery.data?.ratings?.hasMdblistApiKey) && (
+                        <button
+                          type="button"
+                          disabled={refreshRatingsMutation.isPending}
+                          onClick={() => refreshRatingsMutation.mutate()}
+                          className="inline-flex items-center gap-1 rounded-xl bg-white/[0.05] px-2.5 py-1.5 text-[11px] text-zinc-300 ring-1 ring-white/[0.08] transition hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${refreshRatingsMutation.isPending ? 'animate-spin' : ''}`} />
+                          {refreshRatingsMutation.isPending
+                            ? lang === 'zh' ? '刷新中...' : 'Refreshing...'
+                            : lang === 'zh' ? '刷新评分' : 'Refresh Ratings'}
+                        </button>
+                      )}
+                  </>
+                }
+              />
             </motion.div>
 
             <motion.div variants={fadeSlideUp(20, 0.48)}>

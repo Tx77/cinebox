@@ -224,8 +224,30 @@ export const api = {
   refreshMediaRatings: (id: number) =>
     apiFetch<{
       ok: boolean;
-      result?: { provider: string; imdb: number | null; rt: number | null; mc: number | null };
+      result?: {
+        provider: string;
+        imdb: number | null;
+        imdbVotes?: number | null;
+        rt: number | null;
+        rtAudience?: number | null;
+        mc: number | null;
+        letterboxd?: number | null;
+      };
     }>(`/api/media/${id}/ratings`, { method: 'POST' }),
+  updateMediaDouban: (
+    id: number,
+    payload: { doubanRating: number | null; doubanId?: string | null }
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      id: number;
+      doubanId: string | null;
+      effectiveRating: number;
+      ratings: MediaCard['ratings'];
+    }>(`/api/media/${id}/douban`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   refreshMediaMetadata: (id: number) =>
     apiFetch<{
       ok: boolean;

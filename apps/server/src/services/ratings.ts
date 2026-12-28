@@ -1,4 +1,4 @@
-import { isUpcomingRelease, type MediaType } from '@cinebox/shared';
+import { computeEffectiveRating, isUpcomingRelease, type MediaType } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
 import { fetchExternal } from './http.js';
@@ -9,8 +9,11 @@ export type RatingsProvider = 'omdb' | 'mdblist';
 
 export interface ParsedRatings {
   imdb: number | null;
+  imdbVotes?: number | null;
   rt: number | null;
+  rtAudience?: number | null;
   mc: number | null;
+  letterboxd?: number | null;
   limitReached?: boolean;
   error?: string;
 }
@@ -20,8 +23,11 @@ export interface RatingsFetchResult {
   reason?: string;
   provider?: RatingsProvider;
   imdb?: number | null;
+  imdbVotes?: number | null;
   rt?: number | null;
+  rtAudience?: number | null;
   mc?: number | null;
+  letterboxd?: number | null;
 }
 
 function parseImdbScore(raw: unknown): number | null {
@@ -40,6 +46,30 @@ function parsePercentInt(raw: unknown): number | null {
   return n;
 }
 
+function parseVoteInt(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '' || raw === 'N/A') return null;
+  const cleaned = String(raw).replaceAll(',', '').trim();
+  const n = Math.round(Number(cleaned));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+function parseLetterboxdScore(rawValue: unknown, rawScore?: unknown): number | null {
+  if (rawValue !== null && rawValue !== undefined && rawValue !== '' && rawValue !== 'N/A') {
+    const n = Number(rawValue);
+    if (Number.isFinite(n) && n > 0 && n <= 5) {
+      return Number(n.toFixed(1));
+    }
+  }
+  if (rawScore !== null && rawScore !== undefined && rawScore !== '' && rawScore !== 'N/A') {
+    const s = Number(rawScore);
+    if (Number.isFinite(s) && s > 0 && s <= 100) {
+      return Number((s / 20).toFixed(1));
+    }
+  }
+  return null;
+}
+
 function parseSqliteUtcMs(ts: string): number {
   const normalized = ts.includes('T') ? ts : `${ts.replace(' ', 'T')}Z`;
   return new Date(normalized).getTime();
@@ -53,6 +83,7 @@ export function parseOmdbResponse(data: Record<string, any>): ParsedRatings {
   }
 
   const imdb = parseImdbScore(data.imdbRating);
+  const imdbVotes = parseVoteInt(data.imdbVotes);
   let rt: number | null = null;
   let mc = parsePercentInt(data.Metascore);
 
@@ -66,13 +97,18 @@ export function parseOmdbResponse(data: Record<string, any>): ParsedRatings {
     }
   }
 
-  return { imdb, rt, mc };
+  const out: ParsedRatings = { imdb, rt, mc };
+  if (imdbVotes !== null) out.imdbVotes = imdbVotes;
+  return out;
 }
 
 export function parseMdblistResponse(data: Record<string, any>): ParsedRatings {
   let imdb: number | null = null;
+  let imdbVotes: number | null = null;
   let rt: number | null = null;
+  let rtAudience: number | null = null;
   let mc: number | null = null;
+  let letterboxd: number | null = null;
 
   const ratings: any[] = Array.isArray(data.ratings) ? data.ratings : [];
   for (const r of ratings) {
@@ -82,14 +118,28 @@ export function parseMdblistResponse(data: Record<string, any>): ParsedRatings {
       if (imdb === null && typeof r?.score === 'number' && r.score > 0 && r.score <= 100) {
         imdb = Number((r.score / 10).toFixed(1));
       }
+      if (imdbVotes === null) {
+        imdbVotes = parseVoteInt(r?.votes);
+      }
     } else if ((src === 'tomatoes' || src === 'rotten tomatoes') && rt === null) {
       rt = parsePercentInt(r?.value ?? r?.score);
+    } else if (
+      (src === 'popcorn' || src === 'tomatoesaudience' || src === 'rotten tomatoes audience') &&
+      rtAudience === null
+    ) {
+      rtAudience = parsePercentInt(r?.value ?? r?.score);
     } else if (src === 'metacritic' && mc === null) {
       mc = parsePercentInt(r?.value ?? r?.score);
+    } else if (src === 'letterboxd' && letterboxd === null) {
+      letterboxd = parseLetterboxdScore(r?.value, r?.score);
     }
   }
 
-  return { imdb, rt, mc };
+  const out: ParsedRatings = { imdb, rt, mc };
+  if (imdbVotes !== null) out.imdbVotes = imdbVotes;
+  if (rtAudience !== null) out.rtAudience = rtAudience;
+  if (letterboxd !== null) out.letterboxd = letterboxd;
+  return out;
 }
 
 export class RatingsService {
@@ -162,9 +212,15 @@ export class RatingsService {
         };
       }
       const parsed = parseMdblistResponse(data);
+      const extras = [
+        parsed.rtAudience != null ? `RT观众 ${parsed.rtAudience}%` : null,
+        parsed.letterboxd != null ? `LB ${parsed.letterboxd.toFixed(1)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' / ');
       return {
         ok: true,
-        message: `MDBList 连通正常（IMDb ${parsed.imdb ?? '-'} / RT ${parsed.rt ?? '-'}% / MC ${parsed.mc ?? '-'}）`,
+        message: `MDBList 连通正常（IMDb ${parsed.imdb ?? '-'} / RT ${parsed.rt ?? '-'}% / MC ${parsed.mc ?? '-'}${extras ? ` / ${extras}` : ''}）`,
       };
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -182,7 +238,8 @@ export class RatingsService {
 
     const row = this.db
       .prepare(
-        `SELECT id, tmdb_id, media_type, imdb_id, release_date, ratings_updated_at
+        `SELECT id, tmdb_id, media_type, imdb_id, release_date, ratings_updated_at,
+                rating_imdb, rating_douban, rating_letterboxd, rating_tmdb
          FROM media_items WHERE id = ?`
       )
       .get(mediaId) as
@@ -193,6 +250,10 @@ export class RatingsService {
           imdb_id: string | null;
           release_date: string | null;
           ratings_updated_at: string | null;
+          rating_imdb: number | null;
+          rating_douban: number | null;
+          rating_letterboxd: number | null;
+          rating_tmdb: number | null;
         }
       | undefined;
 
@@ -270,25 +331,49 @@ export class RatingsService {
           continue;
         }
 
+        const nextImdb = parsed.imdb ?? row.rating_imdb;
+        const nextLb = parsed.letterboxd ?? row.rating_letterboxd;
+        const effective = computeEffectiveRating({
+          imdb: nextImdb,
+          douban: row.rating_douban,
+          letterboxd: nextLb,
+          tmdb: row.rating_tmdb,
+        });
+
         this.db
           .prepare(
             `UPDATE media_items
              SET rating_imdb = COALESCE(?, rating_imdb),
+                 imdb_votes = COALESCE(?, imdb_votes),
                  rating_rt = COALESCE(?, rating_rt),
+                 rating_rt_audience = COALESCE(?, rating_rt_audience),
                  rating_mc = COALESCE(?, rating_mc),
-                 effective_rating = COALESCE(COALESCE(?, rating_imdb), rating_tmdb, rating_douban, 0),
+                 rating_letterboxd = COALESCE(?, rating_letterboxd),
+                 effective_rating = ?,
                  ratings_updated_at = datetime('now'),
                  updated_at = datetime('now')
              WHERE id = ?`
           )
-          .run(parsed.imdb, parsed.rt, parsed.mc, parsed.imdb, mediaId);
+          .run(
+            parsed.imdb,
+            parsed.imdbVotes ?? null,
+            parsed.rt,
+            parsed.rtAudience ?? null,
+            parsed.mc,
+            parsed.letterboxd ?? null,
+            effective,
+            mediaId
+          );
 
         return {
           skipped: false,
           provider,
           imdb: parsed.imdb,
+          imdbVotes: parsed.imdbVotes ?? null,
           rt: parsed.rt,
+          rtAudience: parsed.rtAudience ?? null,
           mc: parsed.mc,
+          letterboxd: parsed.letterboxd ?? null,
         };
       } catch (err) {
         if (err instanceof QuotaLimitError) {

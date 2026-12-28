@@ -15,6 +15,7 @@ interface MediaCardPosterProps {
   showStatusDot?: boolean;
   mobileCaption?: boolean;
   preferredProvider?: string;
+  rank?: number;
   onLongPress?: (item: MediaCard) => void;
   footerSlot?: React.ReactNode;
 }
@@ -24,9 +25,11 @@ export function MediaCardPoster({
   showStatusDot = false,
   mobileCaption = true,
   preferredProvider,
+  rank,
   onLongPress,
   footerSlot,
 }: MediaCardPosterProps) {
+  const showRank = rank != null && rank > 0;
   const displayProvider =
     preferredProvider && item.providers.includes(preferredProvider)
       ? preferredProvider
@@ -135,13 +138,25 @@ export function MediaCardPoster({
           </div>
         )}
 
-        {/* Subtle primary platform micro-badge (top-left), fades on PC hover */}
-        {displayProvider && (
-          <ProviderBadge
-            providerKey={displayProvider}
-            variant="subtle"
-            className="pointer-events-none absolute left-1.5 top-1.5 transition-opacity duration-200 md:left-2 md:top-2 md:group-hover:opacity-0"
-          />
+        {/* Top-left rank badge (leaderboard mode) OR subtle primary platform micro-badge */}
+        {showRank ? (
+          <span
+            className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums transition-opacity duration-200 md:left-2 md:top-2 md:text-[11px] md:group-hover:opacity-0 ${
+              rank <= 3
+                ? 'bg-amber-200/95 text-[#0B0C10] shadow-sm'
+                : 'bg-[#0B0C10]/82 text-zinc-100 ring-1 ring-white/15'
+            }`}
+          >
+            #{rank}
+          </span>
+        ) : (
+          displayProvider && (
+            <ProviderBadge
+              providerKey={displayProvider}
+              variant="subtle"
+              className="pointer-events-none absolute left-1.5 top-1.5 transition-opacity duration-200 md:left-2 md:top-2 md:group-hover:opacity-0"
+            />
+          )
         )}
 
         {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}

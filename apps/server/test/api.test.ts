@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { createCineboxApp } from '../src/app.js';
-import { isUpcomingRelease, normalizeTmdbGenres } from '@cinebox/shared';
+import { computeEffectiveRating, isUpcomingRelease, normalizeTmdbGenres } from '@cinebox/shared';
 import { QuotaLimitError, getTodayUtc } from '../src/services/quota.js';
 import { parseMdblistResponse, parseOmdbResponse } from '../src/services/ratings.js';
 import { STALE_REFRESH_QUOTA_RESERVE, curateTmdbVideos } from '../src/services/tmdb.js';
@@ -724,6 +724,97 @@ describe('Cinebox Server Integration', () => {
       app1?.db.close();
       app2?.db.close();
       fs.rmSync(fDir, { recursive: true, force: true });
+    }
+  });
+
+  it('parses extended multi-source ratings, blends effective_rating, and supports manual Douban patching', async () => {
+    // Extended OMDb imdbVotes parsing
+    const omdbExt = parseOmdbResponse({
+      Response: 'True',
+      imdbRating: '8.5',
+      imdbVotes: '1,234,567',
+      Metascore: '81',
+      Ratings: [{ Source: 'Rotten Tomatoes', Value: '94%' }],
+    });
+    assert.deepEqual(omdbExt, { imdb: 8.5, imdbVotes: 1234567, rt: 94, mc: 81 });
+
+    // Extended MDBList parsing (imdbVotes, rtAudience/popcorn, letterboxd)
+    const mdbExt = parseMdblistResponse({
+      ratings: [
+        { source: 'imdb', value: 8.2, votes: 45200 },
+        { source: 'tomatoes', value: 90 },
+        { source: 'popcorn', value: 86 },
+        { source: 'metacritic', value: 78 },
+        { source: 'letterboxd', value: 4.1, score: 82 },
+      ],
+    });
+    assert.deepEqual(mdbExt, {
+      imdb: 8.2,
+      imdbVotes: 45200,
+      rt: 90,
+      rtAudience: 86,
+      mc: 78,
+      letterboxd: 4.1,
+    });
+
+    // Multi-source blending helper
+    assert.equal(computeEffectiveRating({ imdb: 8.0, douban: 9.0, letterboxd: 4.0, tmdb: 6.0 }), 8.33);
+    assert.equal(computeEffectiveRating({ imdb: null, douban: null, letterboxd: null, tmdb: 7.4 }), 7.4);
+
+    // PATCH /api/media/:id/douban on writable instance
+    const list = (await (await ctx.app.request('/api/catalog?limit=1')).json()) as { items: { id: number }[] };
+    const mediaId = list.items[0].id;
+
+    const badRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ doubanRating: 11.5 }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const okRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        doubanRating: 8.64,
+        doubanId: 'https://movie.douban.com/subject/1292052/',
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as {
+      ok: boolean;
+      doubanId: string | null;
+      effectiveRating: number;
+      ratings: { douban: number | null };
+    };
+    assert.equal(okBody.ok, true);
+    assert.equal(okBody.doubanId, '1292052');
+    assert.equal(okBody.ratings.douban, 8.6);
+    assert.equal(okBody.effectiveRating, 8.6);
+
+    const clearRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ doubanRating: null, doubanId: '' }),
+    });
+    assert.equal(clearRes.status, 200);
+    const clearBody = (await clearRes.json()) as { doubanId: string | null; ratings: { douban: number | null } };
+    assert.equal(clearBody.ratings.douban, null);
+    assert.equal(clearBody.doubanId, null);
+
+    // Blocked in readOnly mode
+    const roDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-ro-douban-'));
+    const roApp = createCineboxApp({ dataDir: roDir, readOnly: true });
+    try {
+      const roRes = await roApp.app.request(`/api/media/${mediaId}/douban`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ doubanRating: 8.5 }),
+      });
+      assert.equal(roRes.status, 403);
+    } finally {
+      roApp.db.close();
+      fs.rmSync(roDir, { recursive: true, force: true });
     }
   });
 });

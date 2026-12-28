@@ -18,7 +18,7 @@ import {
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { getGenreLabel, type MediaCard } from '@cinebox/shared';
+import { getGenreLabel, type MediaCard, type Top10TabKey } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { formatRuntime, getDisplayTitles } from '../lib/clipboard';
 import { clampAmbientColor, getLocalDayString } from '../lib/color';
@@ -31,7 +31,7 @@ import { CinemaLoader } from '../components/CinemaLoader';
 import { ProviderBadge } from '../components/ProviderBadge';
 import { TonightStage } from '../components/home/TonightStage';
 import { TrailerLounge } from '../components/home/TrailerLounge';
-import { CINEMA_EASE, sectionRevealProps } from '../lib/motion';
+import { CINEMA_EASE, TAB_SPRING, sectionRevealProps } from '../lib/motion';
 
 const HERO_SLIDE_MS = 7500;
 
@@ -133,8 +133,9 @@ export function HomePage() {
   const slideStartedAtRef = useRef<number>(Date.now());
   const prevHeroKeyRef = useRef<string>('');
 
-  const [top10Ref] = useEmblaCarousel({ align: 'start', dragFree: true });
+  const [top10Ref, top10EmblaApi] = useEmblaCarousel({ align: 'start', dragFree: true });
   const [recRef] = useEmblaCarousel({ align: 'start', dragFree: true });
+  const [top10Tab, setTop10Tab] = useState<Top10TabKey | null>(null);
 
   const homeQuery = useQuery({
     queryKey: ['home', localDay, customSeed ?? ''],
@@ -162,6 +163,38 @@ export function HomePage() {
 
   const heroList = homeQuery.data?.hero ?? [];
   const safeHeroIdx = heroList.length > 0 ? heroIdx % heroList.length : 0;
+
+  const top10Boards = homeQuery.data?.top10Boards;
+  const availableTop10Tabs = useMemo(
+    () =>
+      (
+        [
+          { key: 'recent', zh: '近期高分', en: 'Recent', to: '/catalog?section=top_rated&topScope=recent&sort=rating' },
+          { key: 'movie', zh: '电影榜', en: 'Movies', to: '/catalog?section=top_rated&type=movie&sort=rating' },
+          { key: 'tv', zh: '剧集榜', en: 'TV', to: '/catalog?section=top_rated&type=tv&sort=rating' },
+          { key: 'all_time', zh: '全站殿堂', en: 'All-Time', to: '/catalog?section=top_rated&sort=rating' },
+        ] as const
+      ).filter((t) => (top10Boards?.[t.key]?.length ?? 0) > 0),
+    [top10Boards]
+  );
+
+  const defaultTop10Tab: Top10TabKey =
+    (top10Boards?.recent?.length ?? 0) >= 6 ? 'recent' : 'all_time';
+  const activeTop10Tab: Top10TabKey =
+    top10Tab && (top10Boards?.[top10Tab]?.length ?? 0) > 0
+      ? top10Tab
+      : availableTop10Tabs.some((t) => t.key === defaultTop10Tab)
+        ? defaultTop10Tab
+        : availableTop10Tabs[0]?.key ?? 'all_time';
+  const activeTop10Items =
+    top10Boards?.[activeTop10Tab] ?? homeQuery.data?.top10 ?? [];
+  const activeTop10AllUrl =
+    availableTop10Tabs.find((t) => t.key === activeTop10Tab)?.to ??
+    '/catalog?section=top_rated&sort=rating';
+
+  useEffect(() => {
+    top10EmblaApi?.scrollTo(0, true);
+  }, [activeTop10Tab, top10EmblaApi]);
 
   const stepHero = useCallback(
     (delta: 1 | -1) => {
@@ -723,27 +756,55 @@ export function HomePage() {
       />
 
       {/* 5. Top 10 Outlined Numbers + 2:3 Vertical Posters */}
-      {data.top10.length > 0 && (
+      {activeTop10Items.length > 0 && (
         <motion.section {...sectionRevealProps} className="mx-auto max-w-[1600px] px-4 md:px-10">
-          <div className="mb-3.5 flex items-center justify-between">
-            <h2 className="text-[18px] font-semibold tracking-tight text-white md:text-[20px]">
-              {lang === 'zh' ? '口碑 Top 10' : 'Top 10 Rated'}
-            </h2>
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-[18px] font-semibold tracking-tight text-white md:text-[20px]">
+                {lang === 'zh' ? '口碑 Top 10' : 'Top 10 Rated'}
+              </h2>
+              {availableTop10Tabs.length > 1 && (
+                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full bg-white/[0.04] p-0.5 text-[11px] ring-1 ring-white/[0.08]">
+                  {availableTop10Tabs.map((t) => {
+                    const isActive = activeTop10Tab === t.key;
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => setTop10Tab(t.key)}
+                        className={`relative shrink-0 rounded-full px-2.5 py-1 font-medium transition-colors ${
+                          isActive ? 'text-[#0B0C10]' : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="home-top10-pill"
+                            transition={TAB_SPRING}
+                            className="absolute inset-0 rounded-full bg-white"
+                          />
+                        )}
+                        <span className="relative z-10">{lang === 'zh' ? t.zh : t.en}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             <Link
-              to="/catalog?section=top_rated&sort=rating"
+              to={activeTop10AllUrl}
               className="inline-flex items-center gap-1 text-xs text-zinc-400 transition hover:text-white"
             >
-              {lang === 'zh' ? '全部' : 'All'}
+              {lang === 'zh' ? '查看百强' : 'Top 100'}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
           <div ref={top10Ref} className="-my-5 overflow-hidden py-5">
             <div className="flex gap-5 md:gap-7">
-              {data.top10.map((item, idx) => {
+              {activeTop10Items.map((item, idx) => {
                 const { primary } = getDisplayTitles(item, lang);
                 return (
                   <Link
-                    key={item.id}
+                    key={`${activeTop10Tab}-${item.id}`}
                     to={`/media/${item.id}`}
                     className="group relative flex min-w-0 flex-[0_0_52%] items-end sm:flex-[0_0_32%] lg:flex-[0_0_20%]"
                   >

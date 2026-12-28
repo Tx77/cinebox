@@ -37,6 +37,9 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   const [section, setSection] = useState<CatalogSection | ''>(
     (searchParams.get('section') as CatalogSection) || ''
   );
+  const [topScope, setTopScope] = useState<'all' | 'recent'>(
+    searchParams.get('topScope') === 'recent' ? 'recent' : 'all'
+  );
   const [type, setType] = useState<'all' | MediaType>(
     presetType ?? ((searchParams.get('type') as 'all' | MediaType) || 'all')
   );
@@ -62,6 +65,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   useEffect(() => {
     const next = new URLSearchParams();
     if (section) next.set('section', section);
+    if (section === 'top_rated' && topScope === 'recent') next.set('topScope', 'recent');
     if (!presetType && type !== 'all') next.set('type', type);
     if (genre !== 'all') next.set('genre', genre);
     if (region !== 'all') next.set('region', region);
@@ -73,14 +77,15 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
     if (minRating > 0) next.set('minRating', String(minRating));
     if (hideWatched) next.set('hideWatched', 'true');
     setSearchParams(next, { replace: true });
-  }, [section, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
+  }, [section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
 
   const catalogQuery = useInfiniteQuery({
-    queryKey: ['catalog', section, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched],
+    queryKey: ['catalog', section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched],
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
       api.getCatalog({
         section: section || undefined,
+        topScope: section === 'top_rated' && topScope === 'recent' ? 'recent' : undefined,
         type,
         genre: genre === 'all' ? undefined : genre,
         region: region === 'all' ? undefined : region,
@@ -99,10 +104,11 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   });
 
   const countQuery = useQuery({
-    queryKey: ['catalog-count', section, type, genre, region, yearStop, provider, studio, vibe, minRating, hideWatched],
+    queryKey: ['catalog-count', section, topScope, type, genre, region, yearStop, provider, studio, vibe, minRating, hideWatched],
     queryFn: () =>
       api.getCatalogCount({
         section: section || undefined,
+        topScope: section === 'top_rated' && topScope === 'recent' ? 'recent' : undefined,
         type,
         genre: genre === 'all' ? undefined : genre,
         region: region === 'all' ? undefined : region,
@@ -139,7 +145,10 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
 
   const sectionMeta: Record<CatalogSection, { zh: string; en: string }> = {
     trending: { zh: '正在热播 · 精选', en: 'Trending & Featured' },
-    top_rated: { zh: '口碑精选榜', en: 'Top Rated' },
+    top_rated: {
+      zh: topScope === 'recent' ? '近期口碑榜' : '口碑百强榜',
+      en: topScope === 'recent' ? 'Recent Top Rated' : 'Top 100 Rated',
+    },
     archaeology: { zh: '经典考古 · ≤2023', en: 'Classic Archive' },
   };
 
@@ -170,12 +179,45 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">{heading}</h1>
           <span className="text-xs text-zinc-400 tabular-nums md:text-sm">
-            {total} {lang === 'zh' ? '部精选' : 'titles'}
+            {section === 'top_rated'
+              ? lang === 'zh'
+                ? `Top ${total}`
+                : `Top ${total}`
+              : `${total} ${lang === 'zh' ? '部精选' : 'titles'}`}
           </span>
+          {section === 'top_rated' && (
+            <div className="flex rounded-full bg-white/[0.05] p-0.5 text-[11px] ring-1 ring-white/10">
+              {([
+                { key: 'all', zh: '影史百强', en: 'All-Time' },
+                { key: 'recent', zh: '近期高分', en: 'Recent' },
+              ] as const).map((sc) => (
+                <button
+                  key={sc.key}
+                  type="button"
+                  onClick={() => setTopScope(sc.key)}
+                  className={`relative rounded-full px-2.5 py-1 font-medium transition ${
+                    topScope === sc.key ? 'text-black' : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {topScope === sc.key && (
+                    <motion.span
+                      layoutId="catalog-top-scope-pill"
+                      transition={TAB_SPRING}
+                      className="absolute inset-0 rounded-full bg-white"
+                    />
+                  )}
+                  <span className="relative z-10">{lang === 'zh' ? sc.zh : sc.en}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {section && (
             <button
               type="button"
-              onClick={() => setSection('')}
+              onClick={() => {
+                setSection('');
+                setTopScope('all');
+              }}
               className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-xs text-zinc-200 transition hover:bg-white/[0.16] hover:text-white"
             >
               {lang === 'zh' ? sectionMeta[section].zh : sectionMeta[section].en}
@@ -341,6 +383,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
             type="button"
             onClick={() => {
               setSection('');
+              setTopScope('all');
               setType('all');
               setGenre('all');
               setRegion('all');
@@ -359,7 +402,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
       ) : (
         <>
           <motion.div
-            key={`${section}-${type}-${genre}-${region}-${yearStop}-${provider}-${sort}-${minRating}-${hideWatched}-${vibe}`}
+            key={`${section}-${topScope}-${type}-${genre}-${region}-${yearStop}-${provider}-${sort}-${minRating}-${hideWatched}-${vibe}`}
             className="mt-6 grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4"
           >
             {items.map((item, idx) => (
@@ -377,6 +420,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                   item={item}
                   showStatusDot
                   preferredProvider={provider !== 'all' ? provider : undefined}
+                  rank={section === 'top_rated' && sort === 'rating' ? idx + 1 : undefined}
                   onLongPress={(m) => setLongPressItem(m)}
                 />
               </motion.div>

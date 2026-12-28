@@ -27,8 +27,11 @@ export interface RawMediaRow {
   refined_at: string | null;
   rating_tmdb: number | null;
   rating_imdb: number | null;
+  imdb_votes?: number | null;
   rating_rt: number | null;
+  rating_rt_audience?: number | null;
   rating_mc: number | null;
+  rating_letterboxd?: number | null;
   rating_douban: number | null;
   vote_count: number;
   popularity: number;
@@ -148,8 +151,11 @@ export function hydrateMediaCards(db: CineboxDb, rows: RawMediaRow[]): MediaCard
       ratings: {
         tmdb: r.rating_tmdb,
         imdb: r.rating_imdb,
+        imdbVotes: r.imdb_votes ?? null,
         rt: r.rating_rt,
+        rtAudience: r.rating_rt_audience ?? null,
         mc: r.rating_mc,
+        letterboxd: r.rating_letterboxd ?? null,
         douban: r.rating_douban,
       },
       voteCount: r.vote_count,

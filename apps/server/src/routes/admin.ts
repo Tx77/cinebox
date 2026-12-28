@@ -207,7 +207,7 @@ export function createAdminRoutes(
     if (!ratings.hasAnyConfiguredKey()) {
       return c.json({ error: '请先配置并保存 OMDb 或 MDBList API Key' }, 400);
     }
-    const limit = Math.min(50, Math.max(1, Number(body.limit || 30) || 30));
+    const limit = Math.min(200, Math.max(1, Number(body.limit || 100) || 100));
     const added = jobWorker.enqueueRatingsBatch(limit, Boolean(body.includeUpdated));
     return c.json({ ok: true, enqueued: added, jobs: jobWorker.getStats() });
   });

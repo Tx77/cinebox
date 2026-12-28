@@ -11,13 +11,69 @@ export function getPrimaryScore(item: Pick<MediaCard, 'ratings'>): {
   if (item.ratings.imdb != null && item.ratings.imdb > 0) {
     return { label: 'IMDb', value: item.ratings.imdb.toFixed(1), raw: item.ratings.imdb };
   }
-  if (item.ratings.tmdb != null && item.ratings.tmdb > 0) {
-    return { label: 'TMDB', value: item.ratings.tmdb.toFixed(1), raw: item.ratings.tmdb };
-  }
   if (item.ratings.douban != null && item.ratings.douban > 0) {
     return { label: '豆瓣', value: item.ratings.douban.toFixed(1), raw: item.ratings.douban };
   }
+  if (item.ratings.tmdb != null && item.ratings.tmdb > 0) {
+    return { label: 'TMDB', value: item.ratings.tmdb.toFixed(1), raw: item.ratings.tmdb };
+  }
   return null;
+}
+
+/**
+ * Blend authoritative multi-source ratings (IMDb, Douban, Letterboxd scaled to 10),
+ * falling back to TMDB only when none of the authoritative scores are present.
+ */
+export function computeEffectiveRating(r: {
+  imdb?: number | null;
+  douban?: number | null;
+  letterboxd?: number | null;
+  tmdb?: number | null;
+}): number {
+  const authoritative: number[] = [];
+  if (r.imdb != null && Number.isFinite(r.imdb) && r.imdb > 0) {
+    authoritative.push(r.imdb);
+  }
+  if (r.douban != null && Number.isFinite(r.douban) && r.douban > 0) {
+    authoritative.push(r.douban);
+  }
+  if (r.letterboxd != null && Number.isFinite(r.letterboxd) && r.letterboxd > 0) {
+    authoritative.push(r.letterboxd * 2);
+  }
+  if (authoritative.length > 0) {
+    const sum = authoritative.reduce((acc, v) => acc + v, 0);
+    return Number((sum / authoritative.length).toFixed(2));
+  }
+  if (r.tmdb != null && Number.isFinite(r.tmdb) && r.tmdb > 0) {
+    return Number(r.tmdb.toFixed(2));
+  }
+  return 0;
+}
+
+/**
+ * Format vote count concisely for display (e.g. "3.8万" / "38.2K" / "54").
+ */
+export function formatVoteCount(
+  votes: number | null | undefined,
+  lang: 'zh' | 'en'
+): string | null {
+  if (votes == null || !Number.isFinite(votes) || votes <= 0) return null;
+  const n = Math.round(votes);
+  if (lang === 'zh') {
+    if (n >= 10000) {
+      const wan = n / 10000;
+      return `${wan.toFixed(n >= 100000 ? 0 : 1)}万`;
+    }
+    return String(n);
+  }
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(1)}M`;
+  }
+  if (n >= 1000) {
+    const k = n / 1000;
+    return `${k.toFixed(n >= 100_000 ? 0 : 1)}K`;
+  }
+  return String(n);
 }
 
 /**

@@ -693,7 +693,22 @@ export class TmdbService {
             overview_original = COALESCE(excluded.overview_original, media_items.overview_original),
             studios_json = CASE WHEN excluded.studios_json != '[]' THEN excluded.studios_json ELSE media_items.studios_json END,
             rating_tmdb = excluded.rating_tmdb,
-            effective_rating = COALESCE(media_items.rating_imdb, excluded.rating_tmdb, media_items.rating_douban, 0),
+            effective_rating = CASE
+              WHEN (CASE WHEN media_items.rating_imdb > 0 THEN 1 ELSE 0 END
+                  + CASE WHEN media_items.rating_douban > 0 THEN 1 ELSE 0 END
+                  + CASE WHEN media_items.rating_letterboxd > 0 THEN 1 ELSE 0 END) > 0
+              THEN ROUND(
+                (COALESCE(CASE WHEN media_items.rating_imdb > 0 THEN media_items.rating_imdb END, 0)
+               + COALESCE(CASE WHEN media_items.rating_douban > 0 THEN media_items.rating_douban END, 0)
+               + COALESCE(CASE WHEN media_items.rating_letterboxd > 0 THEN media_items.rating_letterboxd * 2.0 END, 0))
+                /
+                (CASE WHEN media_items.rating_imdb > 0 THEN 1 ELSE 0 END
+               + CASE WHEN media_items.rating_douban > 0 THEN 1 ELSE 0 END
+               + CASE WHEN media_items.rating_letterboxd > 0 THEN 1 ELSE 0 END),
+                2
+              )
+              ELSE COALESCE(excluded.rating_tmdb, 0)
+            END,
             vote_count = excluded.vote_count,
             backdrop_path = COALESCE(excluded.backdrop_path, media_items.backdrop_path),
             backdrop_remote = COALESCE(excluded.backdrop_remote, media_items.backdrop_remote),
@@ -741,11 +756,26 @@ export class TmdbService {
         .get(tmdbId, mediaType) as { id: number };
       const id = idRow.id;
 
-      // Ensure effective_rating is initialized for newly inserted items
+      // Ensure effective_rating is initialized/synced with multi-source blend formula
       this.db
         .prepare(
           `UPDATE media_items
-           SET effective_rating = COALESCE(rating_imdb, rating_tmdb, rating_douban, 0)
+           SET effective_rating = CASE
+             WHEN (CASE WHEN rating_imdb > 0 THEN 1 ELSE 0 END
+                 + CASE WHEN rating_douban > 0 THEN 1 ELSE 0 END
+                 + CASE WHEN rating_letterboxd > 0 THEN 1 ELSE 0 END) > 0
+             THEN ROUND(
+               (COALESCE(CASE WHEN rating_imdb > 0 THEN rating_imdb END, 0)
+              + COALESCE(CASE WHEN rating_douban > 0 THEN rating_douban END, 0)
+              + COALESCE(CASE WHEN rating_letterboxd > 0 THEN rating_letterboxd * 2.0 END, 0))
+               /
+               (CASE WHEN rating_imdb > 0 THEN 1 ELSE 0 END
+              + CASE WHEN rating_douban > 0 THEN 1 ELSE 0 END
+              + CASE WHEN rating_letterboxd > 0 THEN 1 ELSE 0 END),
+               2
+             )
+             ELSE COALESCE(rating_tmdb, 0)
+           END
            WHERE id = ?`
         )
         .run(id);
