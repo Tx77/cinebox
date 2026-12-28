@@ -60,7 +60,7 @@ export function Layout() {
           <div className="flex items-center gap-8">
             <Link to="/" className="flex items-center gap-2.5 text-white">
               <img
-                src="/icons/icon-192.png"
+                src="/icons/icon-192.png?v=3"
                 alt="Cinebox"
                 className="h-7 w-7 rounded-lg object-cover ring-1 ring-white/12"
               />

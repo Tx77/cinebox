@@ -1,9 +1,9 @@
-const CACHE_NAME = 'cinebox-shell-v2';
+const CACHE_NAME = 'cinebox-shell-v3';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
-  '/favicon.svg',
+  '/favicon.png',
   '/icons/icon-192.png',
 ];
 
@@ -87,13 +87,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static app shell assets: Cache-First
-  if (
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/icons/') ||
-    url.pathname === '/manifest.webmanifest' ||
-    url.pathname === '/favicon.svg'
-  ) {
+  // Hashed immutable Vite bundles: Cache-First
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -105,6 +100,28 @@ self.addEventListener('fetch', (event) => {
           return res;
         });
       })
+    );
+    return;
+  }
+
+  // Icons, favicon, and manifest: Network-First so icon updates propagate immediately
+  if (
+    url.pathname.startsWith('/icons/') ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/favicon.ico' ||
+    url.pathname === '/favicon.png' ||
+    url.pathname === '/favicon.svg'
+  ) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
     );
   }
 });
