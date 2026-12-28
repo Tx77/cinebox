@@ -13,6 +13,54 @@ const sharp = requireFromServer('sharp');
 
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const BG_COLOR = { r: 11, g: 12, b: 16, alpha: 1 }; // #0B0C10
+const PNG_OPTS = { compressionLevel: 9, adaptiveFiltering: true };
+
+function buildRoundedMaskSvg(size) {
+  const rx = Math.round(size * 0.22);
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+      <rect width="${size}" height="${size}" rx="${rx}" ry="${rx}" fill="#ffffff"/>
+    </svg>`
+  );
+}
+
+function buildRimHighlightSvg(size) {
+  const rx = Math.round(size * 0.22);
+  const strokeW = Math.max(1, Number((size * 0.008).toFixed(2)));
+  const inset = strokeW * 0.5;
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+      <defs>
+        <linearGradient id="rim" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+          <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      <rect x="${inset}" y="${inset}" width="${size - strokeW}" height="${size - strokeW}" rx="${Math.max(
+        0,
+        rx - inset
+      )}" ry="${Math.max(0, rx - inset)}" fill="none" stroke="url(#rim)" stroke-width="${strokeW}"/>
+    </svg>`
+  );
+}
+
+async function renderRoundedPng(srcPath, size) {
+  const base = await sharp(srcPath)
+    .resize(size, size, { fit: 'cover' })
+    .ensureAlpha()
+    .toBuffer();
+
+  const composites = [{ input: buildRoundedMaskSvg(size), blend: 'dest-in' }];
+  if (size >= 48) {
+    composites.push({ input: buildRimHighlightSvg(size), blend: 'over' });
+  }
+
+  return sharp(base)
+    .composite(composites)
+    .png(PNG_OPTS)
+    .toBuffer();
+}
 
 function encodePngIco(entries) {
   const header = Buffer.alloc(6);
@@ -40,6 +88,10 @@ function encodePngIco(entries) {
   return Buffer.concat([header, ...dirBuffers, ...entries.map((e) => e.data)]);
 }
 
+function formatKb(bytes) {
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
 async function applyIcon() {
   const customArg = process.argv[2]?.trim();
   const isCustom = Boolean(customArg);
@@ -51,42 +103,67 @@ async function applyIcon() {
     throw new Error(`Icon source file not found: ${srcPath}`);
   }
 
+  const srcStat = fs.statSync(srcPath);
+  console.log(`[Cinebox] Source icon: ${srcPath} (${formatKb(srcStat.size)})`);
+
   fs.mkdirSync(iconsDir, { recursive: true });
+  const outputs = [];
 
   if (isCustom) {
-    console.log(`[Cinebox] Updating PWA icons from ${srcPath}...`);
-    const safeInner = await sharp(srcPath)
-      .resize(Math.round(512 * 0.84), Math.round(512 * 0.84), { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .png()
-      .toBuffer();
-
-    await Promise.all([
-      sharp(srcPath).resize(512, 512, { fit: 'cover' }).png().toFile(path.join(iconsDir, 'icon-512.png')),
-      sharp(srcPath).resize(192, 192, { fit: 'cover' }).png().toFile(path.join(iconsDir, 'icon-192.png')),
-      sharp({ create: { width: 512, height: 512, channels: 4, background: BG_COLOR } })
-        .composite([{ input: safeInner, gravity: 'center' }])
-        .png()
-        .toFile(path.join(iconsDir, 'icon-512-maskable.png')),
+    const innerSize = Math.round(512 * 0.86);
+    const [icon512Buf, icon192Buf, favicon64Buf, safeInnerBuf, apple180Buf] = await Promise.all([
+      renderRoundedPng(srcPath, 512),
+      renderRoundedPng(srcPath, 192),
+      renderRoundedPng(srcPath, 64),
+      sharp(srcPath)
+        .resize(innerSize, innerSize, { fit: 'cover' })
+        .flatten({ background: '#0B0C10' })
+        .png(PNG_OPTS)
+        .toBuffer(),
       sharp(srcPath)
         .resize(180, 180, { fit: 'cover' })
         .flatten({ background: '#0B0C10' })
-        .png()
-        .toFile(path.join(iconsDir, 'apple-touch-icon.png')),
+        .png(PNG_OPTS)
+        .toBuffer(),
     ]);
+
+    const maskable512Buf = await sharp({
+      create: { width: 512, height: 512, channels: 4, background: BG_COLOR },
+    })
+      .composite([{ input: safeInnerBuf, gravity: 'center' }])
+      .flatten({ background: '#0B0C10' })
+      .png(PNG_OPTS)
+      .toBuffer();
+
+    const files = [
+      [path.join(iconsDir, 'icon-512.png'), icon512Buf],
+      [path.join(iconsDir, 'icon-192.png'), icon192Buf],
+      [path.join(publicDir, 'favicon.png'), favicon64Buf],
+      [path.join(iconsDir, 'icon-512-maskable.png'), maskable512Buf],
+      [path.join(iconsDir, 'apple-touch-icon.png'), apple180Buf],
+    ];
+
+    for (const [filePath, buf] of files) {
+      fs.writeFileSync(filePath, buf);
+      outputs.push(`${path.relative(rootDir, filePath)}: ${formatKb(buf.length)}`);
+    }
   }
 
   const icoEntries = [];
   for (const size of ICO_SIZES) {
-    const data = await sharp(srcPath)
-      .resize(size, size, { fit: 'cover' })
-      .png()
-      .toBuffer();
+    const data = await renderRoundedPng(srcPath, size);
     icoEntries.push({ size, data });
   }
 
+  const icoBuf = encodePngIco(icoEntries);
   const icoPath = path.join(iconsDir, 'cinebox.ico');
-  fs.writeFileSync(icoPath, encodePngIco(icoEntries));
-  console.log(`[Cinebox] Generated multi-size Windows icon: ${icoPath} (${ICO_SIZES.join(', ')} px)`);
+  fs.writeFileSync(icoPath, icoBuf);
+  outputs.push(`${path.relative(rootDir, icoPath)}: ${formatKb(icoBuf.length)} (${ICO_SIZES.join('/')})`);
+
+  console.log('[Cinebox] Generated compressed icons:');
+  for (const line of outputs) {
+    console.log(`  - ${line}`);
+  }
 }
 
 applyIcon().catch((err) => {
