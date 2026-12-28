@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Pause, Play } from 'lucide-react';
@@ -56,7 +56,6 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
   const startedAtRef = useRef<number>(Date.now());
   const prevKeyRef = useRef<string>('');
   const loadedImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
-  const prevActiveRef = useRef<{ idx: number; imgUrl: string | null }>({ idx: -1, imgUrl: null });
   const seqRef = useRef(0);
 
   const firstId = items[0]?.media.id ?? null;
@@ -64,7 +63,6 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
     setActiveIdx(0);
     setTransition(null);
     remainingRef.current = TRAILER_SLIDE_MS;
-    prevActiveRef.current = { idx: -1, imgUrl: null };
   }, [firstId]);
 
   // Preload all trailer backdrop images into memory for instant particle morph transitions
@@ -115,6 +113,62 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
   const isPaused = !canAutoPlay || hovered || manualPaused || !inView || tabHidden || Boolean(trailerItem);
   const progressKey = active ? `${active.media.id}-${active.youtubeKey}-${safeIdx}` : 'none';
 
+  const activeImg = active
+    ? resolveMediaUrl(active.media.backdropUrl || active.media.posterUrl, 1280)
+    : null;
+
+  const switchToIndex = useCallback(
+    (nextIdx: number) => {
+      if (items.length === 0) return;
+      const wrapped = ((nextIdx % items.length) + items.length) % items.length;
+      if (wrapped === safeIdx) return;
+
+      const fromUrl = activeImg;
+      const nextItem = items[wrapped];
+      const toUrl = resolveMediaUrl(nextItem.media.backdropUrl || nextItem.media.posterUrl, 1280);
+
+      remainingRef.current = TRAILER_SLIDE_MS;
+      setActiveIdx(wrapped);
+
+      if (reducedMotion || !fromUrl || !toUrl || fromUrl === toUrl) {
+        setTransition(null);
+        return;
+      }
+
+      const fromCached = loadedImagesRef.current.get(fromUrl);
+      const toCached = loadedImagesRef.current.get(toUrl);
+      if (fromCached && toCached && fromCached.naturalWidth > 0 && toCached.naturalWidth > 0) {
+        const nextId = ++seqRef.current;
+        setTransition({
+          id: nextId,
+          fromImg: fromCached,
+          toImg: toCached,
+          accentColor: nextItem.media.dominantColor,
+        });
+        return;
+      }
+
+      const targetSeq = ++seqRef.current;
+      void Promise.all([
+        fromCached ? Promise.resolve(fromCached) : loadImageForCanvas(fromUrl),
+        toCached ? Promise.resolve(toCached) : loadImageForCanvas(toUrl),
+      ]).then(([fImg, tImg]) => {
+        if (seqRef.current !== targetSeq) return;
+        if (fImg) loadedImagesRef.current.set(fromUrl, fImg);
+        if (tImg) loadedImagesRef.current.set(toUrl, tImg);
+        if (fImg && tImg && fImg.naturalWidth > 0 && tImg.naturalWidth > 0) {
+          setTransition({
+            id: targetSeq,
+            fromImg: fImg,
+            toImg: tImg,
+            accentColor: nextItem.media.dominantColor,
+          });
+        }
+      });
+    },
+    [items, safeIdx, activeImg, reducedMotion]
+  );
+
   useEffect(() => {
     if (!active) return;
     if (prevKeyRef.current !== progressKey) {
@@ -128,7 +182,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
 
     const timer = window.setTimeout(() => {
       remainingRef.current = TRAILER_SLIDE_MS;
-      setActiveIdx((i) => (i + 1) % items.length);
+      switchToIndex(safeIdx + 1);
     }, remaining);
 
     return () => {
@@ -136,67 +190,11 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
       const elapsed = Date.now() - startedAtRef.current;
       remainingRef.current = Math.max(80, remaining - elapsed);
     };
-  }, [active, items.length, isPaused, progressKey]);
+  }, [active, isPaused, progressKey, safeIdx, switchToIndex]);
 
   const selectIndex = (idx: number) => {
-    remainingRef.current = TRAILER_SLIDE_MS;
-    setActiveIdx(idx);
+    switchToIndex(idx);
   };
-
-  const activeImg = active
-    ? resolveMediaUrl(active.media.backdropUrl || active.media.posterUrl, 1280)
-    : null;
-
-  // Trigger image-to-image particle disperse-and-coalesce transition whenever active trailer changes
-  useEffect(() => {
-    if (!active || !activeImg) return;
-    const prev = prevActiveRef.current;
-    prevActiveRef.current = { idx: safeIdx, imgUrl: activeImg };
-
-    if (prev.idx === -1 || prev.idx === safeIdx || !prev.imgUrl || prev.imgUrl === activeImg) {
-      return;
-    }
-    if (reducedMotion) {
-      setTransition(null);
-      return;
-    }
-
-    const fromCached = loadedImagesRef.current.get(prev.imgUrl);
-    const toCached = loadedImagesRef.current.get(activeImg);
-    if (fromCached && toCached && fromCached.naturalWidth > 0 && toCached.naturalWidth > 0) {
-      const nextId = ++seqRef.current;
-      setTransition({
-        id: nextId,
-        fromImg: fromCached,
-        toImg: toCached,
-        accentColor: active.media.dominantColor,
-      });
-      return;
-    }
-
-    let cancelled = false;
-    const targetSeq = ++seqRef.current;
-    void Promise.all([
-      fromCached ? Promise.resolve(fromCached) : loadImageForCanvas(prev.imgUrl),
-      toCached ? Promise.resolve(toCached) : loadImageForCanvas(activeImg),
-    ]).then(([fImg, tImg]) => {
-      if (cancelled || seqRef.current !== targetSeq) return;
-      if (fImg) loadedImagesRef.current.set(prev.imgUrl!, fImg);
-      if (tImg) loadedImagesRef.current.set(activeImg, tImg);
-      if (fImg && tImg && fImg.naturalWidth > 0 && tImg.naturalWidth > 0) {
-        setTransition({
-          id: targetSeq,
-          fromImg: fImg,
-          toImg: tImg,
-          accentColor: active.media.dominantColor,
-        });
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [safeIdx, activeImg, active, reducedMotion]);
 
   if (items.length === 0 || !active) return null;
 
@@ -269,36 +267,13 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
           }}
           className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-2xl bg-[#13151B] focus:outline-none"
         >
-          {transition ? (
-            <CinemaImage
-              key={`base-${progressKey}`}
+          {activeImg && (
+            <img
               src={activeImg}
               alt={activeTitles.primary}
-              blurhash={active.media.blurhash}
-              dominantColor={active.media.dominantColor}
-              className="absolute inset-0 h-full w-full"
-              imgClassName="object-cover group-hover:scale-[1.03]"
+              decoding="async"
+              className="cinema-img-motion absolute inset-0 h-full w-full object-cover group-hover:scale-[1.03]"
             />
-          ) : (
-            <AnimatePresence mode="sync" initial={false}>
-              <motion.div
-                key={progressKey}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.55, ease: CINEMA_EASE }}
-                className="absolute inset-0"
-              >
-                <CinemaImage
-                  src={activeImg}
-                  alt={activeTitles.primary}
-                  blurhash={active.media.blurhash}
-                  dominantColor={active.media.dominantColor}
-                  className="absolute inset-0 h-full w-full"
-                  imgClassName="object-cover group-hover:scale-[1.03]"
-                />
-              </motion.div>
-            </AnimatePresence>
           )}
 
           {transition && (
@@ -307,7 +282,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
               fromImg={transition.fromImg}
               toImg={transition.toImg}
               accentColor={transition.accentColor}
-              durationMs={1050}
+              durationMs={1100}
               onComplete={() =>
                 setTransition((cur) => (cur?.id === transition.id ? null : cur))
               }

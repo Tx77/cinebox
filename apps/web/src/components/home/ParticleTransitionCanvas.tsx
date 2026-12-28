@@ -96,7 +96,7 @@ export function ParticleTransitionCanvas({
   fromImg,
   toImg,
   accentColor,
-  durationMs = 1050,
+  durationMs = 1100,
   onProgress,
   onComplete,
   onError,
@@ -188,8 +188,9 @@ export function ParticleTransitionCanvas({
     const cellW = width / cols;
     const cellH = height / rows;
     const minDim = Math.min(width, height);
-    const maxDelay = 0.42;
-    const activeSpan = 1 - maxDelay;
+    const maxDelay = 0.28;
+    const assembleEnd = 0.84;
+    const activeSpan = assembleEnd - maxDelay;
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -221,7 +222,7 @@ export function ParticleTransitionCanvas({
         const d = 0.25 + rand3 * 0.75;
         depth[i] = d;
 
-        const rawDelay = u * 0.22 + (1 - Math.abs(v - 0.5) * 2) * 0.06 + rand1 * 0.14;
+        const rawDelay = u * 0.16 + (1 - Math.abs(v - 0.5) * 2) * 0.04 + rand1 * 0.08;
         delay[i] = Math.min(maxDelay, rawDelay);
 
         // Radial swirl vortex vector + organic turbulence
@@ -250,6 +251,7 @@ export function ParticleTransitionCanvas({
     const dotSize = width >= 768 ? 2.6 : 2.2;
     let rafId = 0;
     let cancelled = false;
+    let drawnSettledFrame = false;
     const startTime = performance.now();
 
     const frame = (now: number) => {
@@ -259,64 +261,74 @@ export function ParticleTransitionCanvas({
 
       onProgressRef.current?.(t);
 
-      // Clear to cinema dark base
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#0B0C10';
-      ctx.fillRect(0, 0, width, height);
-
-      // Subtle mid-flight ambient radial glow tied to target film's dominant color
-      const midEnv = Math.sin(Math.PI * t);
-      if (midEnv > 0.02) {
-        const grad = ctx.createRadialGradient(
-          width * 0.5,
-          height * 0.48,
-          minDim * 0.05,
-          width * 0.5,
-          height * 0.48,
-          Math.max(width, height) * 0.62
-        );
-        ctx.globalAlpha = midEnv;
-        grad.addColorStop(0, glowBase);
-        grad.addColorStop(1, 'rgba(11, 12, 16, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, width, height);
-      }
-
-      for (let i = 0; i < count; i++) {
-        const rawP = (t - delay[i]) / activeSpan;
-        const p = rawP <= 0 ? 0 : rawP >= 1 ? 1 : rawP;
-        const pe = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) * 0.5;
-        const burst = Math.pow(Math.sin(Math.PI * pe), 1.12);
-
-        const x = sx[i] + dx[i] * burst;
-        const y = sy[i] + dy[i] * burst;
-
-        const cm = smoothstep(0.26, 0.74, pe);
-        const rr = Math.min(255, Math.round(r1[i] + (r2[i] - r1[i]) * cm + burst * 42));
-        const gg = Math.min(255, Math.round(g1[i] + (g2[i] - g1[i]) * cm + burst * 36));
-        const bb = Math.min(255, Math.round(b1[i] + (b2[i] - b1[i]) * cm + burst * 32));
-
-        const targetW = dotSize + depth[i] * 1.6;
-        const pw = cellW + 0.8 + (targetW - (cellW + 0.8)) * burst;
-        const ph = cellH + 0.8 + (targetW - (cellH + 0.8)) * burst;
-
-        const alpha = 1 - burst * (0.35 - 0.35 * depth[i]);
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
-        ctx.fillRect(x - pw * 0.5, y - ph * 0.5, pw, ph);
-
-        if (isEmber[i] && burst > 0.25) {
-          ctx.globalAlpha = burst * 0.32 * depth[i];
-          ctx.beginPath();
-          ctx.arc(x, y, targetW * 1.9, 0, Math.PI * 2);
-          ctx.fill();
+      // Once all particles finish landing at t >= assembleEnd, draw one final crisp settled frame
+      // and only animate canvas opacity to 0 so the sharp HD image underneath takes over seamlessly.
+      if (t < assembleEnd || !drawnSettledFrame) {
+        if (t >= assembleEnd) {
+          drawnSettledFrame = true;
         }
+
+        // Clear to cinema dark base
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#0B0C10';
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle mid-flight ambient radial glow tied to target film's dominant color
+        const midEnv = t < assembleEnd ? Math.sin(Math.PI * (t / assembleEnd)) : 0;
+        if (midEnv > 0.02) {
+          const grad = ctx.createRadialGradient(
+            width * 0.5,
+            height * 0.48,
+            minDim * 0.05,
+            width * 0.5,
+            height * 0.48,
+            Math.max(width, height) * 0.62
+          );
+          ctx.globalAlpha = midEnv;
+          grad.addColorStop(0, glowBase);
+          grad.addColorStop(1, 'rgba(11, 12, 16, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        for (let i = 0; i < count; i++) {
+          const rawP = (t - delay[i]) / activeSpan;
+          const p = rawP <= 0 ? 0 : rawP >= 1 ? 1 : rawP;
+          const pe = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) * 0.5;
+          const burst = Math.pow(Math.sin(Math.PI * pe), 1.12);
+
+          const x = sx[i] + dx[i] * burst;
+          const y = sy[i] + dy[i] * burst;
+
+          const cm = smoothstep(0.26, 0.74, pe);
+          const rr = Math.min(255, Math.round(r1[i] + (r2[i] - r1[i]) * cm + burst * 42));
+          const gg = Math.min(255, Math.round(g1[i] + (g2[i] - g1[i]) * cm + burst * 36));
+          const bb = Math.min(255, Math.round(b1[i] + (b2[i] - b1[i]) * cm + burst * 32));
+
+          const targetW = dotSize + depth[i] * 1.6;
+          const pw = cellW + 0.8 + (targetW - (cellW + 0.8)) * burst;
+          const ph = cellH + 0.8 + (targetW - (cellH + 0.8)) * burst;
+
+          const alpha = 1 - burst * (0.35 - 0.35 * depth[i]);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+          ctx.fillRect(x - pw * 0.5, y - ph * 0.5, pw, ph);
+
+          if (isEmber[i] && burst > 0.25) {
+            ctx.globalAlpha = burst * 0.32 * depth[i];
+            ctx.beginPath();
+            ctx.arc(x, y, targetW * 1.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.globalAlpha = 1;
       }
 
-      ctx.globalAlpha = 1;
-
-      if (t > 0.84) {
-        canvas.style.opacity = String(Math.max(0, 1 - (t - 0.84) / 0.16));
+      if (t > assembleEnd) {
+        const fadeT = Math.max(0, Math.min(1, (t - assembleEnd) / (1 - assembleEnd)));
+        const easedFade = fadeT * fadeT * (3 - 2 * fadeT);
+        canvas.style.opacity = String(Math.max(0, 1 - easedFade));
       } else {
         canvas.style.opacity = '1';
       }
