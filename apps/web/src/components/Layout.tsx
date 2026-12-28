@@ -59,11 +59,11 @@ export function Layout() {
         <div className="relative mx-auto flex h-16 max-w-[1600px] items-center justify-between px-4 md:px-10">
           <div className="flex items-center gap-8">
             <Link to="/" className="flex items-center gap-2.5 text-white">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#0B0C10]">
-                <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-                  <path d="M12 2 4 6.6v10.8L12 22l8-4.6V6.6L12 2zm0 3.2 4.8 2.8L12 10.8 7.2 8 12 5.2zm-1 7.6v5.4l-4.5-2.6v-5.4L11 12.8zm2 0 4.5-2.6v5.4L13 18.2v-5.4z" />
-                </svg>
-              </span>
+              <img
+                src="/icons/icon-192.png"
+                alt="Cinebox"
+                className="h-7 w-7 rounded-lg object-cover ring-1 ring-white/12"
+              />
               <span className="text-[15px] font-bold tracking-[0.14em]">CINEBOX</span>
             </Link>
 
