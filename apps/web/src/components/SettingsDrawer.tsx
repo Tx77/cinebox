@@ -47,20 +47,22 @@ const QUOTA_LABEL: Record<string, string> = {
 };
 
 export function SettingsDrawer() {
-  const { settingsOpen, setSettingsOpen, toast, lang } = useApp();
+  const { settingsOpen, setSettingsOpen, toast, lang, readOnly } = useApp();
   const { canInstall, isStandalone, promptInstall } = usePwaInstall();
   const qc = useQueryClient();
 
   const configQuery = useQuery({
     queryKey: ['config'],
     queryFn: api.getConfig,
-    enabled: settingsOpen,
+    enabled: settingsOpen && !readOnly,
+    retry: 1,
   });
 
   const statusQuery = useQuery({
     queryKey: ['admin-status'],
     queryFn: api.getAdminStatus,
-    enabled: settingsOpen,
+    enabled: settingsOpen && !readOnly,
+    retry: 1,
     refetchInterval: (q) => {
       const data = q.state.data;
       if (!data) return false;
@@ -71,7 +73,8 @@ export function SettingsDrawer() {
   const lanQuery = useQuery({
     queryKey: ['lan-info'],
     queryFn: api.getLanInfo,
-    enabled: settingsOpen,
+    enabled: settingsOpen && !readOnly,
+    retry: 1,
   });
 
   const [tmdbKey, setTmdbKey] = useState('');
@@ -353,6 +356,8 @@ export function SettingsDrawer() {
   const task = status?.task;
   const pct = task && task.total > 0 ? Math.min(100, Math.round((task.current / task.total) * 100)) : 0;
 
+  if (readOnly) return null;
+
   return (
     <AnimatePresence>
       {settingsOpen && (
@@ -399,9 +404,41 @@ export function SettingsDrawer() {
                 片库同步
               </div>
               <span className="text-xs text-zinc-400 tabular-nums">
-                {status ? `${status.stats.totalMedia} 部影视` : '加载中'}
+                {status ? (
+                  `${status.stats.totalMedia} 部影视`
+                ) : statusQuery.isError ? (
+                  <span className="text-amber-300">未连接</span>
+                ) : (
+                  '加载中...'
+                )}
               </span>
             </div>
+
+            {!status && statusQuery.isError && (
+              <div className="mb-3 space-y-2 rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100/90">
+                <p className="leading-relaxed">
+                  无法连接本地后端服务，请确认已双击桌面 Cinebox 图标启动后再重试。
+                </p>
+                {statusQuery.error instanceof Error && statusQuery.error.message && (
+                  <p className="break-all text-[11px] text-amber-200/70">
+                    {statusQuery.error.message}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={statusQuery.isFetching}
+                  onClick={() => {
+                    void statusQuery.refetch();
+                    void configQuery.refetch();
+                    void lanQuery.refetch();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3 w-3 ${statusQuery.isFetching ? 'animate-spin' : ''}`} />
+                  重新连接
+                </button>
+              </div>
+            )}
 
             {status && (
               <div className="mb-3 space-y-1.5 text-xs text-zinc-400 tabular-nums">
@@ -463,7 +500,7 @@ export function SettingsDrawer() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                disabled={task?.running || expandMutation.isPending}
+                disabled={!status || task?.running || expandMutation.isPending}
                 onClick={() => expandMutation.mutate()}
                 className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-50"
               >
@@ -472,7 +509,7 @@ export function SettingsDrawer() {
               </button>
               <button
                 type="button"
-                disabled={task?.running || syncMutation.isPending}
+                disabled={!status || task?.running || syncMutation.isPending}
                 onClick={() => syncMutation.mutate()}
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/10 disabled:opacity-50"
               >
@@ -481,7 +518,7 @@ export function SettingsDrawer() {
               </button>
               <button
                 type="button"
-                disabled={task?.running || initMutation.isPending}
+                disabled={!status || task?.running || initMutation.isPending}
                 onClick={() => initMutation.mutate()}
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/10 disabled:opacity-50"
               >
