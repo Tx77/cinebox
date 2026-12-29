@@ -5,7 +5,7 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
 
 # Cinebox UI/UX 视觉与交互红线
 
-1. **视觉基调（参考 `cinebox-design-refs/01~04.jpg`）**
+1. **视觉基调**
    - 主背景 `#0B0C10`，卡片面 `#13151B`，边框 `rgba(255,255,255,0.08)`，主文字纯白，副文字银灰（`text-zinc-400`）。
    - 主操作按钮为白色实心圆角/胶囊按钮（`bg-white text-black`），次操作为半透明暗玻璃按钮。
    - 数字统一加 `tabular-nums`。
@@ -35,7 +35,6 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
    - 剪贴板复制必须统一调用 `copyTextSafe()` 以兼容非 HTTPS 局域网 HTTP。
 
 6. **多奖项典藏专题专属规范（`/discover/awards`）**
-   - 详见 `docs/design-specs/oscars/oscars-feature-spec.md`、`docs/design-specs/emmys/emmys-feature-spec.md` 与 `docs/design-specs/golden-globes/golden-globes-feature-spec.md`。
    - **语义换肤（`[data-award-theme]`）**：奥斯卡采用低饱和建筑香槟金（`#E8CF9C` / `#D4B475` / `#8E774D`），艾美奖采用暖钛银（`#F4F0E8` / `#DBD6CB` / `#9E9990`），金球奖采用玫瑰古铜（`#E5B39B` / `#C4836B` / `#7A4E3E`），三者观众评分统一使用冷银灰 `#9BA7B8`；严禁高饱和 `#FFD700`、圆点阵或粗黄进度条。所有 Portal 弹层（档案抽屉 PC/Mobile、历届目录弹窗/抽屉、光丝 Tooltip）必须显式透传 `data-award-theme={awardBody}`。
    - **共用组件与编辑文案**：奥斯卡、艾美奖及金球奖共用 4 章节均衡年鉴档案抽屉与居中无边框 6 列一屏历届目录弹窗（PC 端无滚动条；金球奖支持双头奖预览与跨奖直达胶囊）；界面文案保持自然、克制的影视编辑口吻，避免开发/AI 术语与成语堆砌（如「三赛道分镜」「莱卡环刻表盘」「光轨」「影剧双线群雄逐鹿」等）。
    - **无框卡片与克制阴影高亮**：全站及所有奖项专题（奥斯卡/艾美奖/金球奖）的表演/导演/特色/工艺/海报/胶片坞卡片**严禁使用 `border` / `hover:border-*`**（避免 `overflow-hidden rounded-*` 与缩放图导致圆角拐角线条粗细不均及廉价框线感）；统一改用无边框 + 克制双层 `box-shadow`（深暗部投影 + 贴边轻微光晕，严禁过宽外溢柔光干扰相邻卡片）+ 轻上浮 `-translate-y-1` + 非命中项 `opacity-45`。
