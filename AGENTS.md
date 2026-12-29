@@ -49,6 +49,9 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
    - **平台归属三层梯度**：详情页同时分栏展示「`出品方` / `出品 / 首播` + 可点击 `流媒体`」；首页 16:9 卡使用克制小标签；2:3 海报墙仅左上角低对比流媒体微标（筛选某平台时优先显示命中平台）；`max` 统一写全称 **`HBO Max`**。
    - **比例严格区分**：Hero、推荐行、追更行、考古行、预告缩略图统一 `16:9`；Top 10、分类海报墙（PC 6 列 / 移动端 3 列）、相似推荐、影人作品墙统一 `2:3`；演职员竖版头像配 `object-cover object-top`。
    - **不伪造缺失元数据**：无评分/无平台/无出品方时直接隐藏对应徽章；不展示虚假 `4K HDR` 或预告时长。
+   - **无框卡片与克制阴影高亮**：全站及所有奖项专题卡片（奥斯卡/艾美奖/金球奖）严禁使用 `border` / `hover:border-*` 作为卡片描边或联动高亮框（防止 `overflow-hidden rounded-*` 与缩放图片在圆角拐角处出现亚像素断层与廉价框线）；统一使用无边框 + 克制双层 `box-shadow` + 轻上浮 `-translate-y-1` + 非命中项 `opacity-45`。
+   - **全站互斥切换缓移动画统一**：凡同组互斥切换控件（顶栏导航、奖项主体切换、视图切换、分类/标签/年代胶囊、赛道/年份指示、抽屉届次切换、移动端分段器）必须统一使用 `motion/react` 的 `layoutId` + `TAB_SPRING` 弹簧缓移指示器（每组全局唯一 `layoutId`，按钮加 `relative`，文字与图标加 `relative z-10`），严禁混用硬切。
+   - **移动端 `vaul` 底部抽屉与 Hero 蒙层防边线红线**：严禁在 `rounded-t-3xl` / `rounded-t-[28px]` 底部抽屉上写单边 `border-t`（圆角拐角必然产生尖锐畸变亮线）；统一使用 `isolate overflow-hidden shadow-[0_-18px_52px_rgba(0,0,0,0.86)] [transform:translateZ(0)]` 与 `Overlay z-[90] / Content z-[91]`（稳定覆盖 `z-50` 顶底栏且低于 `TrailerModal z-[100]`）；含顶部剧照的抽屉必须让剧照全出血贴合顶部圆角、拖拽把手（`pointer-events-none`）悬浮在顶层渐变蒙层上，且剧照底层必须使用 `maskImage` 底部透明渐隐 + `bottom-1` 缓冲杜绝底边 1px 亮缝。
 7. **非 HTTPS 局域网剪贴板兼容**：复制功能必须走 `copyTextSafe()`（含 `execCommand('copy')` 降级）。
 
 ## 5. 当前进度

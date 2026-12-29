@@ -459,8 +459,8 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
       {/* Mobile Vaul Frosted Filter Drawer matching 04-mobile-catalog-and-year-filter.jpg */}
       <Drawer.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Drawer.Portal>
-          <Drawer.Overlay className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-xs" />
-          <Drawer.Content className="fixed inset-x-0 bottom-0 z-[91] flex max-h-[82vh] flex-col overflow-hidden rounded-t-[28px] border-t border-white/15 bg-[#0E1016]/96 px-5 pb-5 pt-3 shadow-2xl backdrop-blur-xl outline-none">
+          <Drawer.Overlay className="fixed inset-0 z-[90] bg-black/72 backdrop-blur-xs" />
+          <Drawer.Content className="fixed inset-x-0 bottom-0 z-[91] flex max-h-[82vh] flex-col isolate overflow-hidden rounded-t-[28px] bg-[#0E1016]/96 px-5 pb-5 pt-3 shadow-[0_-18px_52px_rgba(0,0,0,0.86)] backdrop-blur-xl outline-none [transform:translateZ(0)]">
             <div className="mx-auto mb-3.5 h-1.5 w-11 shrink-0 rounded-full bg-white/25" />
 
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-3">
@@ -479,11 +479,18 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                       key={t.key}
                       type="button"
                       onClick={() => setType(t.key)}
-                      className={`rounded-full py-2 font-medium transition ${
-                        type === t.key ? 'bg-white/20 text-white' : 'text-zinc-400'
+                      className={`relative rounded-full py-2 font-medium transition ${
+                        type === t.key ? 'text-white' : 'text-zinc-400'
                       }`}
                     >
-                      {lang === 'zh' ? t.zh : t.en}
+                      {type === t.key && (
+                        <motion.span
+                          layoutId="catalog-mobile-type-pill"
+                          transition={TAB_SPRING}
+                          className="absolute inset-0 rounded-full bg-white/20"
+                        />
+                      )}
+                      <span className="relative z-10">{lang === 'zh' ? t.zh : t.en}</span>
                     </button>
                   ))}
                 </div>
@@ -606,7 +613,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
           onClick={() => setLongPressItem(null)}
         >
           <div
-            className="glass-panel w-full rounded-t-3xl border-t border-white/15 p-5 pb-9"
+            className="glass-panel w-full isolate rounded-t-3xl p-5 pb-9 shadow-[0_-18px_52px_rgba(0,0,0,0.86)] [transform:translateZ(0)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 text-center">

@@ -230,6 +230,49 @@ function aggregateFilmsForCeremony(
     else grouped.set(k, [r]);
   }
 
+  let histTrackByTmdb: Map<number, string> | null = null;
+  let histTrackByTitle: Map<string, string> | null = null;
+  if (awardBody === 'emmys') {
+    let needsBackfill = false;
+    for (const group of grouped.values()) {
+      if (!group.some((r) => Boolean(r.track))) {
+        needsBackfill = true;
+        break;
+      }
+    }
+    if (needsBackfill) {
+      histTrackByTmdb = new Map<number, string>();
+      histTrackByTitle = new Map<string, string>();
+      const histRows = db
+        .prepare(
+          `SELECT tmdb_id, film_title_en, film_title_zh, track
+           FROM media_awards
+           WHERE award_body = 'emmys' AND track IS NOT NULL
+           ORDER BY CASE category_group WHEN 'top' THEN 0 WHEN 'acting_directing' THEN 1 ELSE 2 END,
+                    ceremony_year DESC`
+        )
+        .all() as {
+        tmdb_id: number | null;
+        film_title_en: string | null;
+        film_title_zh: string | null;
+        track: string;
+      }[];
+      for (const hr of histRows) {
+        if (hr.tmdb_id && !histTrackByTmdb.has(hr.tmdb_id)) {
+          histTrackByTmdb.set(hr.tmdb_id, hr.track);
+        }
+        const enKey = normalizeAwardText(hr.film_title_en);
+        if (enKey && !histTrackByTitle.has(enKey)) {
+          histTrackByTitle.set(enKey, hr.track);
+        }
+        const zhKey = normalizeAwardText(hr.film_title_zh);
+        if (zhKey && !histTrackByTitle.has(zhKey)) {
+          histTrackByTitle.set(zhKey, hr.track);
+        }
+      }
+    }
+  }
+
   const out: AwardFilmQueueItem[] = [];
   for (const group of grouped.values()) {
     const rep = group.find((r) => r.media_id !== null) ?? group[0];
@@ -257,7 +300,14 @@ function aggregateFilmsForCeremony(
       group.find((r) => r.track && r.category_group === 'top') ??
       group.find((r) => r.track && r.category_group === 'acting_directing') ??
       group.find((r) => Boolean(r.track));
-    const resolvedTrack = trackRow?.track ?? null;
+    const resolvedTrack =
+      trackRow?.track ??
+      (histTrackByTmdb && rep.tmdb_id ? histTrackByTmdb.get(rep.tmdb_id) : undefined) ??
+      (histTrackByTitle
+        ? histTrackByTitle.get(normalizeAwardText(rep.film_title_en)) ??
+          histTrackByTitle.get(normalizeAwardText(rep.film_title_zh))
+        : undefined) ??
+      null;
     const resolvedNetwork =
       group.find((r) => r.network && r.category_group === 'top')?.network ??
       group.find((r) => Boolean(r.network))?.network ??
@@ -658,12 +708,13 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       .sort((a, b) => getCategoryOrder(body, a.category_key) - getCategoryOrder(body, b.category_key));
 
     for (const r of sortedWinRows) {
-      if (seenCardCat.has(r.category_key)) continue;
+      const cardDedupeKey = `${r.category_key}|${filmGroupKey(r)}`;
+      if (seenCardCat.has(cardDedupeKey)) continue;
       if (r.category_group === 'feature') {
-        seenCardCat.add(r.category_key);
+        seenCardCat.add(cardDedupeKey);
         featureWinners.push(toHonorCard(r));
       } else if (r.category_group === 'craft') {
-        seenCardCat.add(r.category_key);
+        seenCardCat.add(cardDedupeKey);
         craftWinners.push(toHonorCard(r));
       }
     }
@@ -758,40 +809,11 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     return c.json(payload);
   });
 
-  // 3. GET /api/awards/films/:tmdbId?body=oscars&year=2025&mediaType=movie|tv
-  app.get('/awards/films/:tmdbId', (c) => {
-    const body = parseAwardBody(c.req.query('body'));
-    const tmdbId = Number(c.req.param('tmdbId'));
-    if (!Number.isFinite(tmdbId)) return c.json({ error: 'Invalid tmdbId' }, 400);
-    const reqYear = c.req.query('year') ? Number(c.req.query('year')) : null;
-    const rawMediaType = c.req.query('mediaType');
-    const resolvedMediaType: 'movie' | 'tv' | null =
-      rawMediaType === 'movie' || rawMediaType === 'tv'
-        ? rawMediaType
-        : getDefaultMediaTypeForAward(body);
-
-    const allFilmRows = (
-      resolvedMediaType !== null
-        ? db
-            .prepare(
-              `${AWARD_JOIN_SQL}
-               WHERE ma.award_body = ? AND ma.tmdb_id = ? AND ma.media_type = ?
-               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
-            )
-            .all(body, tmdbId, resolvedMediaType)
-        : db
-            .prepare(
-              `${AWARD_JOIN_SQL}
-               WHERE ma.award_body = ? AND ma.tmdb_id = ?
-               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
-            )
-            .all(body, tmdbId)
-    ) as unknown as JoinedAwardRow[];
-
-    if (allFilmRows.length === 0) {
-      return c.json({ error: 'Title not found in awards archive' }, 404);
-    }
-
+  function buildAwardFilmDossier(
+    body: AwardBody,
+    allFilmRows: JoinedAwardRow[],
+    reqYear: number | null
+  ): AwardFilmDossier {
     const yearsMap = new Map<
       number,
       { ceremonyNumber: number; wins: number; noms: number; seasonNumber: number | null }
@@ -964,7 +986,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       }));
     }
 
-    const payload: AwardFilmDossier = {
+    return {
       awardBody: body,
       ceremonyYear: activeYear,
       ceremonyNumber: cer?.ceremony_number ?? getAwardBodyMeta(body).estimateCeremonyNumber(activeYear),
@@ -990,8 +1012,130 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       cumulativeTotals,
       seriesArc,
     };
+  }
 
-    return c.json(payload);
+  function queryRowsByTmdbId(
+    body: AwardBody,
+    tmdbId: number,
+    resolvedMediaType: 'movie' | 'tv' | null
+  ): JoinedAwardRow[] {
+    return (
+      resolvedMediaType !== null
+        ? db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ? AND ma.tmdb_id = ? AND ma.media_type = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, tmdbId, resolvedMediaType)
+        : db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ? AND ma.tmdb_id = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, tmdbId)
+    ) as unknown as JoinedAwardRow[];
+  }
+
+  function queryRowsByTitle(
+    body: AwardBody,
+    title: string,
+    resolvedMediaType: 'movie' | 'tv' | null
+  ): JoinedAwardRow[] {
+    const exactRows = (
+      resolvedMediaType !== null
+        ? db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ?
+                 AND ma.media_type = ?
+                 AND (LOWER(ma.film_title_en) = LOWER(?) OR LOWER(ma.film_title_zh) = LOWER(?))
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, resolvedMediaType, title, title)
+        : db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ?
+                 AND (LOWER(ma.film_title_en) = LOWER(?) OR LOWER(ma.film_title_zh) = LOWER(?))
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, title, title)
+    ) as unknown as JoinedAwardRow[];
+
+    if (exactRows.length > 0) return exactRows;
+
+    const norm = normalizeAwardText(title);
+    if (!norm) return [];
+    const candidateRows = (
+      resolvedMediaType !== null
+        ? db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ? AND ma.media_type = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, resolvedMediaType)
+        : db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body)
+    ) as unknown as JoinedAwardRow[];
+
+    return candidateRows.filter(
+      (r) =>
+        (r.film_title_en != null && normalizeAwardText(r.film_title_en) === norm) ||
+        (r.film_title_zh != null && normalizeAwardText(r.film_title_zh) === norm)
+    );
+  }
+
+  // 3. GET /api/awards/films/:tmdbId?body=oscars&year=2025&mediaType=movie|tv
+  app.get('/awards/films/:tmdbId', (c) => {
+    const body = parseAwardBody(c.req.query('body'));
+    const tmdbId = Number(c.req.param('tmdbId'));
+    if (!Number.isFinite(tmdbId)) return c.json({ error: 'Invalid tmdbId' }, 400);
+    const reqYear = c.req.query('year') ? Number(c.req.query('year')) : null;
+    const rawMediaType = c.req.query('mediaType');
+    const resolvedMediaType: 'movie' | 'tv' | null =
+      rawMediaType === 'movie' || rawMediaType === 'tv'
+        ? rawMediaType
+        : getDefaultMediaTypeForAward(body);
+
+    const allFilmRows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType);
+    if (allFilmRows.length === 0) {
+      return c.json({ error: 'Title not found in awards archive' }, 404);
+    }
+    return c.json(buildAwardFilmDossier(body, allFilmRows, reqYear));
+  });
+
+  // 3b. GET /api/awards/dossier?body=emmys&year=2026&tmdbId=...&title=...&mediaType=movie|tv
+  app.get('/awards/dossier', (c) => {
+    const body = parseAwardBody(c.req.query('body'));
+    const reqYear = c.req.query('year') ? Number(c.req.query('year')) : null;
+    const rawMediaType = c.req.query('mediaType');
+    const resolvedMediaType: 'movie' | 'tv' | null =
+      rawMediaType === 'movie' || rawMediaType === 'tv'
+        ? rawMediaType
+        : getDefaultMediaTypeForAward(body);
+
+    const rawTmdbId = c.req.query('tmdbId');
+    const tmdbId = rawTmdbId ? Number(rawTmdbId) : NaN;
+    if (Number.isFinite(tmdbId) && tmdbId > 0) {
+      const rows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType);
+      if (rows.length === 0) return c.json({ error: 'Title not found in awards archive' }, 404);
+      return c.json(buildAwardFilmDossier(body, rows, reqYear));
+    }
+
+    const title = (c.req.query('title') || '').trim();
+    if (!title) return c.json({ error: 'Missing tmdbId or title' }, 400);
+
+    const rows = queryRowsByTitle(body, title, resolvedMediaType);
+    if (rows.length === 0) return c.json({ error: 'Title not found in awards archive' }, 404);
+    return c.json(buildAwardFilmDossier(body, rows, reqYear));
   });
 
   // 4. GET /api/awards/chronicle?body=oscars&category=all|best_picture|...&decade=2020s&tag=...

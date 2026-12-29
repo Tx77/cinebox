@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, X } from 'lucide-react';
 import {
@@ -22,6 +22,33 @@ function filmKeyOf(tmdbId: number | null, titleOriginal: string): string {
   return tmdbId ? `t:${tmdbId}` : `n:${titleOriginal.toLowerCase()}`;
 }
 
+function useDialBreakpoint(): { size: number; compact: boolean; isMobile: boolean } {
+  const get = () => {
+    if (typeof window === 'undefined') return { size: 152, compact: false, isMobile: false };
+    const w = window.innerWidth;
+    if (w < 768) return { size: 82, compact: true, isMobile: true };
+    if (w < 1024) return { size: 128, compact: false, isMobile: false };
+    if (w < 1536) return { size: 152, compact: false, isMobile: false };
+    return { size: 168, compact: false, isMobile: false };
+  };
+  const [bp, setBp] = useState(get);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mqs = [
+      window.matchMedia('(min-width: 768px)'),
+      window.matchMedia('(min-width: 1024px)'),
+      window.matchMedia('(min-width: 1536px)'),
+    ];
+    const onChange = () => setBp(get());
+    onChange();
+    for (const mq of mqs) mq.addEventListener('change', onChange);
+    return () => {
+      for (const mq of mqs) mq.removeEventListener('change', onChange);
+    };
+  }, []);
+  return bp;
+}
+
 interface WinningFilmsShowcaseProps {
   awardBody?: AwardBody;
   year: number;
@@ -30,7 +57,7 @@ interface WinningFilmsShowcaseProps {
   activeFilm: AwardFilmQueueItem;
   onSelectFilmKey: (key: string) => void;
   onHoverFilm: (tmdbId: number | null) => void;
-  onOpenDossier: (tmdbId: number | null, year: number) => void;
+  onOpenDossier: (tmdbId: number | null, year: number, title?: string | null) => void;
   pauseExternally?: boolean;
   activeTrackFilter?: 'all' | EmmyTrackKey;
   onTrackFilterChange?: (track: 'all' | EmmyTrackKey) => void;
@@ -43,7 +70,7 @@ interface WinningFilmsShowcaseProps {
  * Full-width widescreen winning-films showcase + bottom horizontal 16:9 filmstrip dock
  * with a calm, dignified optical film dissolve auto-play transition (zero flashy particles).
  */
-export function WinningFilmsShowcase({
+export const WinningFilmsShowcase = memo(function WinningFilmsShowcase({
   awardBody = 'oscars',
   year,
   ceremonyNumber,
@@ -60,6 +87,7 @@ export function WinningFilmsShowcase({
   lang,
 }: WinningFilmsShowcaseProps) {
   const awardMeta = getAwardBodyMeta(awardBody);
+  const dialBp = useDialBreakpoint();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const dockDragRef = useRef<{ down: boolean; startX: number; startLeft: number; moved: boolean }>({
@@ -339,15 +367,17 @@ export function WinningFilmsShowcase({
           />
 
           {/* Mobile compact Aperture Dial tucked in bottom-right of 16:9 still */}
-          <div className="absolute bottom-3 right-3 z-10 rounded-full bg-[#0B0C10]/62 p-0.5 backdrop-blur-md md:hidden">
-            <ApertureDial
-              wins={activeFilm.winsCount}
-              nominations={activeFilm.nominationsCount}
-              size={82}
-              lang={lang}
-              compact
-            />
-          </div>
+          {dialBp.isMobile && (
+            <div className="absolute bottom-3 right-3 z-10 rounded-full bg-[#0B0C10]/78 p-0.5 ring-1 ring-white/[0.06]">
+              <ApertureDial
+                wins={activeFilm.winsCount}
+                nominations={activeFilm.nominationsCount}
+                size={dialBp.size}
+                lang={lang}
+                compact
+              />
+            </div>
+          )}
         </div>
 
         {/* Copy & ApertureDial Overlay (stacked band on mobile, absolute overlaid on md+) */}
@@ -437,7 +467,7 @@ export function WinningFilmsShowcase({
               <div className="mt-7">
                 <button
                   type="button"
-                  onClick={() => onOpenDossier(activeFilm.tmdbId, year)}
+                  onClick={() => onOpenDossier(activeFilm.tmdbId, year, activeFilm.titleOriginal || activeFilm.titleZh)}
                   className="inline-flex items-center gap-2.5 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#0B0C10] shadow-xl transition hover:bg-zinc-200"
                 >
                   {lang === 'zh' ? `查看${awardMeta.nameZh}档案` : 'View Dossier'}
@@ -447,33 +477,17 @@ export function WinningFilmsShowcase({
             </motion.div>
           </AnimatePresence>
 
-          {/* Tablet Aperture Dial */}
-          <div className="hidden shrink-0 rounded-full bg-[#0B0C10]/62 p-1 backdrop-blur-md md:block lg:hidden">
-            <ApertureDial
-              wins={activeFilm.winsCount}
-              nominations={activeFilm.nominationsCount}
-              size={128}
-              lang={lang}
-            />
-          </div>
-          {/* Laptop / 1080p Aperture Dial */}
-          <div className="hidden shrink-0 rounded-full bg-[#0B0C10]/62 p-1.5 backdrop-blur-md lg:block 2xl:hidden">
-            <ApertureDial
-              wins={activeFilm.winsCount}
-              nominations={activeFilm.nominationsCount}
-              size={152}
-              lang={lang}
-            />
-          </div>
-          {/* 2K / 4K Aperture Dial */}
-          <div className="hidden shrink-0 rounded-full bg-[#0B0C10]/62 p-1.5 backdrop-blur-md 2xl:block">
-            <ApertureDial
-              wins={activeFilm.winsCount}
-              nominations={activeFilm.nominationsCount}
-              size={168}
-              lang={lang}
-            />
-          </div>
+          {/* Single responsive Aperture Dial (avoids mounting 4 concurrent SVG animations) */}
+          {!dialBp.isMobile && (
+            <div className="shrink-0 rounded-full bg-[#0B0C10]/78 p-1.5 ring-1 ring-white/[0.06]">
+              <ApertureDial
+                wins={activeFilm.winsCount}
+                nominations={activeFilm.nominationsCount}
+                size={dialBp.size}
+                lang={lang}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -571,10 +585,10 @@ export function WinningFilmsShowcase({
 
                 {/* Crisp 16:9 thumbnail */}
                 <div
-                  className={`cinema-card-motion relative aspect-video w-full overflow-hidden rounded-xl border bg-[#13151B] ${
+                  className={`cinema-card-motion relative aspect-video w-full overflow-hidden rounded-xl bg-[#0B0C10] ${
                     isActive
-                      ? 'border-[var(--award-accent-border)] shadow-[0_0_18px_var(--award-accent-glow)]'
-                      : 'border-white/[0.08] group-hover:border-white/25'
+                      ? 'shadow-[0_10px_28px_-4px_rgba(0,0,0,0.8),0_0_22px_1px_var(--award-accent-glow-strong)]'
+                      : 'group-hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.75),0_0_16px_0px_var(--award-accent-halo)]'
                   }`}
                 >
                   {film.backdropUrl || film.posterUrl ? (
@@ -644,4 +658,4 @@ export function WinningFilmsShowcase({
       />
     </div>
   );
-}
+});

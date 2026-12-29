@@ -10,7 +10,7 @@ interface PersonAwardArcChartProps {
   lang: 'zh' | 'en';
   variant?: 'card' | 'editorial';
   maxItems?: number;
-  onJumpToCeremonyFilm: (year: number, tmdbId: number | null) => void;
+  onJumpToCeremonyFilm: (year: number, tmdbId: number | null, filmTitle?: string | null) => void;
 }
 
 /**
@@ -115,7 +115,7 @@ export function PersonAwardArcChart({
                     <g
                       key={`${node.ceremonyYear}-${node.categoryKey}-${i}`}
                       className="cursor-pointer"
-                      onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId)}
+                      onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId, node.filmTitleEn || node.filmTitleZh)}
                     >
                       {isCurrent && (
                         <circle cx={cx} cy={cy} r={8} fill="var(--award-accent-glow)" />

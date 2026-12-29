@@ -13,7 +13,7 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
 
 2. **导航布局与筛选组件红线**
    - **PC 与移动端统一 4 入口**：PC 端贴顶透明渐变导航栏（滚动后过渡深色毛玻璃）展示 `首页 / 片库 / 专题 / 片单`，**严禁**底部悬浮 Dock；移动端底部 4 Tab 毛玻璃栏（`发现 / 片库 / 专题 / 片单`）。
-   - **下拉、胶囊与吸顶容器规范**：严禁原生 `<select>`，统一使用 Radix 封装的 `CinemaSelect`；类型筛选使用无边框暗玻璃胶囊 + 纯白实心 `layoutId` 弹簧滑块；保留 `index.css` 中 `html { scrollbar-gutter: stable; }`、`html, body { overflow-x: clip; }`（禁用 `overflow-x: hidden` 以保障 `position: sticky` 吸顶条正常工作）与 `html body[data-scroll-locked]` 清零规则，防止打开下拉/抽屉时页面横向收缩。全高侧边抽屉须通过 Portal 渲染，移动端底部抽屉复用 `vaul`（`z-[60]` 覆盖底部 4 Tab 栏）。
+   - **下拉、胶囊与吸顶容器规范**：严禁原生 `<select>`，统一使用 Radix 封装的 `CinemaSelect`；全站所有同组互斥切换控件（顶栏导航、奖项主体、视图、分类/标签/年代胶囊、赛道/年份指示、抽屉届次与移动端分段器）统一使用无边框暗玻璃胶囊 + `motion/react` 的 `layoutId` + `TAB_SPRING` 弹簧滑块（每组唯一 `layoutId`，文字层 `relative z-10`），严禁混用硬切；保留 `index.css` 中 `html { scrollbar-gutter: stable; }`、`html, body { overflow-x: clip; }`（禁用 `overflow-x: hidden` 以保障 `position: sticky` 吸顶条正常工作）与 `html body[data-scroll-locked]` 清零规则，防止打开下拉/抽屉时页面横向收缩。全高侧边抽屉须通过 Portal 渲染；移动端 `vaul` 底部抽屉统一 `Overlay z-[90] / Content z-[91]`，**严禁写单边 `border-t`**（会引起顶部圆角畸变亮线），一律使用 `isolate overflow-hidden shadow-[0_-18px_52px_rgba(0,0,0,0.86)] [transform:translateZ(0)]`；含顶部剧照的抽屉让剧照全出血贴合圆角、拖拽把手悬浮在渐变蒙层上，并用 `maskImage` 底部透明渐隐 + `bottom-1` 缓冲防止 1px 亮缝。
 
 3. **卡片比例与平台标识梯度**
    - **16:9 横向**：Hero 背景、正在追更、本周上新/精选横滑行、今日考古、预告与花絮缩略图。
@@ -36,4 +36,5 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
    - 详见 `docs/design-specs/oscars/oscars-feature-spec.md` 与 `docs/design-specs/emmys/emmys-feature-spec.md`。
    - **语义换肤（`[data-award-theme]`）**：奥斯卡采用低饱和建筑香槟金（`#E8CF9C` / `#D4B475` / `#8E774D`），艾美奖采用暖钛银（`#F4F0E8` / `#DBD6CB` / `#9E9990`），两者的观众评分统一使用冷银灰 `#9BA7B8`；严禁高饱和 `#FFD700`、圆点阵或粗黄进度条。所有 Portal 弹层（档案抽屉 PC/Mobile、历届目录弹窗/抽屉、光丝 Tooltip）必须显式透传 `data-award-theme={awardBody}`。
    - **共用组件与编辑文案**：奥斯卡、艾美奖及未来金球奖共用 4 章节均衡年鉴档案抽屉与居中无边框 6 列一屏历届目录弹窗（PC 端无滚动条）；界面文案保持自然、克制的影视编辑口吻，避免开发/AI 术语（如「三赛道分镜」「莱卡环刻表盘」「光轨」等）。
+   - **无框卡片与克制阴影高亮**：全站及所有奖项专题（奥斯卡/艾美奖/金球奖）的表演/导演/特色/工艺/海报/胶片坞卡片**严禁使用 `border` / `hover:border-*`**（避免 `overflow-hidden rounded-*` 与缩放图导致圆角拐角线条粗细不均及廉价框线感）；统一改用无边框 + 克制双层 `box-shadow`（深暗部投影 + 低饱和 `--award-accent-halo` 外溢微光）+ 轻上浮 `-translate-y-1` + 非命中项 `opacity-45`。
    - **数据诚实与性能**：评分对比缺失任一维度仅显示存在一侧的游标（不伪造分数），不展示虚假预告时长或胶片规格；艾美奖季号仅在 `season_number != null` 时标注 `S1..S4`；长列表卡片禁用 `backdrop-filter`，仅吸顶条、抽屉与弹窗使用。

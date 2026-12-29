@@ -910,4 +910,213 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       fs.rmSync(expDir, { recursive: true, force: true });
     }
   });
+
+  it('serves GET /api/awards/dossier with title fallback for tmdb_id IS NULL records and normalized matching', async () => {
+    const nullDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-dossier-title-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: nullDir });
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [
+          { awardBody: 'emmys', ceremonyNumber: 77, ceremonyYear: 2025, ceremonyDate: '2025-09-14', status: 'finalized' },
+          { awardBody: 'emmys', ceremonyNumber: 78, ceremonyYear: 2026, ceremonyDate: '2026-09-13', status: 'finalized' },
+        ],
+        [
+          {
+            ceremonyYear: 2025,
+            ceremonyNumber: 77,
+            categoryKey: 'best_limited_series',
+            categoryNameZh: '最佳限定剧',
+            categoryGroup: 'top',
+            isWinner: false,
+            tmdbId: null,
+            mediaType: 'tv',
+            imdbId: null,
+            filmTitleZh: '幸运有八只触手',
+            filmTitleEn: 'Remarkably Bright Creatures',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+            track: 'limited',
+            network: 'Netflix',
+          },
+          {
+            ceremonyYear: 2026,
+            ceremonyNumber: 78,
+            categoryKey: 'best_limited_actress',
+            categoryNameZh: '限定剧最佳女主角',
+            categoryGroup: 'acting_directing',
+            isWinner: true,
+            tmdbId: null,
+            mediaType: 'tv',
+            imdbId: null,
+            filmTitleZh: '幸运有八只触手',
+            filmTitleEn: 'Remarkably Bright Creatures',
+            personTmdbId: null,
+            recipientName: '莎莉·菲尔德',
+            characterOrNote: null,
+            track: 'limited',
+            network: 'Netflix',
+          },
+        ],
+        { awardBody: 'emmys' }
+      );
+
+      // Exact English title match
+      const exactRes = await appCtx.app.request(
+        '/api/awards/dossier?body=emmys&year=2026&title=Remarkably+Bright+Creatures&mediaType=tv'
+      );
+      assert.equal(exactRes.status, 200);
+      const exact = (await exactRes.json()) as any;
+      assert.equal(exact.ceremonyYear, 2026);
+      assert.equal(exact.film.tmdbId, null);
+      assert.equal(exact.film.mediaId, null);
+      assert.equal(exact.nominations.length, 1);
+      assert.equal(exact.nominations[0].isWinner, true);
+      assert.equal(exact.cumulativeTotals.editionsCount, 2);
+      assert.equal(exact.cumulativeTotals.winsCount, 1);
+      assert.equal(exact.cumulativeTotals.nominationsCount, 2);
+      assert.equal(exact.otherYears.length, 1);
+      assert.equal(exact.otherYears[0].ceremonyYear, 2025);
+
+      // Normalized fallback (casing/extra whitespace differences via normalizeAwardText)
+      const normRes = await appCtx.app.request(
+        '/api/awards/dossier?body=emmys&year=2026&title=++remarkably+++BRIGHT+creatures++'
+      );
+      assert.equal(normRes.status, 200);
+      const norm = (await normRes.json()) as any;
+      assert.equal(norm.film.titleOriginal, 'Remarkably Bright Creatures');
+
+      // Chinese title match
+      const zhRes = await appCtx.app.request(
+        `/api/awards/dossier?body=emmys&year=2026&title=${encodeURIComponent('幸运有八只触手')}`
+      );
+      assert.equal(zhRes.status, 200);
+
+      // Unknown title returns 404; missing both returns 400
+      const notFoundRes = await appCtx.app.request('/api/awards/dossier?body=emmys&title=NonExistentShowXYZ');
+      assert.equal(notFoundRes.status, 404);
+      const badReqRes = await appCtx.app.request('/api/awards/dossier?body=emmys');
+      assert.equal(badReqRes.status, 400);
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(nullDir, { recursive: true, force: true });
+    }
+  });
+
+  it('backfills historical Emmy track for craft-only winning years and preserves multi-winner craft cards', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-emmys-track-backfill-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: dir });
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [
+          { awardBody: 'emmys', ceremonyNumber: 74, ceremonyYear: 2022, ceremonyDate: '2022-09-12', status: 'finalized' },
+          { awardBody: 'emmys', ceremonyNumber: 78, ceremonyYear: 2026, ceremonyDate: '2026-09-13', status: 'finalized' },
+        ],
+        [
+          {
+            ceremonyYear: 2022,
+            ceremonyNumber: 74,
+            categoryKey: 'best_drama_series',
+            categoryNameZh: '剧情类最佳剧集',
+            categoryGroup: 'top',
+            isWinner: false,
+            tmdbId: 66732,
+            mediaType: 'tv',
+            imdbId: 'tt4574334',
+            filmTitleZh: '怪奇物语',
+            filmTitleEn: 'Stranger Things',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+            track: 'drama',
+            network: 'Netflix',
+          },
+          {
+            ceremonyYear: 2026,
+            ceremonyNumber: 78,
+            categoryKey: 'best_visual_effects',
+            categoryNameZh: '最佳视觉效果',
+            categoryGroup: 'craft',
+            isWinner: true,
+            tmdbId: 66732,
+            mediaType: 'tv',
+            imdbId: 'tt4574334',
+            filmTitleZh: '怪奇物语',
+            filmTitleEn: 'Stranger Things',
+            personTmdbId: null,
+            recipientName: 'Betsy Paterson',
+            characterOrNote: null,
+            track: null,
+            network: 'Netflix',
+          },
+          {
+            ceremonyYear: 2026,
+            ceremonyNumber: 78,
+            categoryKey: 'best_visual_effects',
+            categoryNameZh: '最佳视觉效果',
+            categoryGroup: 'craft',
+            isWinner: true,
+            tmdbId: 220102,
+            mediaType: 'tv',
+            imdbId: null,
+            filmTitleZh: '暗影蜘蛛侠',
+            filmTitleEn: 'Spider-Noir',
+            personTmdbId: null,
+            recipientName: 'Hnedel Maximore',
+            characterOrNote: null,
+            track: null,
+            network: 'MGM+',
+          },
+          {
+            ceremonyYear: 2026,
+            ceremonyNumber: 78,
+            categoryKey: 'best_visual_effects',
+            categoryNameZh: '最佳视觉效果',
+            categoryGroup: 'craft',
+            isWinner: true,
+            tmdbId: 220102,
+            mediaType: 'tv',
+            imdbId: null,
+            filmTitleZh: '暗影蜘蛛侠',
+            filmTitleEn: 'Spider-Noir',
+            personTmdbId: 9001,
+            recipientName: 'Co-Supervisor',
+            characterOrNote: null,
+            track: null,
+            network: 'MGM+',
+          },
+        ],
+        { awardBody: 'emmys' }
+      );
+
+      const res = await appCtx.app.request('/api/awards/ceremonies/2026?body=emmys');
+      assert.equal(res.status, 200);
+      const data = (await res.json()) as any;
+
+      // Stranger Things had drama track in 2022 -> backfilled to 'drama' in 2026
+      const st = data.winningFilms.find((f: any) => f.tmdbId === 66732);
+      assert.ok(st);
+      assert.equal(st.track, 'drama');
+
+      // Spider-Noir has never entered a main track -> remains null (shown under Craft tab)
+      const sn = data.winningFilms.find((f: any) => f.tmdbId === 220102);
+      assert.ok(sn);
+      assert.equal(sn.track, null);
+
+      // Multi-winner craft category keeps BOTH shows, while collapsing duplicate recipients for Spider-Noir
+      const vfxCards = data.craftWinners.filter((c: any) => c.categoryKey === 'best_visual_effects');
+      assert.equal(vfxCards.length, 2);
+      assert.deepEqual(
+        vfxCards.map((c: any) => c.tmdbId).sort((a: number, b: number) => a - b),
+        [66732, 220102]
+      );
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

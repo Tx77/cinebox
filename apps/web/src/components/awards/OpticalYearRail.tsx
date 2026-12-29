@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Drawer } from 'vaul';
@@ -10,7 +10,7 @@ import {
   type AwardCeremonySummary,
 } from '@cinebox/shared';
 import { resolveMediaUrl } from '../../lib/api';
-import { CINEMA_EASE } from '../../lib/motion';
+import { CINEMA_EASE, TAB_SPRING } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 import { AwardBodyIcon } from './AwardBodyIcon';
 
@@ -31,7 +31,7 @@ interface OpticalYearRailProps {
  * arrow keys, selected-year centering, hover prefetch, centered borderless 6-column editorial
  * index modal (zero scrollbars on PC!), and collapsed 44px bar + hairline vaul picker on mobile.
  */
-export function OpticalYearRail({
+export const OpticalYearRail = memo(function OpticalYearRail({
   awardBody = 'oscars',
   ceremonies,
   selectedYear,
@@ -54,7 +54,10 @@ export function OpticalYearRail({
   const [previewYear, setPreviewYear] = useState<number>(selectedYear);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
 
-  const ordered = [...ceremonies].sort((a, b) => b.ceremonyYear - a.ceremonyYear);
+  const ordered = useMemo(
+    () => [...ceremonies].sort((a, b) => b.ceremonyYear - a.ceremonyYear),
+    [ceremonies]
+  );
   const activeIdx = Math.max(
     0,
     ordered.findIndex((c) => c.ceremonyYear === selectedYear)
@@ -143,19 +146,20 @@ export function OpticalYearRail({
       : `${meta.nameEn} Archive Index`;
 
   // Shared centered editorial index modal (no scrollbars, 6 columns x 5-6 rows fits on one screen!)
+  // Only build the 31-edition matrix DOM subtree while the modal is open.
   const editorialIndexModal =
-    typeof document !== 'undefined'
+    typeof document !== 'undefined' && indexOpen
       ? createPortal(
           <AnimatePresence>
-            {indexOpen && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                onClick={() => setIndexOpen(false)}
-                className="fixed inset-0 z-[130] flex items-center justify-center bg-black/78 px-6 py-6 backdrop-blur-md"
-              >
+            <motion.div
+              key="optical-index-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setIndexOpen(false)}
+              className="fixed inset-0 z-[130] flex items-center justify-center bg-black/78 px-6 py-6 backdrop-blur-md"
+            >
                 <motion.div
                   data-award-theme={awardBody}
                   role="dialog"
@@ -345,7 +349,6 @@ export function OpticalYearRail({
                   </div>
                 </motion.div>
               </motion.div>
-            )}
           </AnimatePresence>,
           document.body
         )
@@ -393,20 +396,34 @@ export function OpticalYearRail({
               <button
                 type="button"
                 onClick={() => onViewModeChange('stage')}
-                className={`rounded-full px-2.5 py-0.5 transition ${
-                  viewMode === 'stage' ? 'bg-white font-medium text-black' : 'text-zinc-400'
+                className={`relative rounded-full px-2.5 py-0.5 transition ${
+                  viewMode === 'stage' ? 'font-medium text-black' : 'text-zinc-400'
                 }`}
               >
-                {lang === 'zh' ? '按届' : 'Years'}
+                {viewMode === 'stage' && (
+                  <motion.span
+                    layoutId="awards-mobile-view-pill"
+                    transition={TAB_SPRING}
+                    className="absolute inset-0 rounded-full bg-white"
+                  />
+                )}
+                <span className="relative z-10">{lang === 'zh' ? '按届' : 'Years'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onViewModeChange('chronicle')}
-                className={`rounded-full px-2.5 py-0.5 transition ${
-                  viewMode === 'chronicle' ? 'bg-white font-medium text-black' : 'text-zinc-400'
+                className={`relative rounded-full px-2.5 py-0.5 transition ${
+                  viewMode === 'chronicle' ? 'font-medium text-black' : 'text-zinc-400'
                 }`}
               >
-                {lang === 'zh' ? '按奖项' : 'Awards'}
+                {viewMode === 'chronicle' && (
+                  <motion.span
+                    layoutId="awards-mobile-view-pill"
+                    transition={TAB_SPRING}
+                    className="absolute inset-0 rounded-full bg-white"
+                  />
+                )}
+                <span className="relative z-10">{lang === 'zh' ? '按奖项' : 'Awards'}</span>
               </button>
             </div>
           )}
@@ -464,13 +481,17 @@ export function OpticalYearRail({
                   >
                     {c.ceremonyYear}
                   </span>
-                  <span
-                    className={`mt-1 block rounded-full transition-all ${
-                      active
-                        ? 'h-2.5 w-[2px] bg-[var(--award-accent-bright)] shadow-[0_0_8px_var(--award-accent-shadow)]'
-                        : 'h-1.5 w-px bg-white/20 group-hover:bg-white/45'
-                    }`}
-                  />
+                  <span className="relative mt-1 flex h-2.5 w-2 items-center justify-center">
+                    {active ? (
+                      <motion.span
+                        layoutId="awards-year-rail-tick"
+                        transition={TAB_SPRING}
+                        className="block h-2.5 w-[2px] rounded-full bg-[var(--award-accent-bright)] shadow-[0_0_8px_var(--award-accent-shadow)]"
+                      />
+                    ) : (
+                      <span className="block h-1.5 w-px rounded-full bg-white/20 transition-colors group-hover:bg-white/45" />
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -491,10 +512,10 @@ export function OpticalYearRail({
         {/* Mobile vaul borderless hairline quick picker */}
         <Drawer.Root open={mobileSheetOpen} onOpenChange={setMobileSheetOpen}>
           <Drawer.Portal>
-            <Drawer.Overlay className="fixed inset-0 z-[59] bg-black/75 backdrop-blur-sm" />
+            <Drawer.Overlay className="fixed inset-0 z-[90] bg-black/78 backdrop-blur-sm" />
             <Drawer.Content
               data-award-theme={awardBody}
-              className="awards-typography fixed inset-x-0 bottom-0 z-[60] max-h-[80dvh] rounded-t-3xl border-t border-white/12 bg-[#0E1015] px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 outline-none"
+              className="awards-typography fixed inset-x-0 bottom-0 z-[91] max-h-[80dvh] isolate overflow-hidden rounded-t-3xl bg-[#0E1015] px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-18px_52px_rgba(0,0,0,0.86)] outline-none [transform:translateZ(0)]"
             >
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
               <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-3">
@@ -636,4 +657,4 @@ export function OpticalYearRail({
       </div>
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import {
 } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../../lib/api';
 import { useApp } from '../../context/AppContext';
-import { DRAWER_SPRING } from '../../lib/motion';
+import { DRAWER_SPRING, TAB_SPRING } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 import { CinemaLoader } from '../CinemaLoader';
 import { ApertureDial } from './ApertureDial';
@@ -42,9 +42,10 @@ interface OscarFilmDossierDrawerProps {
   awardBody?: AwardBody;
   mediaType?: MediaType;
   tmdbId: number | null;
+  filmTitle?: string | null;
   ceremonyYear?: number;
   onClose: () => void;
-  onJumpToFilm: (year: number, tmdbId: number | null) => void;
+  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null) => void;
 }
 
 function DossierBody({
@@ -56,7 +57,7 @@ function DossierBody({
   dossier: AwardFilmDossier;
   lang: 'zh' | 'en';
   onClose: () => void;
-  onJumpToFilm: (year: number, tmdbId: number | null) => void;
+  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null) => void;
 }) {
   const { openTrailer } = useApp();
   const { film, nominations, personArcs, stills } = dossier;
@@ -86,9 +87,15 @@ function DossierBody({
   return (
     <div className="flex flex-col pb-10">
       {/* Hero Banner */}
-      <div className="relative h-56 w-full shrink-0 overflow-hidden sm:h-72 lg:h-[380px]">
+      <div className="relative h-56 w-full shrink-0 overflow-hidden bg-[#0E1015] sm:h-72 lg:h-[380px]">
         {stills.backdropUrl || film.posterUrl ? (
-          <div className="absolute -inset-px">
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-1 overflow-hidden"
+            style={{
+              maskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 94%, transparent 100%)',
+              WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 94%, transparent 100%)',
+            }}
+          >
             <CinemaImage
               src={resolveMediaUrl(stills.backdropUrl || film.posterUrl, 1600)}
               alt={displayTitle}
@@ -107,13 +114,13 @@ function DossierBody({
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(to top, #0E1015 0%, rgba(14,16,21,0.72) 28%, rgba(14,16,21,0.18) 65%, rgba(14,16,21,0.34) 100%)',
+              'linear-gradient(to top, #0E1015 0%, #0E1015 8%, rgba(14,16,21,0.76) 32%, rgba(14,16,21,0.16) 66%, rgba(14,16,21,0.62) 100%)',
           }}
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0E1015]/84 via-[#0E1015]/28 to-transparent" />
 
         {/* Top actions */}
-        <div className="absolute inset-x-4 top-4 z-10 flex items-center justify-between gap-2 sm:inset-x-8 sm:top-5 lg:inset-x-12 lg:top-6">
+        <div className="absolute inset-x-4 top-6 z-10 flex items-center justify-between gap-2 sm:inset-x-8 sm:top-5 lg:inset-x-12 lg:top-6">
           <button
             type="button"
             onClick={() => onJumpToFilm(dossier.ceremonyYear, null)}
@@ -224,14 +231,23 @@ function DossierBody({
               <button
                 key={oy.ceremonyYear}
                 type="button"
-                onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId)}
-                className={`shrink-0 rounded-full border px-3.5 py-1 text-xs tabular-nums transition ${
+                onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId, film.titleOriginal || film.titleZh)}
+                className={`relative shrink-0 rounded-full border px-3.5 py-1 text-xs tabular-nums transition ${
                   oy.isCurrent
-                    ? 'border-[var(--award-accent-bright)] bg-white font-semibold text-[#0B0C10]'
+                    ? 'border-transparent font-semibold text-[#0B0C10]'
                     : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:border-[var(--award-accent-border)] hover:text-[var(--award-accent-bright)]'
                 }`}
               >
-                {formatCeremonyOrdinal(oy.ceremonyNumber)} · {oy.ceremonyYear}
+                {oy.isCurrent && (
+                  <motion.span
+                    layoutId="dossier-edition-pill"
+                    transition={TAB_SPRING}
+                    className="absolute inset-0 rounded-full bg-white"
+                  />
+                )}
+                <span className="relative z-10">
+                  {formatCeremonyOrdinal(oy.ceremonyNumber)} · {oy.ceremonyYear}
+                </span>
               </button>
             ))}
           </div>
@@ -433,7 +449,7 @@ function DossierBody({
                       cumulativeTotals={dossier.cumulativeTotals}
                       activeYear={dossier.ceremonyYear}
                       lang={lang}
-                      onJumpToYear={(yr) => onJumpToFilm(yr, film.tmdbId)}
+                      onJumpToYear={(yr) => onJumpToFilm(yr, film.tmdbId, film.titleOriginal || film.titleZh)}
                     />
                   ) : (
                     <div>
@@ -560,10 +576,11 @@ function DossierBody({
  * - PC: Portal right slide-over 82vw (max 1120px) with DRAWER_SPRING
  * - Mobile (< md): vaul Drawer.Root bottom sheet (92dvh, z-[60] covering bottom 4-Tab bar)
  */
-export function OscarFilmDossierDrawer({
+export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   awardBody = 'oscars',
   mediaType,
   tmdbId,
+  filmTitle,
   ceremonyYear,
   onClose,
   onJumpToFilm,
@@ -571,11 +588,23 @@ export function OscarFilmDossierDrawer({
   const { lang } = useApp();
   const isMobile = useIsMobile();
   const awardMeta = getAwardBodyMeta(awardBody);
-  const open = tmdbId !== null && tmdbId > 0;
+  const hasTmdb = tmdbId !== null && tmdbId > 0;
+  const cleanTitle = (filmTitle ?? '').trim();
+  const open = hasTmdb || cleanTitle.length > 0;
 
   const dossierQuery = useQuery({
-    queryKey: ['awards', 'film', awardBody, mediaType ?? 'default', tmdbId, ceremonyYear ?? 'latest'],
-    queryFn: () => api.getAwardFilmDossier(tmdbId!, ceremonyYear, awardBody, mediaType),
+    queryKey: [
+      'awards',
+      'film',
+      awardBody,
+      mediaType ?? 'default',
+      hasTmdb ? tmdbId : `title:${cleanTitle.toLowerCase()}`,
+      ceremonyYear ?? 'latest',
+    ],
+    queryFn: () =>
+      hasTmdb
+        ? api.getAwardFilmDossier(tmdbId!, ceremonyYear, awardBody, mediaType)
+        : api.getAwardFilmDossierByTitle(cleanTitle, ceremonyYear, awardBody, mediaType),
     enabled: open,
     staleTime: 60_000,
   });
@@ -613,19 +642,19 @@ export function OscarFilmDossierDrawer({
     />
   );
 
-  // Mobile (< md): vaul bottom sheet covering 4-Tab nav (z-[60])
+  // Mobile (< md): vaul bottom sheet covering 4-Tab nav (z-[90]/z-[91], borderless rounded-t-3xl)
   if (isMobile) {
     return (
       <Drawer.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
         <Drawer.Portal>
-          <Drawer.Overlay className="fixed inset-0 z-[59] bg-black/75 backdrop-blur-sm" />
+          <Drawer.Overlay className="fixed inset-0 z-[90] bg-black/78 backdrop-blur-sm" />
           <Drawer.Content
             data-award-theme={awardBody}
             aria-label={lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
-            className="awards-typography fixed inset-x-0 bottom-0 z-[60] flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl border-t border-white/12 bg-[#0E1015] outline-none"
+            className="awards-typography fixed inset-x-0 bottom-0 z-[91] flex max-h-[92dvh] flex-col isolate overflow-hidden rounded-t-3xl bg-[#0E1015] shadow-[0_-18px_52px_rgba(0,0,0,0.86)] outline-none [transform:translateZ(0)]"
           >
-            <div className="flex shrink-0 justify-center pt-2.5 pb-1">
-              <div className="h-1 w-10 rounded-full bg-white/25" />
+            <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center">
+              <div className="h-1 w-10 rounded-full bg-white/35 shadow-sm" />
             </div>
             <Drawer.Title className="sr-only">
               {lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
@@ -672,6 +701,6 @@ export function OscarFilmDossierDrawer({
     </AnimatePresence>,
     document.body
   );
-}
+});
 
 export { OscarFilmDossierDrawer as AwardDossierDrawer };

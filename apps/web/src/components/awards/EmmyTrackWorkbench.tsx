@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import {
@@ -41,15 +41,28 @@ const BAR_SHADES = [
   '#4E4B46',
 ];
 
+function useIsDesktopLg(): boolean {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setMatches(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return matches;
+}
+
 interface EmmyTrackWorkbenchProps {
   year: number;
   ceremonyNumber: number;
   detail: AwardCeremonyDetail;
   activeTrack: EmmyTrackKey;
   onSelectTrack: (track: EmmyTrackKey) => void;
-  spotlightTmdbId: number | null;
-  onHoverFilm: (tmdbId: number | null) => void;
-  onOpenDossier: (tmdbId: number | null, year: number) => void;
+  onOpenDossier: (tmdbId: number | null, year: number, title?: string | null) => void;
   pauseExternally?: boolean;
   lang: 'zh' | 'en';
 }
@@ -62,14 +75,12 @@ interface EmmyTrackWorkbenchProps {
  *   C. Directly coupled 5-col 3:4 Directing & Acting portraits for the active track
  *   D. Writing-first 4-col 16:9 Guest & Craft gallery (fully expanded by default)
  */
-export function EmmyTrackWorkbench({
+export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
   year,
   ceremonyNumber,
   detail,
   activeTrack,
   onSelectTrack,
-  spotlightTmdbId,
-  onHoverFilm,
   onOpenDossier,
   pauseExternally = false,
   lang,
@@ -78,12 +89,37 @@ export function EmmyTrackWorkbench({
   const slideRemainingRef = useRef<number>(AUTO_SLIDE_MS);
   const slideStartedAtRef = useRef<number>(Date.now());
   const prevProgressKeyRef = useRef<string>('');
+  const hoverLeaveTimer = useRef<number | null>(null);
 
+  const isDesktopLg = useIsDesktopLg();
+  const [spotlightTmdbId, setSpotlightTmdbId] = useState<number | null>(null);
+  const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
   const [networkFilter, setNetworkFilter] = useState<string | null>(null);
+  const [craftTabSelected, setCraftTabSelected] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [inView, setInView] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
+
+  const handleHoverFilm = useCallback((tmdbId: number | null) => {
+    if (hoverLeaveTimer.current) {
+      window.clearTimeout(hoverLeaveTimer.current);
+      hoverLeaveTimer.current = null;
+    }
+    if (tmdbId === null) {
+      hoverLeaveTimer.current = window.setTimeout(() => {
+        setSpotlightTmdbId(null);
+      }, 60);
+    } else {
+      setSpotlightTmdbId(tmdbId);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveTimer.current) window.clearTimeout(hoverLeaveTimer.current);
+    };
+  }, []);
 
   // Respect prefers-reduced-motion
   useEffect(() => {
@@ -113,13 +149,17 @@ export function EmmyTrackWorkbench({
   // Reset local states on year change
   useEffect(() => {
     setNetworkFilter(null);
+    setCraftTabSelected(false);
     setSelectedKey(null);
+    setHoveredRowKey(null);
     slideRemainingRef.current = AUTO_SLIDE_MS;
   }, [year]);
 
   // Reset selection & timer on track switch
   useEffect(() => {
+    setCraftTabSelected(false);
     setSelectedKey(null);
+    setHoveredRowKey(null);
     slideRemainingRef.current = AUTO_SLIDE_MS;
   }, [activeTrack]);
 
@@ -130,12 +170,21 @@ export function EmmyTrackWorkbench({
     topNetworks.reduce((sum, n) => sum + Math.max(0, n.wins), 0)
   );
 
+  const craftOnlyFilms = useMemo(
+    () => detail.winningFilms.filter((f) => !f.track),
+    [detail.winningFilms]
+  );
+  const isCraftTab = !networkFilter && craftTabSelected && craftOnlyFilms.length > 0;
+
   const channelFilms = useMemo(() => {
     if (networkFilter) {
       return detail.winningFilms.filter((f) => f.network === networkFilter);
     }
+    if (isCraftTab) {
+      return craftOnlyFilms;
+    }
     return detail.winningFilms.filter((f) => f.track === activeTrack);
-  }, [detail.winningFilms, activeTrack, networkFilter]);
+  }, [detail.winningFilms, activeTrack, networkFilter, isCraftTab, craftOnlyFilms]);
 
   const featuredFilm: AwardFilmQueueItem | null = useMemo(() => {
     if (channelFilms.length === 0) return null;
@@ -170,7 +219,7 @@ export function EmmyTrackWorkbench({
     [channelFilms, activeIdx]
   );
 
-  const progressKey = `${year}-${networkFilter ?? activeTrack}-${featuredKey}`;
+  const progressKey = `${year}-${networkFilter ?? (isCraftTab ? 'craft' : activeTrack)}-${featuredKey}`;
   useEffect(() => {
     if (prevProgressKeyRef.current !== progressKey) {
       prevProgressKeyRef.current = progressKey;
@@ -193,6 +242,7 @@ export function EmmyTrackWorkbench({
   }, [progressKey, isPaused, featuredFilm, stepFilm]);
 
   const actingHonors = useMemo(() => {
+    if (isCraftTab) return [];
     const orderMap = new Map<string, number>([
       [`best_${activeTrack}_actor`, 0],
       [`best_${activeTrack}_actress`, 1],
@@ -203,9 +253,12 @@ export function EmmyTrackWorkbench({
     return detail.actingDirectingWinners
       .filter((c) => c.track === activeTrack)
       .sort((a, b) => (orderMap.get(a.categoryKey) ?? 99) - (orderMap.get(b.categoryKey) ?? 99));
-  }, [detail.actingDirectingWinners, activeTrack]);
+  }, [detail.actingDirectingWinners, activeTrack, isCraftTab]);
 
   const craftHonors = useMemo(() => {
+    if (isCraftTab) {
+      return detail.craftWinners.filter((c) => !c.track);
+    }
     const writing = detail.craftWinners.filter(
       (c) => c.track === activeTrack && c.categoryKey.includes('writing')
     );
@@ -214,7 +267,7 @@ export function EmmyTrackWorkbench({
     );
     const general = detail.craftWinners.filter((c) => !c.track);
     return [...writing, ...guest, ...general];
-  }, [detail.craftWinners, activeTrack]);
+  }, [detail.craftWinners, activeTrack, isCraftTab]);
 
   const isHonorLit = (card: AwardHonorCard) =>
     spotlightTmdbId !== null && card.tmdbId !== null && card.tmdbId === spotlightTmdbId;
@@ -246,7 +299,16 @@ export function EmmyTrackWorkbench({
     : false;
   const featuredTrackMeta = featuredFilm?.track
     ? EMMY_TRACKS.find((t) => t.key === featuredFilm.track)
-    : EMMY_TRACKS.find((t) => t.key === activeTrack);
+    : null;
+  const featuredTrackLabel = featuredTrackMeta
+    ? lang === 'zh'
+      ? featuredTrackMeta.key === 'limited'
+        ? '限定剧'
+        : `${featuredTrackMeta.shortZh}类`
+      : featuredTrackMeta.shortEn
+    : lang === 'zh'
+      ? '视听工艺'
+      : 'Craft';
   const idxText = `${String(activeIdx + 1).padStart(2, '0')} / ${String(channelFilms.length).padStart(2, '0')}`;
 
   return (
@@ -380,7 +442,7 @@ export function EmmyTrackWorkbench({
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => {
           setHovered(false);
-          onHoverFilm(null);
+          handleHoverFilm(null);
         }}
         className="space-y-6"
       >
@@ -388,13 +450,14 @@ export function EmmyTrackWorkbench({
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.1]">
           <div className="no-scrollbar flex items-center gap-7 overflow-x-auto sm:gap-10">
             {EMMY_TRACKS.map((tr, idx) => {
-              const isAct = !networkFilter && activeTrack === tr.key;
+              const isAct = !networkFilter && !isCraftTab && activeTrack === tr.key;
               return (
                 <button
                   key={tr.key}
                   type="button"
                   onClick={() => {
                     setNetworkFilter(null);
+                    setCraftTabSelected(false);
                     onSelectTrack(tr.key);
                   }}
                   className={`relative flex shrink-0 items-baseline gap-2.5 pb-3.5 text-left transition ${
@@ -427,6 +490,45 @@ export function EmmyTrackWorkbench({
                 </button>
               );
             })}
+            {craftOnlyFilms.length > 0 && (
+              <button
+                key="craft-only"
+                type="button"
+                onClick={() => {
+                  setNetworkFilter(null);
+                  setCraftTabSelected(true);
+                  setSelectedKey(null);
+                  slideRemainingRef.current = AUTO_SLIDE_MS;
+                }}
+                className={`relative flex shrink-0 items-baseline gap-2.5 pb-3.5 text-left transition ${
+                  isCraftTab ? 'text-white' : 'text-zinc-300/80 hover:text-white'
+                }`}
+              >
+                <span
+                  className={`text-xs xl:text-[13px] font-medium tabular-nums ${
+                    isCraftTab ? 'text-[var(--award-accent-bright)]' : 'text-zinc-400'
+                  }`}
+                >
+                  04
+                </span>
+                <span className="text-lg font-semibold tracking-tight xl:text-xl">
+                  {lang === 'zh' ? '工艺' : 'Craft'}
+                </span>
+                <span className="hidden text-xs uppercase tracking-[0.16em] text-zinc-400 sm:inline">
+                  Craft
+                </span>
+                <span className="text-xs xl:text-[13px] tabular-nums text-zinc-400">
+                  {craftOnlyFilms.length}
+                </span>
+                {isCraftTab && (
+                  <motion.span
+                    layoutId="emmy-workbench-track-line"
+                    transition={TAB_SPRING}
+                    className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[var(--award-accent-bright)]"
+                  />
+                )}
+              </button>
+            )}
           </div>
 
           {networkFilter && (
@@ -468,7 +570,7 @@ export function EmmyTrackWorkbench({
                   >
                     {featuredFilm.backdropUrl || featuredFilm.posterUrl ? (
                       <CinemaImage
-                        src={resolveMediaUrl(featuredFilm.backdropUrl || featuredFilm.posterUrl, 1600)}
+                        src={resolveMediaUrl(featuredFilm.backdropUrl || featuredFilm.posterUrl, 1280)}
                         alt={featuredTitle}
                         blurhash={featuredFilm.blurhash}
                         dominantColor={featuredFilm.dominantColor}
@@ -502,15 +604,17 @@ export function EmmyTrackWorkbench({
                 />
 
                 {/* Mobile compact dial */}
-                <div className="absolute right-3 bottom-3 z-10 rounded-full bg-[#0B0C10]/68 p-0.5 backdrop-blur-md lg:hidden">
-                  <ApertureDial
-                    wins={featuredFilm.winsCount}
-                    nominations={featuredFilm.nominationsCount}
-                    size={76}
-                    lang={lang}
-                    compact
-                  />
-                </div>
+                {!isDesktopLg && (
+                  <div className="absolute right-3 bottom-3 z-10 rounded-full bg-[#0B0C10]/78 p-0.5 ring-1 ring-white/[0.06]">
+                    <ApertureDial
+                      wins={featuredFilm.winsCount}
+                      nominations={featuredFilm.nominationsCount}
+                      size={76}
+                      lang={lang}
+                      compact
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Copy & Desktop Dial */}
@@ -525,15 +629,7 @@ export function EmmyTrackWorkbench({
                     className="min-w-0 max-w-xl"
                   >
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs xl:text-[13px] font-medium uppercase tracking-[0.18em] text-[var(--award-accent-primary)] tabular-nums">
-                      {featuredTrackMeta && (
-                        <span>
-                          {lang === 'zh'
-                            ? featuredTrackMeta.key === 'limited'
-                              ? '限定剧'
-                              : `${featuredTrackMeta.shortZh}类`
-                            : featuredTrackMeta.shortEn}
-                        </span>
-                      )}
+                      <span>{featuredTrackLabel}</span>
                       {featuredFilm.network && (
                         <>
                           <span className="text-zinc-500">·</span>
@@ -581,7 +677,7 @@ export function EmmyTrackWorkbench({
                     <div className="mt-6">
                       <button
                         type="button"
-                        onClick={() => onOpenDossier(featuredFilm.tmdbId, year)}
+                        onClick={() => onOpenDossier(featuredFilm.tmdbId, year, featuredFilm.titleOriginal || featuredFilm.titleZh)}
                         className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#0B0C10] shadow-lg transition hover:bg-zinc-200"
                       >
                         {lang === 'zh' ? '查看获奖档案' : 'View Dossier'}
@@ -591,14 +687,16 @@ export function EmmyTrackWorkbench({
                   </motion.div>
                 </AnimatePresence>
 
-                <div className="hidden shrink-0 rounded-full bg-[#0B0C10]/64 p-1.5 backdrop-blur-md lg:block">
-                  <ApertureDial
-                    wins={featuredFilm.winsCount}
-                    nominations={featuredFilm.nominationsCount}
-                    size={148}
-                    lang={lang}
-                  />
-                </div>
+                {isDesktopLg && (
+                  <div className="shrink-0 rounded-full bg-[#0B0C10]/78 p-1.5 ring-1 ring-white/[0.06]">
+                    <ApertureDial
+                      wins={featuredFilm.winsCount}
+                      nominations={featuredFilm.nominationsCount}
+                      size={148}
+                      lang={lang}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -610,36 +708,71 @@ export function EmmyTrackWorkbench({
                     ? lang === 'zh'
                       ? `${networkFilter} 获奖剧集`
                       : `${networkFilter} WINNERS`
-                    : lang === 'zh'
-                      ? `${activeTrack === 'limited' ? '限定剧' : activeTrack === 'comedy' ? '喜剧类' : '剧情类'}获奖剧集`
-                      : 'WINNING SERIES'}
+                    : isCraftTab
+                      ? lang === 'zh'
+                        ? '工艺获奖剧集'
+                        : 'CRAFT WINNERS'
+                      : lang === 'zh'
+                        ? `${activeTrack === 'limited' ? '限定剧' : activeTrack === 'comedy' ? '喜剧类' : '剧情类'}获奖剧集`
+                        : 'WINNING SERIES'}
                 </span>
                 <span className="tabular-nums text-zinc-400">{channelFilms.length}</span>
               </div>
 
-              <div className="divide-y divide-white/[0.07] border-t border-white/[0.1]">
+              <div
+                onMouseLeave={() => {
+                  setHoveredRowKey(null);
+                  handleHoverFilm(null);
+                }}
+                className="divide-y divide-white/[0.07] border-t border-white/[0.1]"
+              >
                 {channelFilms.map((film, idx) => {
                   const k = filmKeyOf(film.tmdbId, film.titleOriginal);
                   const isAct = k === featuredKey;
+                  const isRowHovered = hoveredRowKey === k;
                   const title =
                     lang === 'zh' ? film.titleZh || film.titleOriginal : film.titleOriginal;
                   return (
                     <div
                       key={k}
-                      onMouseEnter={() => onHoverFilm(film.tmdbId)}
-                      onMouseLeave={() => onHoverFilm(null)}
-                      className={`group relative flex items-center justify-between gap-3 py-3.5 pl-3.5 pr-2 transition ${
-                        isAct ? 'bg-[var(--award-accent-glow)]' : 'hover:bg-white/[0.03]'
-                      }`}
+                      onMouseEnter={() => {
+                        setHoveredRowKey(k);
+                        handleHoverFilm(film.tmdbId);
+                      }}
+                      className="group relative flex items-center justify-between gap-3 py-3.5 pl-3.5 pr-2"
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-full transition-opacity ${
-                          isAct
-                            ? 'bg-[var(--award-accent-bright)] opacity-100'
-                            : 'bg-white opacity-0 group-hover:opacity-30'
-                        }`}
-                      />
+                      {isAct && (
+                        <motion.span
+                          layoutId="emmy-index-active-bg"
+                          transition={TAB_SPRING}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-[var(--award-accent-glow)]"
+                        />
+                      )}
+                      {isRowHovered && (
+                        <motion.span
+                          layoutId="emmy-index-hover-bg"
+                          transition={TAB_SPRING}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-white/[0.06]"
+                        />
+                      )}
+                      {isRowHovered && (
+                        <motion.span
+                          layoutId="emmy-index-hover-bar"
+                          transition={TAB_SPRING}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-2.5 bottom-2.5 z-[15] w-[2px] rounded-full bg-white/40"
+                        />
+                      )}
+                      {isAct && (
+                        <motion.span
+                          layoutId="emmy-index-active-bar"
+                          transition={TAB_SPRING}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-2.5 bottom-2.5 z-20 w-[2px] rounded-full bg-[var(--award-accent-bright)]"
+                        />
+                      )}
 
                       <button
                         type="button"
@@ -647,7 +780,7 @@ export function EmmyTrackWorkbench({
                           slideRemainingRef.current = AUTO_SLIDE_MS;
                           setSelectedKey(k);
                         }}
-                        className="flex min-w-0 flex-1 items-baseline gap-3 text-left"
+                        className="relative z-10 flex min-w-0 flex-1 items-baseline gap-3 text-left"
                       >
                         <span
                           className={`shrink-0 text-xs xl:text-[13px] font-medium tabular-nums ${
@@ -682,12 +815,12 @@ export function EmmyTrackWorkbench({
                         </div>
                       </button>
 
-                      {film.tmdbId && (
+                      {(film.tmdbId || film.titleOriginal || film.titleZh) && (
                         <button
                           type="button"
                           aria-label={lang === 'zh' ? '查看档案' : 'View dossier'}
-                          onClick={() => onOpenDossier(film.tmdbId, year)}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-[var(--award-accent-bright)]"
+                          onClick={() => onOpenDossier(film.tmdbId, year, film.titleOriginal || film.titleZh)}
+                          className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-[var(--award-accent-bright)]"
                         >
                           <ArrowUpRight className="h-4 w-4" />
                         </button>
@@ -695,7 +828,7 @@ export function EmmyTrackWorkbench({
 
                       {/* Synchronized auto-rotation hairline progress bar on active row */}
                       {isAct && canAutoPlay && (
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-white/[0.08]">
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-[2px] overflow-hidden bg-white/[0.08]">
                           <div
                             key={`wb-prog-${progressKey}`}
                             className="hero-progress-bar h-full w-full bg-[var(--award-accent-bright)]"
@@ -739,26 +872,29 @@ export function EmmyTrackWorkbench({
                   <button
                     key={card.categoryKey}
                     type="button"
-                    onMouseEnter={() => onHoverFilm(card.tmdbId)}
-                    onMouseLeave={() => onHoverFilm(null)}
+                    onMouseEnter={() => handleHoverFilm(card.tmdbId)}
+                    onMouseLeave={() => handleHoverFilm(null)}
                     onClick={() => {
-                      if (card.tmdbId) onOpenDossier(card.tmdbId, year);
+                      const title = card.filmTitleEn || card.filmTitleZh;
+                      if (card.tmdbId || title) onOpenDossier(card.tmdbId, year, title);
                     }}
-                    className={`cinema-card-motion group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
+                    className={`cinema-card-motion group relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#0B0C10] text-left ${
                       lit
-                        ? '-translate-y-1 border-[var(--award-accent-border)] shadow-[0_14px_38px_var(--award-accent-glow)]'
+                        ? '-translate-y-1 shadow-[0_14px_36px_-4px_rgba(0,0,0,0.82),0_0_28px_2px_var(--award-accent-glow-strong)]'
                         : dimmed
-                          ? 'border-white/[0.06] opacity-45'
-                          : 'border-white/[0.07] hover:border-white/20'
+                          ? 'opacity-45'
+                          : 'hover:-translate-y-1 hover:shadow-[0_16px_38px_-4px_rgba(0,0,0,0.82),0_0_24px_1px_var(--award-accent-glow-strong)]'
                     }`}
                   >
                     {card.personProfileUrl ? (
-                      <CinemaImage
-                        src={resolveMediaUrl(card.personProfileUrl)}
-                        alt={card.recipientName || card.categoryNameZh}
-                        className="h-full w-full"
-                        imgClassName="object-cover object-top transition duration-500 group-hover:scale-105"
-                      />
+                      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                        <CinemaImage
+                          src={resolveMediaUrl(card.personProfileUrl)}
+                          alt={card.recipientName || card.categoryNameZh}
+                          className="h-full w-full"
+                          imgClassName="object-cover object-top transition duration-500 group-hover:scale-105"
+                        />
+                      </div>
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1B1B1D] via-[#131315] to-[#0D0E11]">
                         <span className="text-4xl font-extralight tracking-wider text-[var(--award-accent-muted)]">
@@ -767,7 +903,14 @@ export function EmmyTrackWorkbench({
                       </div>
                     )}
 
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/92 via-[#0B0C10]/22 via-48% to-transparent" />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(to top, #0B0C10 0%, #0B0C10 4%, rgba(11,12,16,0.86) 24%, rgba(11,12,16,0.18) 54%, transparent 100%)',
+                      }}
+                    />
 
                     {lit && (
                       <div className="absolute right-3 top-3 text-[var(--award-accent-bright)]">
@@ -809,7 +952,7 @@ export function EmmyTrackWorkbench({
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {craftHonors.map((card) => {
+            {craftHonors.map((card, idx) => {
               const lit = isHonorLit(card);
               const dimmed = spotlightTmdbId !== null && !lit;
               const filmTitle =
@@ -818,30 +961,33 @@ export function EmmyTrackWorkbench({
                   : card.filmTitleEn || card.filmTitleZh;
               return (
                 <button
-                  key={card.categoryKey}
+                  key={`${card.categoryKey}-${card.tmdbId ?? card.filmTitleEn ?? card.filmTitleZh ?? idx}`}
                   type="button"
-                  onMouseEnter={() => onHoverFilm(card.tmdbId)}
-                  onMouseLeave={() => onHoverFilm(null)}
+                  onMouseEnter={() => handleHoverFilm(card.tmdbId)}
+                  onMouseLeave={() => handleHoverFilm(null)}
                   onClick={() => {
-                    if (card.tmdbId) onOpenDossier(card.tmdbId, year);
+                    const title = card.filmTitleEn || card.filmTitleZh;
+                    if (card.tmdbId || title) onOpenDossier(card.tmdbId, year, title);
                   }}
-                  className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
+                  className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl bg-[#0B0C10] text-left ${
                     lit
-                      ? '-translate-y-1 border-[var(--award-accent-border)] shadow-[0_14px_38px_var(--award-accent-glow)]'
+                      ? '-translate-y-1 shadow-[0_14px_36px_-4px_rgba(0,0,0,0.82),0_0_28px_2px_var(--award-accent-glow-strong)]'
                       : dimmed
-                        ? 'border-white/[0.05] opacity-45'
-                        : 'border-white/[0.08] hover:border-white/25'
+                        ? 'opacity-45'
+                        : 'hover:-translate-y-1 hover:shadow-[0_16px_38px_-4px_rgba(0,0,0,0.82),0_0_24px_1px_var(--award-accent-glow-strong)]'
                   }`}
                 >
                   {card.filmBackdropUrl ? (
-                    <CinemaImage
-                      src={resolveMediaUrl(card.filmBackdropUrl, 680)}
-                      alt={filmTitle || ''}
-                      blurhash={card.filmBlurhash}
-                      dominantColor={card.filmDominantColor}
-                      className="h-full w-full"
-                      imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
-                    />
+                    <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                      <CinemaImage
+                        src={resolveMediaUrl(card.filmBackdropUrl, 680)}
+                        alt={filmTitle || ''}
+                        blurhash={card.filmBlurhash}
+                        dominantColor={card.filmDominantColor}
+                        className="h-full w-full"
+                        imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
+                      />
+                    </div>
                   ) : (
                     <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0D0E11] p-6">
                       <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/[0.06]" />
@@ -853,7 +999,14 @@ export function EmmyTrackWorkbench({
                     </div>
                   )}
 
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/96 via-[#0B0C10]/46 via-50% to-transparent" />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'linear-gradient(to top, #0B0C10 0%, #0B0C10 4%, rgba(11,12,16,0.92) 26%, rgba(11,12,16,0.36) 56%, transparent 100%)',
+                    }}
+                  />
 
                   <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/76 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/45">
                     {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
@@ -888,4 +1041,4 @@ export function EmmyTrackWorkbench({
       )}
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { decode as decodeBlurhash } from 'blurhash';
 
 interface CinemaImageProps {
@@ -13,11 +13,41 @@ interface CinemaImageProps {
   fallbackText?: string;
 }
 
-const HASH_W = 32;
-const HASH_H = 24;
+const HASH_W = 20;
+const HASH_H = 15;
+const MAX_LOADED_CACHE = 1000;
+const MAX_BLURHASH_CACHE = 300;
+
+const loadedSrcCache = new Set<string>();
+const blurhashPixelsCache = new Map<string, Uint8ClampedArray>();
+
+function rememberLoadedSrc(url: string) {
+  if (loadedSrcCache.has(url)) return;
+  if (loadedSrcCache.size >= MAX_LOADED_CACHE) {
+    const oldest = loadedSrcCache.values().next().value;
+    if (oldest !== undefined) loadedSrcCache.delete(oldest);
+  }
+  loadedSrcCache.add(url);
+}
+
+function getBlurhashPixels(hash: string): Uint8ClampedArray | null {
+  const hit = blurhashPixelsCache.get(hash);
+  if (hit) return hit;
+  try {
+    const pixels = decodeBlurhash(hash, HASH_W, HASH_H);
+    if (blurhashPixelsCache.size >= MAX_BLURHASH_CACHE) {
+      const oldest = blurhashPixelsCache.keys().next().value;
+      if (oldest !== undefined) blurhashPixelsCache.delete(oldest);
+    }
+    blurhashPixelsCache.set(hash, pixels);
+    return pixels;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Cinematic image component with BlurHash canvas / dominant-color shimmer placeholder
+ * Cinematic image component with bounded BlurHash canvas / dominant-color shimmer placeholder
  * and smooth crossfade + optional Ken Burns settle strictly after onLoad.
  */
 export function CinemaImage({
@@ -31,36 +61,42 @@ export function CinemaImage({
   kenBurns = false,
   fallbackText,
 }: CinemaImageProps) {
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
+    src && loadedSrcCache.has(src) ? src : null
+  );
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const isLoaded = Boolean(src) && loadedSrc === src;
+  const isLoaded = Boolean(src && (loadedSrc === src || loadedSrcCache.has(src)));
   const isFailed = Boolean(src) && failedSrc === src;
+  const shouldShowCanvas = !isLoaded && Boolean(blurhash);
 
-  // Immediately recognize browser-cached images to avoid stuck placeholders
-  useEffect(() => {
+  // Immediately recognize browser-cached images before paint to avoid stuck placeholders/animations
+  useLayoutEffect(() => {
+    if (!src) return;
+    if (loadedSrcCache.has(src)) {
+      if (loadedSrc !== src) setLoadedSrc(src);
+      return;
+    }
     const img = imgRef.current;
-    if (src && img && img.complete && img.naturalWidth > 0) {
+    if (img && img.complete && img.naturalWidth > 0) {
+      rememberLoadedSrc(src);
       setLoadedSrc(src);
     }
-  }, [src]);
+  }, [src, loadedSrc]);
 
-  // Paint BlurHash onto a tiny canvas once per blurhash
+  // Paint BlurHash onto a tiny canvas only while the image has not finished loading
   useEffect(() => {
-    if (!blurhash || !canvasRef.current) return;
-    try {
-      const pixels = decodeBlurhash(blurhash, HASH_W, HASH_H);
-      const ctx = canvasRef.current.getContext('2d');
-      if (!ctx) return;
-      const imageData = ctx.createImageData(HASH_W, HASH_H);
-      imageData.data.set(pixels);
-      ctx.putImageData(imageData, 0, 0);
-    } catch {
-      // Ignore malformed blurhash strings
-    }
-  }, [blurhash]);
+    if (!shouldShowCanvas || !blurhash || !canvasRef.current) return;
+    const pixels = getBlurhashPixels(blurhash);
+    if (!pixels) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (!ctx) return;
+    const imageData = ctx.createImageData(HASH_W, HASH_H);
+    imageData.data.set(pixels);
+    ctx.putImageData(imageData, 0, 0);
+  }, [blurhash, shouldShowCanvas]);
 
   // In Tailwind v4 `.relative` can be emitted after `.absolute`, so never inject `relative`
   // when the caller already positioned the container as `absolute` or `fixed`.
@@ -82,22 +118,24 @@ export function CinemaImage({
 
   return (
     <div className={`${positionClass} overflow-hidden ${className}`} style={bgStyle}>
-      {/* Persistent placeholder layer that crossfades smoothly out when the real image is ready */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 transition-opacity duration-500 ease-out ${
-          isLoaded ? 'opacity-0' : 'opacity-100'
-        } ${blurhash || kenBurns ? '' : 'cinema-img-pulse'}`}
-      >
-        {blurhash && (
-          <canvas
-            ref={canvasRef}
-            width={HASH_W}
-            height={HASH_H}
-            className="h-full w-full scale-110 object-cover opacity-90 blur-sm"
-          />
-        )}
-      </div>
+      {/* Lightweight placeholder layer; canvas unmounts as soon as the real image finishes loading */}
+      {!isLoaded && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ${
+            blurhash || kenBurns ? '' : 'cinema-img-pulse'
+          }`}
+        >
+          {shouldShowCanvas && (
+            <canvas
+              ref={canvasRef}
+              width={HASH_W}
+              height={HASH_H}
+              className="h-full w-full scale-110 object-cover opacity-90 blur-sm"
+            />
+          )}
+        </div>
+      )}
 
       {/* Optional text fallback when image missing or failed */}
       {(!src || isFailed) && fallbackText && (
@@ -115,10 +153,15 @@ export function CinemaImage({
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={priority ? 'high' : 'auto'}
-          onLoad={() => setLoadedSrc(src)}
+          onLoad={() => {
+            rememberLoadedSrc(src);
+            setLoadedSrc(src);
+          }}
           onError={() => setFailedSrc(src)}
-          className={`h-full w-full transition-[opacity,transform,scale] ${settleTiming} ${
-            isLoaded ? 'scale-100 opacity-100' : `${hiddenScale} opacity-0`
+          className={`h-full w-full ${
+            isLoaded
+              ? 'scale-100 opacity-100'
+              : `transition-[opacity,transform,scale] ${settleTiming} ${hiddenScale} opacity-0`
           } ${imgClassName}`}
         />
       )}

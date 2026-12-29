@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { memo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Play } from 'lucide-react';
 import {
@@ -19,9 +19,8 @@ interface EmmyTriptychHeroProps {
   trackWinners: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>>;
   activeTrack: EmmyTrackKey;
   onSelectTrack: (track: EmmyTrackKey) => void;
-  onOpenDossier: (tmdbId: number | null, year: number) => void;
+  onOpenDossier: (tmdbId: number | null, year: number, title?: string | null) => void;
   onOpenTrailer: (film: AwardFilmQueueItem) => void;
-  subHeaderPills: ReactNode;
   isLoading: boolean;
   lang: 'zh' | 'en';
 }
@@ -44,7 +43,7 @@ function getClipPath(idx: number): string {
  * clip-path anti-aliasing only blends #0B0C10 against #0B0C10 — completely eliminating
  * shimmering 0.5–1px bright seams on initial load, transitions, and hover zooms.
  */
-export function EmmyTriptychHero({
+export const EmmyTriptychHero = memo(function EmmyTriptychHero({
   ceremonyNumber,
   year,
   trackWinners,
@@ -52,7 +51,6 @@ export function EmmyTriptychHero({
   onSelectTrack,
   onOpenDossier,
   onOpenTrailer,
-  subHeaderPills,
   isLoading,
   lang,
 }: EmmyTriptychHeroProps) {
@@ -65,28 +63,28 @@ export function EmmyTriptychHero({
     return (
       <div className="mt-4 flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
         {r.imdb != null && r.imdb > 0 && (
-          <span className="rounded-full border border-white/15 bg-black/48 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+          <span className="rounded-full border border-white/15 bg-black/62 px-3 py-1 text-zinc-100">
             IMDb <strong className="font-semibold text-white">{r.imdb.toFixed(1)}</strong>
           </span>
         )}
         {r.rt != null && r.rt > 0 && (
-          <span className="rounded-full border border-white/15 bg-black/48 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+          <span className="rounded-full border border-white/15 bg-black/62 px-3 py-1 text-zinc-100">
             RT <strong className="font-semibold text-white">{r.rt}%</strong>
           </span>
         )}
         {r.mc != null && r.mc > 0 && (
-          <span className="rounded-full border border-white/15 bg-black/48 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+          <span className="rounded-full border border-white/15 bg-black/62 px-3 py-1 text-zinc-100">
             MC <strong className="font-semibold text-[var(--award-accent-bright)]">{r.mc}</strong>
           </span>
         )}
         {r.douban != null && r.douban > 0 && (
-          <span className="rounded-full border border-white/15 bg-black/48 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+          <span className="rounded-full border border-white/15 bg-black/62 px-3 py-1 text-zinc-100">
             {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
             <strong className="font-semibold text-white">{r.douban.toFixed(1)}</strong>
           </span>
         )}
         {!r.imdb && !r.douban && r.tmdb != null && r.tmdb > 0 && (
-          <span className="rounded-full border border-white/15 bg-black/48 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+          <span className="rounded-full border border-white/15 bg-black/62 px-3 py-1 text-zinc-100">
             TMDB <strong className="font-semibold text-white">{r.tmdb.toFixed(1)}</strong>
           </span>
         )}
@@ -96,13 +94,6 @@ export function EmmyTriptychHero({
 
   return (
     <section className="relative isolate w-full overflow-hidden bg-[#0B0C10]">
-      {/* Floating Sub-Header Capsules aligned identically with Oscars Hero */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
-        <div className="pointer-events-auto mx-auto flex max-w-[1600px] items-center justify-between gap-2 px-4 pt-20 sm:gap-3 md:px-10 md:pt-22">
-          {subHeaderPills}
-        </div>
-      </div>
-
       {isLoading ? (
         <div className="flex h-[560px] items-center justify-center md:h-[72vh]">
           <CinemaLoader />
@@ -171,24 +162,24 @@ export function EmmyTriptychHero({
                       onSelectTrack(tr.key);
                     }
                   }}
-                  className={`group relative h-full min-w-0 overflow-hidden bg-[#0B0C10] transition-[flex-grow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`group relative h-full min-w-0 overflow-hidden bg-[#0B0C10] [contain:layout_paint_style] transition-[flex-grow] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     idx > 0 ? '-ml-[112px]' : ''
                   } ${isSelected ? 'z-20 flex-[2.9] cursor-default' : 'z-10 flex-[1] cursor-pointer'}`}
                 >
                   {/* Full-bleed Series Still */}
                   {show?.backdropUrl || show?.posterUrl ? (
                     <CinemaImage
-                      src={resolveMediaUrl(show.backdropUrl || show.posterUrl, 1600)}
+                      src={resolveMediaUrl(show.backdropUrl || show.posterUrl, 1280)}
                       alt={showTitle}
                       blurhash={show.blurhash}
                       dominantColor={show.dominantColor}
-                      priority
-                      kenBurns={isSelected}
+                      priority={isSelected}
+                      kenBurns={false}
                       className="h-full w-full"
-                      imgClassName={`object-cover object-[center_22%] transition-[opacity,filter,scale] duration-700 [backface-visibility:hidden] ${
+                      imgClassName={`object-cover object-[center_22%] transition-opacity duration-300 ${
                         isSelected
-                          ? 'opacity-100 scale-[1.01]'
-                          : 'opacity-65 saturate-[0.78] scale-[1.03] group-hover:opacity-90 group-hover:saturate-100 group-hover:scale-[1.05]'
+                          ? 'opacity-100'
+                          : 'opacity-55 group-hover:opacity-85'
                       }`}
                     />
                   ) : (
@@ -345,7 +336,7 @@ export function EmmyTriptychHero({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onOpenDossier(show.tmdbId, year);
+                                  onOpenDossier(show.tmdbId, year, show.titleOriginal || show.titleZh);
                                 }}
                                 className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#0B0C10] shadow-lg transition hover:bg-zinc-200"
                               >
@@ -359,7 +350,7 @@ export function EmmyTriptychHero({
                                     e.stopPropagation();
                                     onOpenTrailer(show);
                                   }}
-                                  className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 px-5 py-3 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15"
+                                  className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/55 px-5 py-3 text-sm font-medium text-white transition hover:bg-white/15"
                                 >
                                   <Play className="h-4 w-4 fill-current" />
                                   {lang === 'zh' ? '预告片' : 'Trailer'}
@@ -507,7 +498,7 @@ export function EmmyTriptychHero({
                     <div className="mt-5 flex items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => onOpenDossier(activeFilm.tmdbId, year)}
+                        onClick={() => onOpenDossier(activeFilm.tmdbId, year, activeFilm.titleOriginal || activeFilm.titleZh)}
                         className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-[#0B0C10]"
                       >
                         {lang === 'zh' ? '查看获奖档案' : 'View Dossier'}
@@ -583,4 +574,4 @@ export function EmmyTriptychHero({
       )}
     </section>
   );
-}
+});

@@ -318,6 +318,15 @@ export const api = {
     apiFetch<AwardFilmDossier>(
       `/api/awards/films/${tmdbId}${toQueryString({ body, year, mediaType })}`
     ),
+  getAwardFilmDossierByTitle: (
+    title: string,
+    year?: number,
+    body: AwardBody = 'oscars',
+    mediaType?: 'movie' | 'tv'
+  ) =>
+    apiFetch<AwardFilmDossier>(
+      `/api/awards/dossier${toQueryString({ body, year, mediaType, title })}`
+    ),
   getAwardChronicle: (params: {
     body?: AwardBody;
     category?: string;

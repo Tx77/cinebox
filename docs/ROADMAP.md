@@ -58,6 +58,7 @@
 - [x] 扩展后端增量字段（`trackWinners` / `networkBreakdown` / `cumulativeTotals` / `seriesArc`）与 9 月追新（Wikidata `P4983` + Wikipedia/OpenAI 兜底）
 - [x] 解锁顶栏 `艾美奖 Emmys`、暖钛银主题与斜切三屏 Hero、电视网获奖比例条与自动轮播分栏展台、共用 4 章节均衡档案抽屉、6 列无边框一屏历届目录、去 AI/开发味自然编辑文案与 `DiscoverPage` 多奖项入口升级，完成桌面/移动/只读 E2E 验收
 - [x] 每日自动扩库优先级升级：`oscars → golden_globes → emmys → 12 常规维度`（缺失奖项优先补齐且不受 `maxLibraryItems` 阻断，常规维度仍受上限约束）
+- [x] 典藏页性能与交互精修（2026-12-29）：新增 `GET /api/awards/dossier` 片名兜底接口（修复 `tmdb_id IS NULL` 条目打不开档案）；补回 Tailwind v4 `button` 手型光标；`CinemaImage` 有界缓存/`20×15` BlurHash/加载后卸载模糊 `<canvas>` 与移除常驻 `will-change`；常驻顶部 Tab 栏 + `useTransition` + 悬停预取 + `memo` 与单份 `ApertureDial`；全奖项卡片去边框改克制双层阴影与实色封底防白条；全站互斥切换统一 `layoutId` + `TAB_SPRING`（含艾美右侧剧集列表悬停背景与左侧指示条同步滑移）；移动端 `vaul` 底部抽屉去单边 `border-t`、`z-[90]/z-[91]` 与 Hero `maskImage` 防 1px 亮缝；艾美奖历史 `track` 回填、`04 工艺` 条件 Tab 与多赢家工艺卡保留（并将 3 条设计红线固化进 `AGENTS.md` 与 `cinebox-ui-rules`）
 
 ## Phase 5.10：金球奖（Golden Globe Awards）典藏专题（前期规划中）
 > 前期设计规划见 [golden-globes-feature-spec.md](design-specs/golden-globes/golden-globes-feature-spec.md)

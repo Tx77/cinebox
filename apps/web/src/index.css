@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
 :root {
   --bg-main: #0B0C10;
   --bg-surface: #13151B;
@@ -35,7 +46,7 @@
   --award-accent-primary: var(--oscar-gold-primary);
   --award-accent-muted: var(--oscar-gold-muted);
   --award-accent-glow: var(--oscar-gold-glow);
-  --award-accent-glow-strong: rgba(212, 180, 117, 0.24);
+  --award-accent-glow-strong: rgba(212, 180, 117, 0.34);
   --award-accent-border: var(--oscar-gold-border);
   --award-accent-hairline: rgba(212, 180, 117, 0.18);
   --award-accent-tick: rgba(212, 180, 117, 0.38);
@@ -52,7 +63,7 @@
   --award-accent-primary: var(--oscar-gold-primary);
   --award-accent-muted: var(--oscar-gold-muted);
   --award-accent-glow: var(--oscar-gold-glow);
-  --award-accent-glow-strong: rgba(212, 180, 117, 0.24);
+  --award-accent-glow-strong: rgba(212, 180, 117, 0.34);
   --award-accent-border: var(--oscar-gold-border);
   --award-accent-hairline: rgba(212, 180, 117, 0.18);
   --award-accent-tick: rgba(212, 180, 117, 0.38);
@@ -69,7 +80,7 @@
   --award-accent-primary: var(--emmy-platinum-primary);
   --award-accent-muted: var(--emmy-platinum-muted);
   --award-accent-glow: var(--emmy-platinum-glow);
-  --award-accent-glow-strong: rgba(240, 236, 227, 0.20);
+  --award-accent-glow-strong: rgba(240, 236, 227, 0.28);
   --award-accent-border: var(--emmy-platinum-border);
   --award-accent-hairline: rgba(200, 195, 184, 0.18);
   --award-accent-tick: rgba(200, 195, 184, 0.38);
@@ -87,7 +98,7 @@
   --award-accent-primary: var(--globe-bronze-primary);
   --award-accent-muted: var(--globe-bronze-muted);
   --award-accent-glow: var(--globe-bronze-glow);
-  --award-accent-glow-strong: rgba(196, 131, 107, 0.24);
+  --award-accent-glow-strong: rgba(196, 131, 107, 0.34);
   --award-accent-border: var(--globe-bronze-border);
   --award-accent-hairline: rgba(196, 131, 107, 0.18);
   --award-accent-tick: rgba(196, 131, 107, 0.38);
@@ -237,14 +248,17 @@ html body[data-scroll-locked] {
   transition-property: transform, scale, translate, box-shadow, opacity, background-color;
   transition-duration: 380ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, scale, translate;
 }
 
 .cinema-img-motion {
   transition-property: transform, scale, opacity;
   transition-duration: 560ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, scale;
+}
+
+.awards-chronicle-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 200px 360px;
 }
 
 .cinema-skeleton {

@@ -85,8 +85,9 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 
 ### 三大奖项典藏（`body=oscars|emmys|golden_globes`）
 - `GET /api/awards/ceremonies?body=` — 返回已入库届次摘要列表（供时间轴与历届速览使用；`body` 兼容 `'golden-globes'`）。
-- `GET /api/awards/ceremonies/:year?body=` — 返回单届全景数据（含统计切片、获奖作品队列、导演表演荣誉、特色长片与工艺分组；艾美奖额外返回 `trackWinners` 与标准化 `networkBreakdown`）。
+- `GET /api/awards/ceremonies/:year?body=` — 返回单届全景数据（含统计切片、获奖作品队列、导演表演荣誉、特色长片与工艺分组；艾美奖额外返回 `trackWinners` 与标准化 `networkBreakdown`，并对当届仅获通用工艺奖的剧集按历届主赛道自动回填 `track`；`craftWinners` / `featureWinners` 按 `category_key + filmGroupKey` 去重以完整保留并列/分项多赢家）。
 - `GET /api/awards/films/:tmdbId?body=&year=&mediaType=` — 返回专属档案抽屉数据（当届获奖/提名明细、授奖词、主创跨届轨迹、预告片段与多届年份列表；艾美奖额外返回 `cumulativeTotals` 与 `seriesArc`）；未传 `mediaType` 时取该奖项 `defaultMediaType`（金球奖为 `null`，建议显式传递 `movie|tv`）。
+- `GET /api/awards/dossier?body=&year=&tmdbId=&title=&mediaType=` — 支持 `tmdbId` 或片名兜底（中英文精确大小写不敏感匹配 + `normalizeAwardText` 归一化兜底），用于未绑定 TMDB ID 的历史归档条目打开获奖档案抽屉。
 - `GET /api/awards/chronicle?body=&category=all|...&decade=&tag=` — 返回按奖项纵览海报墙与个人已看进度。
 - `POST /api/admin/awards/seed`（Body: `{ body? }`）— 幂等导入对应奖项静态种子底库（受 `READ_ONLY_MODE` 拦截返回 403）。
 - `POST /api/admin/awards/sync`（Body: `{ body?, year?, force? }`）— 触发指定届次同步追新（受 `READ_ONLY_MODE` 拦截返回 403）。
