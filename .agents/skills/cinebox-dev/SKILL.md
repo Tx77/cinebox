@@ -28,8 +28,8 @@ pnpm start       # 生产单端口启动（0.0.0.0:3456 托管 apps/web/dist）
    - 无 TMDB Key 时可通过 `POST /api/admin/seed-demo` 或首页引导按钮载入 18 部本地生成 WebP 演示片库。
 4. **网络分流代理**：
    - 在控制台抽屉设置 `proxyUrl`（支持 `http://`、`https://`、`socks5://`、`socks5h://`）；
-   - 仅海外源（TMDB / 图片）走 `fetchExternal()` 代理，本地服务与国内 AI API 不走代理。
+   - 仅海外源（TMDB / 图片 / Wikidata SPARQL / Wikipedia）走 `fetchExternal()` 代理（访问 Wikimedia 必须附带合规 `User-Agent`），本地服务与国内 AI API 不走代理。
 5. **验收流程**：
    - 先 `pnpm typecheck; pnpm build; pnpm test`；
-   - 再以生产单端口模式启动服务，校验 `/api/health`、首页/分类/详情/片单/影人/搜索/控制台抽屉在 PC（`1440×900`）与移动（`390×844`）无报错无破图；
+   - 再以生产单端口模式启动服务，校验 `/api/health`、首页/分类/详情/专题（含 `/discover/awards` 届次舞台、档案抽屉、按奖项纵览）/片单/影人/搜索/控制台抽屉在 PC（`1440×900`）与移动（`390×844`）无报错无破图；涉及写保护的新路由须额外验证 `READ_ONLY_MODE=true`；
    - 验证完务必关闭后台测试进程。

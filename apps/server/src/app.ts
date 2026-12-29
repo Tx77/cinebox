@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import { WORKSPACE_ROOT, ConfigManager } from './config.js';
 import { openDatabase, type CineboxDb } from './db/index.js';
@@ -27,6 +28,8 @@ import { createListsRoutes } from './routes/lists.js';
 import { createPeopleRoutes } from './routes/people.js';
 import { createDiscoverRoutes } from './routes/discover.js';
 import { createSearchRoutes } from './routes/search.js';
+import { createAwardsRoutes } from './routes/awards.js';
+import { AwardsSyncService } from './services/awards-sync.js';
 
 export interface CineboxAppContext {
   app: Hono;
@@ -37,6 +40,7 @@ export interface CineboxAppContext {
   ratings: RatingsService;
   quota: QuotaGuard;
   jobWorker: JobWorker;
+  awardsSync: AwardsSyncService;
 }
 
 const MIME_MAP: Record<string, string> = {
@@ -66,6 +70,7 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   const ai = new AiService(db, configManager);
   const ratings = new RatingsService(db, configManager, quota);
   const jobWorker = new JobWorker(db, configManager, tmdb, ai, ratings, quota);
+  const awardsSync = new AwardsSyncService(db, configManager, tmdb, jobWorker);
 
   tmdb.setOnMediaSynced((mediaId) => {
     if (configManager.get().ratings.enabled && ratings.hasAnyConfiguredKey()) {
@@ -74,6 +79,8 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   });
 
   const app = new Hono();
+
+  app.use('*', compress({ threshold: 1024 }));
 
   app.use(
     '/api/*',
@@ -89,12 +96,13 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   // Mount API routes
   const api = new Hono();
   api.route('/', createAuthRoutes(configManager));
-  api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker, ratings, quota));
+  api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker, ratings, quota, awardsSync));
   api.route('/', createHomeRoutes(db, configManager));
   api.route('/', createCatalogRoutes(db));
   api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager, ratings));
   api.route('/', createListsRoutes(db));
   api.route('/', createDiscoverRoutes(db));
+  api.route('/', createAwardsRoutes(db));
   api.route('/', createPeopleRoutes(db, tmdb, configManager));
   api.route('/', createSearchRoutes(db, tmdb));
 
@@ -259,10 +267,12 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
 
     const indexHtml = path.join(webDist, 'index.html');
     if (fs.existsSync(indexHtml)) {
-      return c.html(fs.readFileSync(indexHtml, 'utf-8'));
+      return c.html(fs.readFileSync(indexHtml, 'utf-8'), 200, {
+        'Cache-Control': 'no-cache',
+      });
     }
     return c.text('Not found', 404);
   });
 
-  return { app, db, configManager, tmdb, ai, ratings, quota, jobWorker };
+  return { app, db, configManager, tmdb, ai, ratings, quota, jobWorker, awardsSync };
 }

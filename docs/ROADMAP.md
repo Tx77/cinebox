@@ -41,6 +41,15 @@
 - [x] 视觉与动效精修：修复 Tailwind v4 独立 `scale`/`translate` 属性过渡失效问题（新增 `.cinema-card-motion` / `.cinema-img-motion`），全站卡片去白框并保留丝滑 hover 放大；修复首页与详情页头图底边亚像素接缝（多段底部渐隐至 `10%` 实色 `#0B0C10` + `-inset-px` + 下方全宽 `-mt-1`）；修复详情页 `分季选集` Tab `whileInView` 空白问题；新建极简单色细环 `CinemaLoader` 替换首页/片库/专题/详情/分季/影人页全部灰块骨架，详情页支持缓存预填秒开
 - [x] 验证：新增 `apps/server/test/home.test.ts`，全量 `pnpm test`（19/19）、`pnpm typecheck`、`pnpm build` 及多模式三断点实机浏览器回归通过
 
+## Phase 5.8：奥斯卡 30 年典藏专题（已完成）
+> 详细设计与修订定稿见 [oscars-feature-spec.md](design-specs/oscars/oscars-feature-spec.md)
+- [x] Phase 1 · Step 1：数据底座（`award_ceremonies` / `media_awards` 含 `dedupe_key` / `award_film_notes` + 复合索引）、1996–2026 静态种子导入（31 届、3,103 条去重记录）与 4 个只读 `/api/awards/*` + 3 个 `/api/admin/awards/*` 接口
+- [x] Phase 1 · Step 2：每年 3 月自动追新服务（Wikidata SPARQL 优先 + Wikipedia/OpenAI 兜底）、`awards_media_sync` 独立队列（受 `tmdb` 配额保留线 `>= 80` 保护）、`03:20` 错峰定时任务 + 开机补偿 + `AUTO_CLOUD_SYNC`
+- [x] Phase 1 · Step 3：香槟金光学精密组件（月桂图标、莱卡极细环刻表盘、瑞士光丝刻度、单轴对焦标尺/大数字矩阵、单轨吸顶磁吸光轨）与 `/discover/awards` 届次舞台（三屏收口 + 双向聚光灯 + 艾美奖占位）
+- [x] Phase 1 · Step 4：影片专属奥斯卡档案抽屉（PC Portal 右抽屉 / 移动 `vaul` 底抽屉 + `?film=` 深链）、按奖项纵览 30 年画廊（`全部汇总` + 补片进度 + 移动 3 列海报墙）、全量回归与 E2E 验收（含 `READ_ONLY_MODE=true` 守卫）
+- [x] Phase 2 · Step 5：AI 策展文案批处理（`awards_ai_curate`，配置就绪时自动生成年度定调与授奖词，未配置时优雅跳过）、影人 30 年冲奥轨迹弧线、纵览高阶策展标签（横扫局/最大陪跑/独立厂牌奇迹/非英语破局）、详情/影人页月桂微标反向跳转与实机 E2E 验收
+- [x] 收尾性能优化（零境外外链，保持离线/局域网可用）：Vite 构建插件裁剪 `@fontsource/noto-sans-sc` 仅保留简体分片（剔除 `extra` 7.6 MB 生僻字包与冗余子集），将 `Outfit` + `Noto Sans SC` 移至 `AwardsPage` 按需懒加载，并对 6 个二级路由做 `React.lazy` + `Suspense` 分包；服务端启用 `hono/compress`（gzip）与 SPA fallback `Cache-Control: no-cache`，补全搜索/抽签/影人页 `resolveMediaUrl` 宽度档位。量化收益：首屏 `index-*.css` `554.6 → 121.7 KB`（gz `192.2 → 17.4 KB`，-90.9%）、主包 `index-*.js` `309.0 → 138.0 KB`（gz `78.5 → 39.4 KB`，-49.8%）、`.woff2` 产物 `14.72 → 7.06 MB`（-52.1%）、`dist/assets` 总量 `16.24 → 8.45 MB`（-48.0%）、`/api/home` 传输 `138.9 → 48.8 KB` gz、`/api/awards/ceremonies/2024` `45.9 → 6.5 KB` gz
+
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)
 - [ ] P0：收紧源站端口（`127.0.0.1:3456` + 防火墙关 `3456`）、开启 Caddy JSON 访问日志与轮转、轻量日志统计/告警脚本、同步前保留历史 DB 快照

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Bookmark, Compass, Grid2x2, Layers, Search, Settings2, User } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
+import { CinemaLoader } from './CinemaLoader';
 import { CommandSearch } from './CommandSearch';
 import { TrailerModal } from './TrailerModal';
 import { SettingsDrawer } from './SettingsDrawer';
@@ -137,7 +138,9 @@ export function Layout() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.34, ease: CINEMA_EASE }}
         >
-          <Outlet />
+          <Suspense fallback={<CinemaLoader fullPage />}>
+            <Outlet />
+          </Suspense>
         </motion.div>
 
         <footer className="mx-auto mt-10 flex max-w-[1600px] flex-col gap-1 border-t border-white/[0.05] px-4 pt-5 pb-2 text-[11px] text-zinc-600 sm:flex-row sm:items-center sm:justify-between md:px-10">

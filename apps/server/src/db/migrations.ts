@@ -275,6 +275,65 @@ export function runMigrations(db: CineboxDb): void {
     CREATE INDEX IF NOT EXISTS idx_media_release_date ON media_items(release_date);
     CREATE INDEX IF NOT EXISTS idx_media_tmdb_synced_at ON media_items(tmdb_synced_at);
     CREATE INDEX IF NOT EXISTS idx_media_videos_media_type ON media_videos(media_id, video_type);
+
+    -- Phase 5.8: Awards Showcase (Oscars baseline + Emmys schema slot)
+    CREATE TABLE IF NOT EXISTS award_ceremonies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      ceremony_number INTEGER NOT NULL,
+      ceremony_year INTEGER NOT NULL,
+      ceremony_date TEXT,
+      status TEXT NOT NULL DEFAULT 'finalized',
+      editorial_tagline TEXT,
+      highlights_json TEXT,
+      synced_at TEXT NOT NULL,
+      UNIQUE(award_body, ceremony_year)
+    );
+
+    CREATE TABLE IF NOT EXISTS media_awards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      ceremony_year INTEGER NOT NULL,
+      ceremony_number INTEGER NOT NULL,
+      category_key TEXT NOT NULL,
+      category_name_zh TEXT NOT NULL,
+      category_group TEXT NOT NULL,
+      is_winner INTEGER NOT NULL DEFAULT 0,
+      tmdb_id INTEGER,
+      media_type TEXT NOT NULL DEFAULT 'movie',
+      imdb_id TEXT,
+      film_title_zh TEXT,
+      film_title_en TEXT,
+      person_tmdb_id INTEGER,
+      recipient_name TEXT,
+      character_or_note TEXT,
+      dedupe_key TEXT NOT NULL,
+      source TEXT DEFAULT 'seed',
+      created_at TEXT NOT NULL,
+      UNIQUE(award_body, ceremony_year, category_key, dedupe_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS award_film_notes (
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      ceremony_year INTEGER NOT NULL,
+      tmdb_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL DEFAULT 'movie',
+      citation_zh TEXT,
+      llm_model TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (award_body, ceremony_year, tmdb_id, media_type)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_media_awards_body_year
+      ON media_awards(award_body, ceremony_year DESC, is_winner DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_awards_category
+      ON media_awards(award_body, category_key, ceremony_year DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_awards_tmdb_type
+      ON media_awards(tmdb_id, media_type, award_body);
+    CREATE INDEX IF NOT EXISTS idx_media_awards_person
+      ON media_awards(person_tmdb_id, award_body, ceremony_year ASC);
+    CREATE INDEX IF NOT EXISTS idx_media_items_imdb_id
+      ON media_items(imdb_id) WHERE imdb_id IS NOT NULL;
   `);
 
   // Idempotent backfill of normalized media_vibe_tags from vibe_tags_json

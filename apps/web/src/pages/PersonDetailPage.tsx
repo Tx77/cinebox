@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { ArrowLeft, Calendar, MapPin, RefreshCw, Star, User } from 'lucide-react';
@@ -9,6 +9,7 @@ import { useApp } from '../context/AppContext';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
+import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 
 const ROLE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -82,7 +83,7 @@ export function PersonDetailPage() {
         {heroWork?.backdropUrl && (
           <div className="absolute inset-0">
             <CinemaImage
-              src={resolveMediaUrl(heroWork.backdropUrl)}
+              src={resolveMediaUrl(heroWork.backdropUrl, 1600)}
               alt={person.nameZh || person.nameOriginal}
               blurhash={heroWork.blurhash}
               dominantColor={heroWork.dominantColor}
@@ -174,6 +175,31 @@ export function PersonDetailPage() {
                   </>
                 )}
               </div>
+
+              {/* Phase 5.8: Subtle Oscars career badge linking back to ceremony archive */}
+              {person.awards && person.awards.totalNominations > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {(() => {
+                    const top = person.awards.highlights[0];
+                    const targetHref = top
+                      ? `/discover/awards?view=stage&year=${top.ceremonyYear}${top.tmdbId ? `&film=${top.tmdbId}` : ''}`
+                      : '/discover/awards';
+                    return (
+                      <Link
+                        to={targetHref}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--oscar-gold-bright)] transition hover:bg-[rgba(212,180,117,0.24)]"
+                      >
+                        <OscarLaurelIcon size={13} className="text-[var(--oscar-gold-primary)]" />
+                        <span>
+                          {lang === 'zh'
+                            ? `奥斯卡 ${person.awards.totalWins} 冠 / ${person.awards.totalNominations} 提`
+                            : `Oscars ${person.awards.totalWins}W / ${person.awards.totalNominations}N`}
+                        </span>
+                      </Link>
+                    );
+                  })()}
+                </div>
+              )}
 
               {bio && (
                 <div className="mt-3.5 max-w-2xl">

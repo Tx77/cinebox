@@ -208,4 +208,169 @@ export class AiService {
       clearTimeout(timer);
     }
   }
+
+  /**
+   * Check whether AI is configured and usable for batch editorial curation.
+   */
+  isConfigured(): boolean {
+    const cfg = this.configManager.get().ai;
+    if (!cfg.baseUrl?.trim() || !cfg.model?.trim()) return false;
+    if (cfg.preset === 'ollama') return true;
+    return Boolean(cfg.apiKey?.trim());
+  }
+
+  /**
+   * Generate a concise Chinese editorial tagline for an Oscar ceremony and/or
+   * a dignified citation note for an award-winning film. Stored in award_ceremonies / award_film_notes.
+   */
+  async curateAwardEntry(opts: {
+    awardBody: 'oscars' | 'emmys';
+    ceremonyYear: number;
+    tmdbId?: number;
+    force?: boolean;
+  }): Promise<{ skipped: boolean; reason?: string; text?: string; model?: string }> {
+    const cfg = this.configManager.get().ai;
+    if (!this.isConfigured()) {
+      return { skipped: true, reason: 'AI 未配置（缺少 Base URL / 模型或 API Key）' };
+    }
+    if (!opts.force && !cfg.enabled) {
+      return { skipped: true, reason: 'AI 精修开关未启用' };
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+
+    if (opts.tmdbId) {
+      const existing = this.db
+        .prepare(
+          `SELECT citation_zh FROM award_film_notes
+           WHERE award_body = ? AND ceremony_year = ? AND tmdb_id = ? AND media_type = 'movie'`
+        )
+        .get(opts.awardBody, opts.ceremonyYear, opts.tmdbId) as { citation_zh: string | null } | undefined;
+      if (existing?.citation_zh && !opts.force) {
+        return { skipped: true, reason: '已存在授奖词缓存' };
+      }
+
+      const rows = this.db
+        .prepare(
+          `SELECT ma.ceremony_number, ma.film_title_zh, ma.film_title_en, ma.category_name_zh, ma.is_winner,
+                  m.title_zh, m.title_original, m.overview_zh, m.overview_original
+           FROM media_awards ma
+           LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
+           WHERE ma.award_body = ? AND ma.ceremony_year = ? AND ma.tmdb_id = ? AND ma.media_type = 'movie'`
+        )
+        .all(opts.awardBody, opts.ceremonyYear, opts.tmdbId) as any[];
+      if (rows.length === 0) return { skipped: true, reason: '未找到获奖记录' };
+
+      const wins = rows.filter((r) => r.is_winner === 1).map((r) => r.category_name_zh);
+      const first = rows[0];
+      const title = first.title_zh || first.film_title_zh || first.title_original || first.film_title_en;
+      const synopsis = (first.overview_zh || first.overview_original || '').slice(0, 260);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45000);
+      try {
+        const res = await fetch(normalizeChatUrl(cfg.baseUrl), {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: cfg.model,
+            temperature: 0.4,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  '你是一名电影典藏馆策展编辑，请为奥斯卡获奖影片撰写克制、典雅的中文授奖词（45-95字，零剧透、禁夸张感叹号、禁虚构胶片参数）。严格返回 JSON：{"citation_zh":"..."}',
+              },
+              {
+                role: 'user',
+                content: [
+                  `第 ${first.ceremony_number} 届奥斯卡（${opts.ceremonyYear}）`,
+                  `片名：《${title}》`,
+                  wins.length > 0 ? `获奖：${wins.join('、')}` : `共 ${rows.length} 项提名`,
+                  synopsis ? `参考简介：${synopsis}` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              },
+            ],
+          }),
+        });
+        if (!res.ok) throw new Error(`AI HTTP ${res.status}`);
+        const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+        const raw = body.choices?.[0]?.message?.content;
+        if (!raw) throw new Error('AI 返回内容为空');
+        const parsed = z.object({ citation_zh: z.string().trim().min(12).max(200) }).parse(extractJsonObject(raw));
+        this.db
+          .prepare(
+            `INSERT INTO award_film_notes (award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at)
+             VALUES (?, ?, ?, 'movie', ?, ?, datetime('now'))
+             ON CONFLICT(award_body, ceremony_year, tmdb_id, media_type) DO UPDATE SET
+               citation_zh = excluded.citation_zh,
+               llm_model = excluded.llm_model,
+               updated_at = datetime('now')`
+          )
+          .run(opts.awardBody, opts.ceremonyYear, opts.tmdbId, parsed.citation_zh, cfg.model);
+        return { skipped: false, text: parsed.citation_zh, model: cfg.model };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Ceremony-level editorial tagline
+    const cer = this.db
+      .prepare(
+        `SELECT ceremony_number, editorial_tagline, highlights_json
+         FROM award_ceremonies WHERE award_body = ? AND ceremony_year = ?`
+      )
+      .get(opts.awardBody, opts.ceremonyYear) as
+      | { ceremony_number: number; editorial_tagline: string | null; highlights_json: string | null }
+      | undefined;
+    if (!cer) return { skipped: true, reason: '届次不存在' };
+    if (cer.editorial_tagline && !opts.force) {
+      return { skipped: true, reason: '已存在年度定调' };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
+    try {
+      const res = await fetch(normalizeChatUrl(cfg.baseUrl), {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: cfg.model,
+          temperature: 0.4,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                '你是一名电影典藏馆策展编辑，请为该届奥斯卡写一句年度策展定调标题（12-26字，建筑感、克制、有影史视角）。严格返回 JSON：{"editorial_tagline":"..."}',
+            },
+            {
+              role: 'user',
+              content: `第 ${cer.ceremony_number} 届奥斯卡（${opts.ceremonyYear}），统计切片：${cer.highlights_json || '{}'}`,
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`AI HTTP ${res.status}`);
+      const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+      const raw = body.choices?.[0]?.message?.content;
+      if (!raw) throw new Error('AI 返回内容为空');
+      const parsed = z.object({ editorial_tagline: z.string().trim().min(6).max(60) }).parse(extractJsonObject(raw));
+      this.db
+        .prepare(
+          `UPDATE award_ceremonies SET editorial_tagline = ?, synced_at = datetime('now')
+           WHERE award_body = ? AND ceremony_year = ?`
+        )
+        .run(parsed.editorial_tagline, opts.awardBody, opts.ceremonyYear);
+      return { skipped: false, text: parsed.editorial_tagline, model: cfg.model };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }

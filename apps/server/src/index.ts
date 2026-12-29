@@ -6,8 +6,10 @@ import cron from 'node-cron';
 import { createCineboxApp } from './app.js';
 import { WORKSPACE_ROOT } from './config.js';
 import { enforceMediaCacheCap } from './services/media-cache.js';
+import { hasOscarsSeeded, importOscarsSeed } from './services/awards-seed.js';
+import { isInOscarWindow } from './services/awards-sync.js';
 
-const { app, configManager, tmdb, jobWorker, quota } = createCineboxApp();
+const { app, db, configManager, tmdb, jobWorker, quota, awardsSync } = createCineboxApp();
 const port = configManager.get().port;
 
 if (configManager.readOnly) {
@@ -64,15 +66,51 @@ if (configManager.readOnly) {
     }
   });
 
-  // Start persistent single-concurrency background job queue (AI refine + snowball recommendations + ratings)
+  awardsSync.setOnSyncCompleted(({ added }) => {
+    if (added > 0 && process.env.AUTO_CLOUD_SYNC === 'true') {
+      triggerCloudSync();
+    }
+  });
+
+  // Idempotent 1996-2026 Oscars static baseline seed on first writable boot
+  if (!hasOscarsSeeded(db)) {
+    try {
+      const seedSummary = importOscarsSeed(db);
+      console.log(
+        `[Cinebox] Oscars baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
+      );
+    } catch (err) {
+      console.warn('[Cinebox] Oscars baseline seed skipped:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  // Start persistent single-concurrency background job queue (AI refine + snowball recommendations + ratings + awards)
   jobWorker.start(2000);
 
   // Smart startup catch-up: wait for local proxy readiness with retries at 45s / 3m / 8m.
   // Check DB logs BEFORE probing TMDB so restarts on the same day emit zero API requests.
   let catchupStarted = false;
+  let awardsCatchupDone = false;
   const retryDelaysMs = [45_000, 180_000, 480_000];
   for (const delay of retryDelaysMs) {
     const timer = setTimeout(async () => {
+      // Oscars window / monthly catch-up (checks DB status first -> zero requests when already finalized or synced today)
+      if (!awardsCatchupDone) {
+        const now = new Date();
+        const curYear = now.getFullYear();
+        const shouldCheckOscars =
+          curYear >= 2027 &&
+          (isInOscarWindow(now) || now.getDate() === 1) &&
+          !awardsSync.isCeremonyFinalized(curYear) &&
+          !awardsSync.hasSyncedCeremonyToday(curYear);
+        if (!shouldCheckOscars) {
+          awardsCatchupDone = true;
+        } else {
+          const res = await awardsSync.syncCeremony(curYear).catch(() => null);
+          if (res && res.source !== 'skipped') awardsCatchupDone = true;
+        }
+      }
+
       if (catchupStarted) return;
       const cfg = configManager.get();
       const needSync = !tmdb.hasSyncedToday();
@@ -99,6 +137,21 @@ if (configManager.readOnly) {
     }, delay);
     timer.unref();
   }
+
+  // Oscars annual auto-catchup at 03:20 (staggered before 04:00 library expansion)
+  // Daily during Feb 25 – Mar 31 window; 1st of every other month for late metadata alignment.
+  cron.schedule('20 3 * * *', async () => {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    if (curYear < 2027) return;
+    if (!isInOscarWindow(now) && now.getDate() !== 1) return;
+    if (awardsSync.isCeremonyFinalized(curYear) || awardsSync.hasSyncedCeremonyToday(curYear)) return;
+    try {
+      await awardsSync.syncCeremony(curYear);
+    } catch (err) {
+      console.warn('[Cinebox] Scheduled Oscars sync failed:', err instanceof Error ? err.message : err);
+    }
+  });
 
   // Daily incremental sync + safe expansion + LRU media cache cap at 04:00 local time
   cron.schedule('0 4 * * *', async () => {

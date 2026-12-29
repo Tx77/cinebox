@@ -19,6 +19,8 @@ import type { AiService } from '../services/ai.js';
 import type { JobWorker } from '../services/job-worker.js';
 import type { RatingsService } from '../services/ratings.js';
 import type { QuotaGuard } from '../services/quota.js';
+import type { AwardsSyncService } from '../services/awards-sync.js';
+import { importOscarsSeed } from '../services/awards-seed.js';
 
 const configPatchSchema = z.object({
   tmdbApiKey: z.string().optional(),
@@ -132,7 +134,8 @@ export function createAdminRoutes(
   ai: AiService,
   jobWorker: JobWorker,
   ratings: RatingsService,
-  quota: QuotaGuard
+  quota: QuotaGuard,
+  awardsSync: AwardsSyncService
 ): Hono {
   const app = new Hono();
 
@@ -514,6 +517,37 @@ export function createAdminRoutes(
       qrSvg,
     };
     return c.json(payload);
+  });
+
+  app.post('/admin/awards/seed', (c) => {
+    try {
+      const summary = importOscarsSeed(db);
+      return c.json({ ok: true, ...summary });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  app.post('/admin/awards/sync', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { year?: number; force?: boolean };
+    const year = body.year && Number.isFinite(Number(body.year))
+      ? Number(body.year)
+      : new Date().getFullYear();
+    try {
+      const result = await awardsSync.syncCeremony(year, { force: Boolean(body.force) });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  app.post('/admin/awards/curate', async (c) => {
+    if (!ai.isConfigured()) {
+      return c.json({ ok: false, skipped: true, error: '尚未配置 AI（缺少 Base URL / 模型或 API Key）' }, 400);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as { limit?: number; force?: boolean };
+    const enqueued = jobWorker.enqueueAwardsCurateBatch(body.limit ?? 20, Boolean(body.force));
+    return c.json({ ok: true, enqueued, jobs: jobWorker.getStats() });
   });
 
   return app;

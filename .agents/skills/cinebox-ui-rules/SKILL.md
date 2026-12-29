@@ -12,8 +12,8 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
    - 严禁高饱和霓虹角标堆砌与后台表格感布局。
 
 2. **导航布局与筛选组件红线**
-   - **PC 与移动端统一 4 入口**：PC 端贴顶透明渐变导航栏（滚动后过渡深色毛玻璃）展示 `首页 / 片库 / 影人 / 片单`，**严禁**底部悬浮 Dock；移动端底部 4 Tab 毛玻璃栏（`发现 / 片库 / 影人 / 片单`）。
-   - **下拉与胶囊规范**：严禁原生 `<select>`，统一使用 Radix 封装的 `CinemaSelect`；类型筛选使用无边框暗玻璃胶囊 + 纯白实心 `layoutId` 弹簧滑块；保留 `index.css` 中 `html { scrollbar-gutter: stable; }` 与 `html body[data-scroll-locked]` 清零规则，防止打开下拉/抽屉时页面横向收缩。
+   - **PC 与移动端统一 4 入口**：PC 端贴顶透明渐变导航栏（滚动后过渡深色毛玻璃）展示 `首页 / 片库 / 专题 / 片单`，**严禁**底部悬浮 Dock；移动端底部 4 Tab 毛玻璃栏（`发现 / 片库 / 专题 / 片单`）。
+   - **下拉、胶囊与吸顶容器规范**：严禁原生 `<select>`，统一使用 Radix 封装的 `CinemaSelect`；类型筛选使用无边框暗玻璃胶囊 + 纯白实心 `layoutId` 弹簧滑块；保留 `index.css` 中 `html { scrollbar-gutter: stable; }`、`html, body { overflow-x: clip; }`（禁用 `overflow-x: hidden` 以保障 `position: sticky` 吸顶条正常工作）与 `html body[data-scroll-locked]` 清零规则，防止打开下拉/抽屉时页面横向收缩。全高侧边抽屉须通过 Portal 渲染，移动端底部抽屉复用 `vaul`（`z-[60]` 覆盖底部 4 Tab 栏）。
 
 3. **卡片比例与平台标识梯度**
    - **16:9 横向**：Hero 背景、正在追更、本周上新/精选横滑行、今日考古、预告与花絮缩略图。
@@ -31,3 +31,8 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
    - 长列表卡片避免大面积实时 `backdrop-filter`，仅保留给顶栏、弹窗与抽屉。
    - **不伪造数据**：无评分/无平台/无出品方时隐藏对应徽章；不写死虚假 `4K HDR` 或预告时长。
    - 剪贴板复制必须统一调用 `copyTextSafe()` 以兼容非 HTTPS 局域网 HTTP。
+
+6. **奥斯卡典藏专题专属规范（`/discover/awards`）**
+   - 详见 `docs/design-specs/oscars/oscars-feature-spec.md`。
+   - 仅在该专题内启用低饱和建筑香槟金 Token（`#E8CF9C` / `#D4B475` / `#8E774D`），冷银色 `#9BA7B8` 区分观众缘；严禁高饱和 `#FFD700`、圆点阵或粗黄进度条。
+   - 精密组件严守数据诚实：对焦标尺缺失任一维度仅显示存在一侧的游标（不伪造分数），不展示虚假预告时长或胶片规格；长列表卡片禁用 `backdrop-filter`，仅吸顶光轨、抽屉与 Popover 使用。

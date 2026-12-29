@@ -11,6 +11,9 @@
   },
   "dependencies": {
     "@cinebox/shared": "workspace:*",
+    "@fontsource/noto-sans-sc": "^6.0.1",
+    "@fontsource/outfit": "^6.0.0",
+    "@radix-ui/react-popover": "^1.5.1",
     "@radix-ui/react-select": "^2.1.6",
     "@tanstack/react-query": "^5.69.0",
     "blurhash": "^2.0.5",

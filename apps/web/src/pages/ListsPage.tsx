@@ -286,7 +286,7 @@ export function ListsPage() {
                 <>
                   <div className="mx-auto aspect-[2/3] w-44 overflow-hidden rounded-2xl border border-white/15 shadow-2xl">
                     {picked.posterUrl && (
-                      <img src={resolveMediaUrl(picked.posterUrl) ?? ''} alt={picked.titleOriginal} className="h-full w-full object-cover" />
+                      <img src={resolveMediaUrl(picked.posterUrl, 420) ?? ''} alt={picked.titleOriginal} className="h-full w-full object-cover" />
                     )}
                   </div>
                   <h3 className="mt-4 text-lg font-bold text-white">{getDisplayTitles(picked, lang).primary}</h3>

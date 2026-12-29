@@ -1,0 +1,190 @@
+import { Link } from 'react-router-dom';
+import { User } from 'lucide-react';
+import type { AwardPersonArc } from '@cinebox/shared';
+import { resolveMediaUrl } from '../../lib/api';
+import { CinemaImage } from '../CinemaImage';
+
+interface PersonAwardArcChartProps {
+  arcs: AwardPersonArc[];
+  activeYear: number;
+  lang: 'zh' | 'en';
+  variant?: 'card' | 'editorial';
+  onJumpToCeremonyFilm: (year: number, tmdbId: number | null) => void;
+}
+
+/**
+ * Champagne-gold 30-year Oscar career trajectory arc (Phase 2 Step 5, ref 04 right card).
+ * Connects a creator's nominations/wins across ceremonies with span annotations and click jumps.
+ */
+export function PersonAwardArcChart({
+  arcs,
+  activeYear,
+  lang,
+  variant = 'card',
+  onJumpToCeremonyFilm,
+}: PersonAwardArcChartProps) {
+  if (arcs.length === 0) return null;
+
+  const isEditorial = variant === 'editorial';
+
+  return (
+    <div className={isEditorial ? 'divide-y divide-white/[0.07]' : 'space-y-3'}>
+      {arcs.slice(0, 3).map((arc) => {
+        const displayNodes = arc.nodes.slice(-6);
+        const count = displayNodes.length;
+        // Build clean SVG parabola connecting first to last node
+        const xs = displayNodes.map((_, i) => (count === 1 ? 140 : 28 + (i / (count - 1)) * 224));
+        const pathD =
+          count >= 2
+            ? `M ${xs[0]} 44 Q 140 6 ${xs[count - 1]} 44`
+            : `M 28 44 L 252 44`;
+
+        return (
+          <div
+            key={arc.personTmdbId}
+            className={
+              isEditorial
+                ? 'py-5 first:pt-1 last:pb-0'
+                : 'rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4'
+            }
+          >
+            <div className="flex items-center gap-3">
+              <div className="aspect-[3/4] w-11 shrink-0 overflow-hidden rounded-lg border border-white/12 bg-zinc-900">
+                {arc.profileUrl ? (
+                  <CinemaImage
+                    src={resolveMediaUrl(arc.profileUrl)}
+                    alt={arc.name}
+                    className="h-full w-full"
+                    imgClassName="object-cover object-top"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                    <User className="h-4 w-4" />
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {arc.personId ? (
+                    <Link
+                      to={`/people/${arc.personId}`}
+                      className="truncate text-sm xl:text-[15px] font-semibold text-white transition hover:text-[var(--oscar-gold-bright)]"
+                    >
+                      {arc.name}
+                    </Link>
+                  ) : (
+                    <span className="truncate text-sm xl:text-[15px] font-semibold text-white">{arc.name}</span>
+                  )}
+                  {arc.spanYears > 0 && (
+                    <span className="rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--oscar-gold-bright)]">
+                      {lang === 'zh' ? `跨度 ${arc.spanYears} 年` : `${arc.spanYears}yr span`}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-xs tabular-nums text-zinc-400">
+                  {lang === 'zh'
+                    ? `${arc.totalWins} 次获奖 / ${arc.totalNominations} 次提名（${arc.firstYear}–${arc.latestYear}）`
+                    : `${arc.totalWins} wins / ${arc.totalNominations} noms (${arc.firstYear}–${arc.latestYear})`}
+                </div>
+              </div>
+            </div>
+
+            {/* Minimal champagne arc curve */}
+            <div className="mt-3 overflow-hidden">
+              <svg viewBox="0 0 280 64" className="h-16 w-full">
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="rgba(212,180,117,0.38)"
+                  strokeWidth="1.25"
+                  strokeDasharray="3 3"
+                />
+                {displayNodes.map((node, i) => {
+                  const x = xs[i];
+                  const t = count === 1 ? 0.5 : i / (count - 1);
+                  // Point along quadratic bezier M (xs[0],44) Q (140,6) (xs[last],44)
+                  const x0 = xs[0];
+                  const x2 = xs[count - 1];
+                  const cx = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * 140 + t * t * x2;
+                  const cy = (1 - t) * (1 - t) * 44 + 2 * (1 - t) * t * 6 + t * t * 44;
+                  const isCurrent = node.ceremonyYear === activeYear;
+                  return (
+                    <g
+                      key={`${node.ceremonyYear}-${node.categoryKey}-${i}`}
+                      className="cursor-pointer"
+                      onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId)}
+                    >
+                      {isCurrent && (
+                        <circle cx={cx} cy={cy} r={8} fill="rgba(232,207,156,0.18)" />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={node.isWinner ? 4.2 : 3.4}
+                        fill={node.isWinner ? 'var(--oscar-gold-bright)' : '#0E1015'}
+                        stroke={node.isWinner ? 'var(--oscar-gold-bright)' : 'var(--oscar-gold-muted)'}
+                        strokeWidth={1.4}
+                      />
+                    </g>
+                  );
+                })}
+                {/* Baseline year anchors */}
+                <text x={xs[0]} y={61} textAnchor="middle" fill="#a1a1aa" fontSize="10">
+                  {displayNodes[0].ceremonyYear}
+                </text>
+                {count >= 2 && (
+                  <text x={xs[count - 1]} y={61} textAnchor="middle" fill="#E8CF9C" fontSize="10">
+                    {displayNodes[count - 1].ceremonyYear}
+                  </text>
+                )}
+              </svg>
+            </div>
+
+            {/* Interactive timeline pills (wrapped cleanly — zero right-edge clipping) */}
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {displayNodes.map((node, i) => {
+                const isCurrent = node.ceremonyYear === activeYear;
+                const sameYearDup =
+                  displayNodes.filter((n) => n.ceremonyYear === node.ceremonyYear).length > 1;
+                const subLabel = sameYearDup
+                  ? lang === 'zh'
+                    ? node.categoryNameZh
+                    : node.categoryNameEn
+                  : node.filmTitleZh || node.filmTitleEn || node.categoryNameZh;
+                return (
+                  <button
+                    key={`${node.ceremonyYear}-${node.categoryKey}-pill-${i}`}
+                    type="button"
+                    onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId)}
+                    className={`rounded-lg border px-2 py-1 text-left transition ${
+                      isCurrent
+                        ? 'border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)]'
+                        : 'border-white/[0.06] bg-white/[0.02] hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs tabular-nums">
+                      <span
+                        className={
+                          node.isWinner ? 'font-semibold text-[var(--oscar-gold-bright)]' : 'text-zinc-300'
+                        }
+                      >
+                        {node.ceremonyYear}
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        {node.isWinner ? 'WON' : 'NOM'}
+                      </span>
+                    </div>
+                    <div className="max-w-[140px] truncate text-[11px] text-zinc-400">
+                      {subLabel}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

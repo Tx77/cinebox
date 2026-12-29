@@ -1,6 +1,12 @@
 import type {
   AppConfigPublic,
   AppConfigUpdate,
+  AwardBody,
+  AwardCeremonyDetail,
+  AwardCeremonySummary,
+  AwardChronicleResponse,
+  AwardCuratedTagKey,
+  AwardFilmDossier,
   BackupPayload,
   CatalogQuery,
   CatalogResponse,
@@ -295,4 +301,39 @@ export const api = {
   seedDemo: () => apiFetch<{ ok: boolean; count: number }>('/api/admin/seed-demo', { method: 'POST' }),
   clearDemo: () => apiFetch<{ ok: boolean; removed: number }>('/api/admin/clear-demo', { method: 'POST' }),
   getLanInfo: () => apiFetch<LanInfoPayload>('/api/admin/lan-info'),
+
+  // Phase 5.8: Awards Archive
+  getAwardCeremonies: (body: AwardBody = 'oscars') =>
+    apiFetch<{ awardBody: AwardBody; ceremonies: AwardCeremonySummary[] }>(
+      `/api/awards/ceremonies${toQueryString({ body })}`
+    ),
+  getAwardCeremony: (year: number, body: AwardBody = 'oscars') =>
+    apiFetch<AwardCeremonyDetail>(`/api/awards/ceremonies/${year}${toQueryString({ body })}`),
+  getAwardFilmDossier: (tmdbId: number, year?: number, body: AwardBody = 'oscars') =>
+    apiFetch<AwardFilmDossier>(
+      `/api/awards/films/${tmdbId}${toQueryString({ body, year })}`
+    ),
+  getAwardChronicle: (params: {
+    body?: AwardBody;
+    category?: string;
+    decade?: string | null;
+    tag?: AwardCuratedTagKey | null;
+  }) =>
+    apiFetch<AwardChronicleResponse>(
+      `/api/awards/chronicle${toQueryString({
+        body: params.body ?? 'oscars',
+        category: params.category ?? 'all',
+        decade: params.decade ?? undefined,
+        tag: params.tag ?? undefined,
+      })}`
+    ),
+  seedAwards: () =>
+    apiFetch<{ ok: boolean; ceremoniesUpserted: number; awardsInserted: number }>('/api/admin/awards/seed', {
+      method: 'POST',
+    }),
+  syncAwardsCeremony: (year?: number, force = false) =>
+    apiFetch<{ ok: boolean; message: string; status: string }>('/api/admin/awards/sync', {
+      method: 'POST',
+      body: JSON.stringify({ year, force }),
+    }),
 };

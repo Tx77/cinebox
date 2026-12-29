@@ -1,3 +1,5 @@
+import type { AwardBody, AwardCategoryGroup, AwardCuratedTagKey } from './taxonomy.js';
+
 export type MediaType = 'movie' | 'tv';
 export type UserStatus = 'watching' | 'watchlist' | 'watched' | 'skipped';
 export type CopyFormat = 'original_year' | 'zh' | 'imdb_id';
@@ -121,6 +123,7 @@ export interface MediaDetail extends MediaCard {
   similar: MediaCard[];
   seasons: TvSeasonSummary[];
   collectionIds: number[];
+  awards?: MediaAwardBadge[];
 }
 
 export type HomeHeroSlotKey =
@@ -290,6 +293,7 @@ export interface PersonDetail {
     watchlistWorks: number;
   };
   works: (MediaCard & { roles: string[]; characterName: string | null })[];
+  awards?: PersonAwardSummary | null;
 }
 
 export interface SearchResponse {
@@ -578,4 +582,234 @@ export interface DiscoverPayload {
     totalStudios: number;
     totalDirectors: number;
   };
+}
+
+// ============================================================================
+// Phase 5.8: Awards Showcase DTOs (Oscars baseline + Emmys schema slot)
+// ============================================================================
+
+export type AwardCeremonyStatus = 'upcoming' | 'partial' | 'finalized';
+
+export interface AwardHighlights {
+  biggestWinner: {
+    tmdbId: number | null;
+    titleZh: string | null;
+    titleEn: string | null;
+    wins: number;
+    nominations: number;
+  } | null;
+  biggestSnub: {
+    tmdbId: number | null;
+    titleZh: string | null;
+    titleEn: string | null;
+    wins: number;
+    nominations: number;
+  } | null;
+  topStudios: string[];
+  curatedTags?: AwardCuratedTagKey[];
+}
+
+export interface AwardCeremonySummary {
+  awardBody: AwardBody;
+  ceremonyNumber: number;
+  ceremonyYear: number;
+  ceremonyDate: string | null;
+  status: AwardCeremonyStatus;
+  editorialTagline: string | null;
+  highlights: AwardHighlights | null;
+  bestPicture: {
+    tmdbId: number | null;
+    mediaId: number | null;
+    titleZh: string | null;
+    titleEn: string | null;
+    posterUrl: string | null;
+    backdropUrl: string | null;
+    blurhash: string | null;
+    dominantColor: string | null;
+    directorName: string | null;
+    ratings: RatingsBundle | null;
+  } | null;
+  wonFilmsCount: number;
+  totalNominations: number;
+  inLibraryCount: number;
+}
+
+export interface AwardNominationItem {
+  id: number;
+  categoryKey: string;
+  categoryNameZh: string;
+  categoryNameEn: string;
+  categoryGroup: AwardCategoryGroup;
+  isWinner: boolean;
+  recipientName: string | null;
+  personTmdbId: number | null;
+  personId: number | null;
+  personProfileUrl: string | null;
+  characterOrNote: string | null;
+}
+
+export interface AwardFilmQueueItem {
+  tmdbId: number | null;
+  mediaId: number | null;
+  mediaType: MediaType;
+  imdbId: string | null;
+  titleZh: string | null;
+  titleOriginal: string;
+  releaseYear: number | null;
+  runtimeMinutes: number | null;
+  originCountry: string | null;
+  originalLanguage: string | null;
+  directorName: string | null;
+  studios: string[];
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  primaryTrailerKey: string | null;
+  ratings: RatingsBundle | null;
+  userState: UserStateInfo | null;
+  winsCount: number;
+  nominationsCount: number;
+  isBestPictureWinner: boolean;
+  citationZh: string | null;
+  /** Ordered list of category results (winners first) for PrecisionLightSlits */
+  slits: {
+    categoryKey: string;
+    categoryNameZh: string;
+    categoryNameEn: string;
+    isWinner: boolean;
+    recipientName: string | null;
+  }[];
+  wonCategories: string[];
+  curatedTags: AwardCuratedTagKey[];
+}
+
+export interface AwardHonorCard {
+  categoryKey: string;
+  categoryNameZh: string;
+  categoryNameEn: string;
+  categoryGroup: AwardCategoryGroup;
+  tmdbId: number | null;
+  mediaId: number | null;
+  filmTitleZh: string | null;
+  filmTitleEn: string | null;
+  filmBackdropUrl: string | null;
+  filmBlurhash: string | null;
+  filmDominantColor: string | null;
+  recipientName: string | null;
+  personTmdbId: number | null;
+  personId: number | null;
+  personProfileUrl: string | null;
+  characterOrNote: string | null;
+}
+
+export interface AwardCeremonyDetail {
+  ceremony: AwardCeremonySummary;
+  winningFilms: AwardFilmQueueItem[];
+  actingDirectingWinners: AwardHonorCard[];
+  featureWinners: AwardHonorCard[];
+  craftWinners: AwardHonorCard[];
+  bestPictureNominees: AwardFilmQueueItem[];
+}
+
+export interface AwardPersonArcNode {
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  categoryKey: string;
+  categoryNameZh: string;
+  categoryNameEn: string;
+  isWinner: boolean;
+  tmdbId: number | null;
+  mediaId: number | null;
+  filmTitleZh: string | null;
+  filmTitleEn: string | null;
+}
+
+export interface AwardPersonArc {
+  personTmdbId: number;
+  personId: number | null;
+  name: string;
+  profileUrl: string | null;
+  totalWins: number;
+  totalNominations: number;
+  spanYears: number;
+  firstYear: number;
+  latestYear: number;
+  nodes: AwardPersonArcNode[];
+}
+
+export interface AwardFilmDossier {
+  awardBody: AwardBody;
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  ceremonyDate: string | null;
+  film: AwardFilmQueueItem;
+  nominations: AwardNominationItem[];
+  personArcs: AwardPersonArc[];
+  stills: {
+    backdropUrl: string | null;
+    blurhash: string | null;
+    dominantColor: string | null;
+    videos: MediaVideo[];
+  };
+  otherYears: { ceremonyYear: number; ceremonyNumber: number; winsCount: number; nominationsCount: number }[];
+}
+
+export interface AwardChronicleItem {
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  categoryKey: string;
+  categoryNameZh: string;
+  categoryNameEn: string;
+  tmdbId: number | null;
+  mediaId: number | null;
+  titleZh: string | null;
+  titleOriginal: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  recipientName: string | null;
+  winsCount: number;
+  nominationsCount: number;
+  isWatched: boolean;
+  userStatus: UserStatus | null;
+  curatedTags: AwardCuratedTagKey[];
+}
+
+export interface AwardChronicleResponse {
+  awardBody: AwardBody;
+  category: string;
+  decade: string | null;
+  tag: AwardCuratedTagKey | null;
+  items: AwardChronicleItem[];
+  watchedCount: number;
+  totalCount: number;
+}
+
+export interface MediaAwardBadge {
+  awardBody: AwardBody;
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  tmdbId: number | null;
+  winsCount: number;
+  nominationsCount: number;
+  isBestPictureWinner: boolean;
+  topCategoriesZh: string[];
+}
+
+export interface PersonAwardSummary {
+  awardBody: AwardBody;
+  totalWins: number;
+  totalNominations: number;
+  highlights: {
+    ceremonyYear: number;
+    ceremonyNumber: number;
+    categoryNameZh: string;
+    categoryNameEn: string;
+    isWinner: boolean;
+    tmdbId: number | null;
+    filmTitleZh: string | null;
+    filmTitleEn: string | null;
+  }[];
 }

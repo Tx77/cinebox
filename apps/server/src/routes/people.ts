@@ -4,6 +4,7 @@ import type { CineboxDb } from '../db/index.js';
 import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
 import type { ConfigManager } from '../config.js';
+import { getPersonAwardSummary } from './awards.js';
 
 export function createPeopleRoutes(
   db: CineboxDb,
@@ -112,6 +113,7 @@ export function createPeopleRoutes(
         watchlistWorks: works.filter((w) => w.userState?.status === 'watchlist').length,
       },
       works,
+      awards: getPersonAwardSummary(db, p.tmdb_person_id),
     };
 
     return c.json(detail);

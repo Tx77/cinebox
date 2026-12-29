@@ -14,7 +14,7 @@
   - `apps/web/`：**React 19 + Vite 6 + Tailwind CSS v4 + React Router v7 + TanStack Query v5 + `@radix-ui/react-select` + `motion/react` + `vaul` + `embla-carousel-react` + `blurhash` + `lucide-react`**。
   - `data/`：唯一持久化目录（`cinebox.db`、`config.json`、`media/`），已被 `.gitignore` 忽略（仅保留 `.gitkeep`）。
   - `cinebox-design-refs/`：已确认的设计参考图 `01~04.jpg` 与 `README.md`。
-  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`LOCAL_GUIDE.md`、`CURATED_IDEAS.md`、`SECURITY_AND_COMPLIANCE_PLAN.md`、`ROADMAP.md`。
+  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`LOCAL_GUIDE.md`、`CURATED_IDEAS.md`、`SECURITY_AND_COMPLIANCE_PLAN.md`、`ROADMAP.md`、`design-specs/oscars/`（奥斯卡 30 年典藏专题规范、参考图与 SVG 资产）。
   - `.agents/skills/`：项目级技能（`cinebox-ui-rules`、`cinebox-dev`）。
 
 ## 3. 常用命令（Windows PowerShell 5.1）
@@ -40,10 +40,10 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 5. **Tailwind v4 / Radix 避坑红线**：
    - Tailwind v4 编译产物中 `.relative` 可能排在 `.absolute` 后；封装容器（如 `CinemaImage`）若外部已传 `absolute` 或 `fixed`，严禁再拼 `relative`；
    - Tailwind v4 将 `scale-*` / `translate-*` 编译为独立 CSS 属性（非 `transform`），因此卡片与图片过渡必须使用 `.cinema-card-motion` / `.cinema-img-motion` 或显式包含 `scale,translate` 的 `transition-[...]`，避免 `transition-[transform,...]` 导致缩放生硬；
-   - `index.css` 必须保留 `html { scrollbar-gutter: stable; }` 与 `html body[data-scroll-locked]` 高优先级清零规则，防止 `@radix-ui/react-select` / `vaul` 打开时触发页面横向收缩。
+   - `index.css` 必须保留 `html { scrollbar-gutter: stable; }`、`html, body { overflow-x: clip; }`（**禁用 `overflow-x: hidden`**，否则会破坏 `position: sticky` 吸顶光轨）与 `html body[data-scroll-locked]` 高优先级清零规则，防止 `@radix-ui/react-select` / `vaul` 打开时触发页面横向收缩；全屏/侧边抽屉须经 Portal 挂载，避免被路由容器的 `transform` 劫持 `fixed` 定位。
 6. **视觉与信息架构红线**（详见 `.agents/skills/cinebox-ui-rules/SKILL.md`）：
    - 主背景 `#0B0C10`，纯白主按钮，克制边缘微光，无高饱和花哨角标。
-   - **PC 与移动端统一 4 入口导航**：PC 贴顶透明渐变导航栏（滚动后深色毛玻璃）展示 `首页 / 片库 / 影人 / 片单`，**严禁底部悬浮 Dock**；`/movies`、`/tv` 重定向至 `/catalog?type=movie|tv`。
+   - **PC 与移动端统一 4 入口导航**：PC 贴顶透明渐变导航栏（滚动后深色毛玻璃）展示 `首页 / 片库 / 专题 / 片单`，**严禁底部悬浮 Dock**；`/movies`、`/tv` 重定向至 `/catalog?type=movie|tv`，`/people` 重定向至 `/discover?focus=masters`。
    - **首页「全部 →」统一走专题筛选**：`trending`、`top_rated`、`archaeology` 分别跳转 `/catalog?section=...`，在追跳转 `/lists?tab=watching`。
    - **严禁原生 `<select>` 与纯文字表格索引视图**：下拉一律复用 `CinemaSelect`（Radix），类型筛选使用无边框暗玻璃胶囊 + 纯白弹簧滑块。
    - **平台归属三层梯度**：详情页同时分栏展示「`出品方` / `出品 / 首播` + 可点击 `流媒体`」；首页 16:9 卡使用克制小标签；2:3 海报墙仅左上角低对比流媒体微标（筛选某平台时优先显示命中平台）；`max` 统一写全称 **`HBO Max`**。
@@ -53,4 +53,5 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 
 ## 5. 当前进度
 - **Phase 1 ~ Phase 5.5 已完成并上线**（全栈骨架与 SQLite 覆盖索引加固、AI 文案精修与持久化 `jobs` 优先级队列、Web PWA 与 PC 一键桌面启动、OMDb/MDBList 多源评分与全局配额防封、公网只读展示 `READ_ONLY_MODE`、第三 Tab「专题」策展中心 `/discover`、首页「今日放映大厅」升级与全站无框丝滑动效/`CinemaLoader` 打磨、正式域名 `https://cinebox.neoqiqi.com` Caddy 自动 HTTPS 上线，且 `scripts/cinebox-desktop.ps1` 默认开启 `AUTO_CLOUD_SYNC=true` 扩库后自动推云）。
+- **Phase 5.8（已完成）**：奥斯卡 30 年典藏专题（`/discover/awards`），包含 1996–2026（第 68–98 届，3,103 条去重记录）静态底库与幂等导入、每年 3 月自动追新（Wikidata SPARQL + Wikipedia/OpenAI 兜底 + `awards_media_sync` 独立队列）、香槟金暗夜光学精密组件、专属档案抽屉、影人 30 年冲奥轨迹弧线、策展标签筛选与详情/影人页月桂微标反向联动；已完成上线前性能优化（奥斯卡 `Outfit` + 裁剪版 `Noto Sans SC` 仅保留简体分片随路由懒加载、6 个二级页面 `React.lazy` 分包、Hono `compress()` gzip 响应与 SPA HTML `no-cache`、`resolveMediaUrl` 尺寸档位补全）；详见 `docs/design-specs/oscars/oscars-feature-spec.md`。
 - **Phase 6（规划中）**：公网安全防护、Caddy 日志统计告警与法律合规加固，详见 `docs/SECURITY_AND_COMPLIANCE_PLAN.md` 与 `docs/ROADMAP.md`。

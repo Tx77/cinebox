@@ -180,3 +180,233 @@ export function getGenreLabel(key: string, lang: 'zh' | 'en'): string {
   if (!def) return key;
   return lang === 'zh' ? def.labelZh : def.labelEn;
 }
+
+export type AwardBody = 'oscars' | 'emmys';
+export type AwardCategoryGroup = 'top' | 'acting_directing' | 'feature' | 'craft';
+export type AwardCuratedTagKey = 'sweep' | 'biggest_snub' | 'indie_miracle' | 'non_english';
+
+export interface AwardCategoryDef {
+  key: string;
+  nameZh: string;
+  nameEn: string;
+  group: AwardCategoryGroup;
+  order: number;
+  isPortraitSlot?: boolean;
+  isChronicleFilter?: boolean;
+  wikidataQids: string[];
+}
+
+export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
+  {
+    key: 'best_picture',
+    nameZh: '最佳影片',
+    nameEn: 'Best Picture',
+    group: 'top',
+    order: 1,
+    isChronicleFilter: true,
+    wikidataQids: ['Q102427'],
+  },
+  {
+    key: 'best_director',
+    nameZh: '最佳导演',
+    nameEn: 'Best Director',
+    group: 'acting_directing',
+    order: 2,
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    wikidataQids: ['Q103360'],
+  },
+  {
+    key: 'best_actor',
+    nameZh: '最佳男主角',
+    nameEn: 'Best Actor',
+    group: 'acting_directing',
+    order: 3,
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    wikidataQids: ['Q103916'],
+  },
+  {
+    key: 'best_actress',
+    nameZh: '最佳女主角',
+    nameEn: 'Best Actress',
+    group: 'acting_directing',
+    order: 4,
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    wikidataQids: ['Q103618'],
+  },
+  {
+    key: 'best_supporting_actor',
+    nameZh: '最佳男配角',
+    nameEn: 'Best Supporting Actor',
+    group: 'acting_directing',
+    order: 5,
+    isPortraitSlot: true,
+    wikidataQids: ['Q106291'],
+  },
+  {
+    key: 'best_supporting_actress',
+    nameZh: '最佳女配角',
+    nameEn: 'Best Supporting Actress',
+    group: 'acting_directing',
+    order: 6,
+    isPortraitSlot: true,
+    wikidataQids: ['Q106301'],
+  },
+  {
+    key: 'best_animated_feature',
+    nameZh: '最佳动画长片',
+    nameEn: 'Best Animated Feature',
+    group: 'feature',
+    order: 7,
+    isChronicleFilter: true,
+    wikidataQids: ['Q106800'],
+  },
+  {
+    key: 'best_international_feature',
+    nameZh: '最佳国际影片',
+    nameEn: 'Best International Feature',
+    group: 'feature',
+    order: 8,
+    isChronicleFilter: true,
+    wikidataQids: ['Q105304'],
+  },
+  {
+    key: 'best_documentary_feature',
+    nameZh: '最佳纪录长片',
+    nameEn: 'Best Documentary Feature',
+    group: 'feature',
+    order: 9,
+    wikidataQids: ['Q111332'],
+  },
+  {
+    key: 'best_original_screenplay',
+    nameZh: '最佳原创剧本',
+    nameEn: 'Best Original Screenplay',
+    group: 'craft',
+    order: 10,
+    wikidataQids: ['Q41417'],
+  },
+  {
+    key: 'best_adapted_screenplay',
+    nameZh: '最佳改编剧本',
+    nameEn: 'Best Adapted Screenplay',
+    group: 'craft',
+    order: 11,
+    wikidataQids: ['Q107258'],
+  },
+  {
+    key: 'best_cinematography',
+    nameZh: '最佳摄影',
+    nameEn: 'Best Cinematography',
+    group: 'craft',
+    order: 12,
+    isChronicleFilter: true,
+    wikidataQids: ['Q131520'],
+  },
+  {
+    key: 'best_film_editing',
+    nameZh: '最佳剪辑',
+    nameEn: 'Best Film Editing',
+    group: 'craft',
+    order: 13,
+    wikidataQids: ['Q281939'],
+  },
+  {
+    key: 'best_original_score',
+    nameZh: '最佳原创配乐',
+    nameEn: 'Best Original Score',
+    group: 'craft',
+    order: 14,
+    wikidataQids: ['Q488651', 'Q22235329', 'Q22235305'],
+  },
+  {
+    key: 'best_original_song',
+    nameZh: '最佳原创歌曲',
+    nameEn: 'Best Original Song',
+    group: 'craft',
+    order: 15,
+    wikidataQids: ['Q112243'],
+  },
+  {
+    key: 'best_production_design',
+    nameZh: '最佳艺术指导',
+    nameEn: 'Best Production Design',
+    group: 'craft',
+    order: 16,
+    wikidataQids: ['Q277751'],
+  },
+  {
+    key: 'best_costume_design',
+    nameZh: '最佳服装设计',
+    nameEn: 'Best Costume Design',
+    group: 'craft',
+    order: 17,
+    wikidataQids: ['Q277536'],
+  },
+  {
+    key: 'best_makeup_hairstyling',
+    nameZh: '最佳化妆与发型',
+    nameEn: 'Best Makeup and Hairstyling',
+    group: 'craft',
+    order: 18,
+    wikidataQids: ['Q487136'],
+  },
+  {
+    key: 'best_sound',
+    nameZh: '最佳音效',
+    nameEn: 'Best Sound',
+    group: 'craft',
+    order: 19,
+    wikidataQids: ['Q830079', 'Q488645'],
+  },
+  {
+    key: 'best_visual_effects',
+    nameZh: '最佳视觉效果',
+    nameEn: 'Best Visual Effects',
+    group: 'craft',
+    order: 20,
+    wikidataQids: ['Q393686'],
+  },
+  {
+    key: 'best_casting',
+    nameZh: '最佳选角',
+    nameEn: 'Best Casting',
+    group: 'craft',
+    order: 21,
+    wikidataQids: ['Q137423654'],
+  },
+];
+
+export const OSCAR_CATEGORY_MAP = new Map(OSCAR_CATEGORIES.map((c) => [c.key, c]));
+export const OSCAR_WIKIDATA_QID_MAP = new Map<string, AwardCategoryDef>();
+for (const cat of OSCAR_CATEGORIES) {
+  for (const qid of cat.wikidataQids) {
+    OSCAR_WIKIDATA_QID_MAP.set(qid, cat);
+  }
+}
+export const OSCAR_PORTRAIT_CATEGORIES = OSCAR_CATEGORIES.filter((c) => c.isPortraitSlot);
+export const OSCAR_CHRONICLE_CATEGORIES = OSCAR_CATEGORIES.filter((c) => c.isChronicleFilter);
+
+export const AWARD_CURATED_TAGS: {
+  key: AwardCuratedTagKey;
+  labelZh: string;
+  labelEn: string;
+}[] = [
+  { key: 'sweep', labelZh: '横扫局 ≥5奖', labelEn: 'Sweep (5+)' },
+  { key: 'biggest_snub', labelZh: '最大陪跑', labelEn: 'Biggest Snub' },
+  { key: 'indie_miracle', labelZh: '独立厂牌奇迹', labelEn: 'Indie Miracle' },
+  { key: 'non_english', labelZh: '非英语破局', labelEn: 'Non-English' },
+];
+
+export function formatCeremonyOrdinal(num: number): string {
+  const mod100 = num % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+  switch (num % 10) {
+    case 1: return `${num}st`;
+    case 2: return `${num}nd`;
+    case 3: return `${num}rd`;
+    default: return `${num}th`;
+  }
+}

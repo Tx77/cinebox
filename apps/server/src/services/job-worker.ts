@@ -6,7 +6,14 @@ import type { TmdbService } from './tmdb.js';
 import type { RatingsService } from './ratings.js';
 import { QuotaLimitError, type QuotaGuard } from './quota.js';
 
-export type JobType = 'ai_refine' | 'snowball_recommend' | 'ratings_fetch';
+export type JobType =
+  | 'ai_refine'
+  | 'snowball_recommend'
+  | 'ratings_fetch'
+  | 'awards_media_sync'
+  | 'awards_ai_curate';
+
+const AWARDS_TMDB_QUOTA_RESERVE = 80;
 
 interface JobRow {
   id: number;
@@ -112,6 +119,51 @@ export class JobWorker {
     return added;
   }
 
+  enqueueAwardsCurateBatch(limit = 20, includeExisting = false): number {
+    if (!this.ai.isConfigured()) return 0;
+    const safeLimit = Math.max(1, Math.min(100, Math.round(limit)));
+    let added = 0;
+
+    // 1. Ceremony editorial taglines first
+    const cerSql = includeExisting
+      ? `SELECT ceremony_year FROM award_ceremonies WHERE award_body = 'oscars' ORDER BY ceremony_year DESC LIMIT ?`
+      : `SELECT ceremony_year FROM award_ceremonies WHERE award_body = 'oscars' AND (editorial_tagline IS NULL OR TRIM(editorial_tagline) = '') ORDER BY ceremony_year DESC LIMIT ?`;
+    const cerRows = this.db.prepare(cerSql).all(safeLimit) as { ceremony_year: number }[];
+    for (const r of cerRows) {
+      if (this.enqueue('awards_ai_curate', { awardBody: 'oscars', ceremonyYear: r.ceremony_year, force: includeExisting }, 25)) {
+        added++;
+      }
+    }
+
+    // 2. Best Picture & multi-award winners' citations
+    const filmSql = includeExisting
+      ? `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id
+         FROM media_awards ma
+         WHERE ma.award_body = 'oscars' AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
+         ORDER BY ma.ceremony_year DESC LIMIT ?`
+      : `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id
+         FROM media_awards ma
+         LEFT JOIN award_film_notes n
+           ON n.award_body = ma.award_body AND n.ceremony_year = ma.ceremony_year AND n.tmdb_id = ma.tmdb_id AND n.media_type = 'movie'
+         WHERE ma.award_body = 'oscars' AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
+           AND (n.citation_zh IS NULL OR TRIM(n.citation_zh) = '')
+         ORDER BY ma.ceremony_year DESC LIMIT ?`;
+    const filmRows = this.db.prepare(filmSql).all(safeLimit) as { ceremony_year: number; tmdb_id: number }[];
+    for (const f of filmRows) {
+      if (
+        this.enqueue(
+          'awards_ai_curate',
+          { awardBody: 'oscars', ceremonyYear: f.ceremony_year, tmdbId: f.tmdb_id, force: includeExisting },
+          26
+        )
+      ) {
+        added++;
+      }
+    }
+
+    return added;
+  }
+
   getStats(): JobQueueStats {
     const rows = this.db
       .prepare(`SELECT status, COUNT(*) AS cnt FROM jobs GROUP BY status`)
@@ -135,6 +187,13 @@ export class JobWorker {
     }
     if (this.ratings.getCandidateProviders().length === 0) {
       blockedTypes.push('ratings_fetch');
+    }
+    // Protect TMDB reserve quota (>= 80 remaining) for awards_media_sync; does NOT deduct snowball_items
+    if (!this.configManager.get().tmdbApiKey || this.quota.getSnapshot('tmdb').remaining < AWARDS_TMDB_QUOTA_RESERVE) {
+      blockedTypes.push('awards_media_sync');
+    }
+    if (!this.ai.isConfigured()) {
+      blockedTypes.push('awards_ai_curate');
     }
 
     let next: JobRow | undefined;
@@ -181,6 +240,25 @@ export class JobWorker {
         await this.handleSnowball(Number(payload.mediaId));
       } else if (next.job_type === 'ratings_fetch') {
         await this.ratings.fetchRatingsForMedia(Number(payload.mediaId), {
+          force: Boolean(payload.force),
+        });
+      } else if (next.job_type === 'awards_media_sync') {
+        const tmdbId = Number(payload.tmdbId);
+        const mediaType: MediaType = payload.mediaType === 'tv' ? 'tv' : 'movie';
+        if (Number.isFinite(tmdbId) && this.quota.getSnapshot('tmdb').remaining >= AWARDS_TMDB_QUOTA_RESERVE) {
+          const newId = await this.tmdb.syncMediaDetail(tmdbId, mediaType, 'oscars', { cacheImages: false });
+          if (this.configManager.get().ai.enabled) {
+            this.enqueue('ai_refine', { mediaId: newId }, 20);
+          }
+          if (this.configManager.get().ratings.enabled && this.ratings.hasAnyConfiguredKey()) {
+            this.enqueue('ratings_fetch', { mediaId: newId }, 30);
+          }
+        }
+      } else if (next.job_type === 'awards_ai_curate') {
+        await this.ai.curateAwardEntry({
+          awardBody: payload.awardBody === 'emmys' ? 'emmys' : 'oscars',
+          ceremonyYear: Number(payload.ceremonyYear),
+          tmdbId: payload.tmdbId ? Number(payload.tmdbId) : undefined,
           force: Boolean(payload.force),
         });
       }

@@ -6,6 +6,16 @@
   --bg-elevated: #1A1D26;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-glow: rgba(255, 255, 255, 0.24);
+
+  /* Phase 5.8: Oscars architectural champagne-gold palette (restrained, low-saturation) */
+  --bg-drawer: rgba(14, 16, 21, 0.94);
+  --oscar-gold-bright: #E8CF9C;
+  --oscar-gold-primary: #D4B475;
+  --oscar-gold-muted: #8E774D;
+  --oscar-gold-glow: rgba(212, 180, 117, 0.16);
+  --oscar-gold-border: rgba(212, 180, 117, 0.42);
+  --cine-silver: #9BA7B8;
+  --emmy-platinum-primary: #94B8D8;
 }
 
 html {
@@ -17,7 +27,13 @@ body {
   background-color: var(--bg-main);
   color: #f4f4f5;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+.awards-typography {
+  font-family: "Outfit", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Prevent Radix Select / Vaul (react-remove-scroll) from double-compensating scrollbar width on Windows.

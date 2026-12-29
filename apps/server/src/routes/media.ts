@@ -10,6 +10,7 @@ import type { ConfigManager } from '../config.js';
 import type { RatingsService } from '../services/ratings.js';
 import { getExpectedRelativePath } from '../services/media-cache.js';
 import { QuotaLimitError } from '../services/quota.js';
+import { getMediaAwardBadges } from './awards.js';
 
 const stateSchema = z.object({
   status: z.enum(['watching', 'watchlist', 'watched', 'skipped']).nullable(),
@@ -154,6 +155,7 @@ export function createMediaRoutes(
       similar: hydrateMediaCards(db, simRows),
       seasons,
       collectionIds: colRows.map((r) => r.collection_id),
+      awards: getMediaAwardBadges(db, card.tmdbId, card.mediaType),
     };
 
     return c.json(detail);

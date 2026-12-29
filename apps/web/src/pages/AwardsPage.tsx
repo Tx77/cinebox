@@ -1,0 +1,1148 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import '@fontsource/outfit/200.css';
+import '@fontsource/outfit/300.css';
+import '@fontsource/outfit/400.css';
+import '@fontsource/outfit/500.css';
+import '@fontsource/outfit/600.css';
+import '@fontsource/noto-sans-sc/400.css';
+import '@fontsource/noto-sans-sc/500.css';
+import '@fontsource/noto-sans-sc/700.css';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowRight, Check, Play, Sparkles, WifiOff, RefreshCw } from 'lucide-react';
+import {
+  AWARD_CURATED_TAGS,
+  OSCAR_CHRONICLE_CATEGORIES,
+  formatCeremonyOrdinal,
+  type AwardCuratedTagKey,
+  type AwardFilmQueueItem,
+  type AwardHonorCard,
+} from '@cinebox/shared';
+import { api, resolveMediaUrl } from '../lib/api';
+import { useApp } from '../context/AppContext';
+import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
+import { CinemaImage } from '../components/CinemaImage';
+import { CinemaLoader } from '../components/CinemaLoader';
+import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
+import { OpticalYearRail } from '../components/awards/OpticalYearRail';
+import { OscarFilmDossierDrawer } from '../components/awards/OscarFilmDossierDrawer';
+import { WinningFilmsShowcase } from '../components/awards/WinningFilmsShowcase';
+
+const DECADE_OPTIONS: { key: string | null; labelZh: string; labelEn: string }[] = [
+  { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
+  { key: '2020s', labelZh: '2020s', labelEn: '2020s' },
+  { key: '2010s', labelZh: '2010s', labelEn: '2010s' },
+  { key: '2000s', labelZh: '2000s', labelEn: '2000s' },
+  { key: '1990s', labelZh: '1990s', labelEn: '1990s' },
+];
+
+function getInitials(name: string | null | undefined): string {
+  const s = (name || '').trim();
+  if (!s) return '?';
+  if (/[\u4e00-\u9fa5]/.test(s)) return s.slice(0, 1);
+  return s
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+}
+
+function filmKeyOf(tmdbId: number | null, titleOriginal: string): string {
+  return tmdbId ? `t:${tmdbId}` : `n:${titleOriginal.toLowerCase()}`;
+}
+
+export function AwardsPage() {
+  const { lang, openTrailer, searchOpen, settingsOpen, trailerItem } = useApp();
+  const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const viewMode: 'stage' | 'chronicle' =
+    searchParams.get('view') === 'chronicle' ? 'chronicle' : 'stage';
+  const urlYear = searchParams.get('year') ? Number(searchParams.get('year')) : null;
+  const urlFilm = searchParams.get('film') ? Number(searchParams.get('film')) : null;
+  const urlCategory = searchParams.get('category') || 'all';
+  const urlDecade = searchParams.get('decade') || null;
+  const rawTag = searchParams.get('tag');
+  const urlTag: AwardCuratedTagKey | null =
+    rawTag === 'sweep' || rawTag === 'biggest_snub' || rawTag === 'indie_miracle' || rawTag === 'non_english'
+      ? rawTag
+      : null;
+
+  const [selectedFilmKey, setSelectedFilmKey] = useState<string | null>(null);
+  const [hoveredFilmTmdbId, setHoveredFilmTmdbId] = useState<number | null>(null);
+  const hoverLeaveTimer = useRef<number | null>(null);
+
+  const ceremoniesQuery = useQuery({
+    queryKey: ['awards', 'ceremonies', 'oscars'],
+    queryFn: () => api.getAwardCeremonies('oscars'),
+    staleTime: 5 * 60_000,
+  });
+
+  const ceremonies = ceremoniesQuery.data?.ceremonies ?? [];
+  const defaultYear = ceremonies[0]?.ceremonyYear ?? 2026;
+  const activeYear =
+    urlYear && ceremonies.some((c) => c.ceremonyYear === urlYear) ? urlYear : defaultYear;
+
+  const ceremonyQuery = useQuery({
+    queryKey: ['awards', 'ceremony', 'oscars', activeYear],
+    queryFn: () => api.getAwardCeremony(activeYear, 'oscars'),
+    enabled: ceremonies.length > 0 && viewMode === 'stage',
+    staleTime: 5 * 60_000,
+  });
+
+  const chronicleQuery = useQuery({
+    queryKey: ['awards', 'chronicle', 'oscars', urlCategory, urlDecade ?? 'all', urlTag ?? 'all'],
+    queryFn: () =>
+      api.getAwardChronicle({
+        body: 'oscars',
+        category: urlCategory,
+        decade: urlDecade,
+        tag: urlTag,
+      }),
+    enabled: viewMode === 'chronicle',
+    staleTime: 2 * 60_000,
+  });
+
+  const detail = ceremonyQuery.data;
+  const winningFilms = detail?.winningFilms ?? [];
+
+  // Default selected film when ceremony changes
+  useEffect(() => {
+    if (winningFilms.length === 0) return;
+    const exists = selectedFilmKey && winningFilms.some((f) => filmKeyOf(f.tmdbId, f.titleOriginal) === selectedFilmKey);
+    if (!exists) {
+      const bp = winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0];
+      setSelectedFilmKey(filmKeyOf(bp.tmdbId, bp.titleOriginal));
+    }
+  }, [activeYear, winningFilms, selectedFilmKey]);
+
+  const activeFilm: AwardFilmQueueItem | null = useMemo(() => {
+    if (winningFilms.length === 0) return null;
+    if (selectedFilmKey) {
+      const hit = winningFilms.find((f) => filmKeyOf(f.tmdbId, f.titleOriginal) === selectedFilmKey);
+      if (hit) return hit;
+    }
+    return winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0];
+  }, [winningFilms, selectedFilmKey]);
+
+  const spotlightTmdbId = hoveredFilmTmdbId;
+
+  const handleHoverFilm = useCallback((tmdbId: number | null) => {
+    if (hoverLeaveTimer.current) {
+      window.clearTimeout(hoverLeaveTimer.current);
+      hoverLeaveTimer.current = null;
+    }
+    if (tmdbId === null) {
+      hoverLeaveTimer.current = window.setTimeout(() => {
+        setHoveredFilmTmdbId(null);
+      }, 60);
+    } else {
+      setHoveredFilmTmdbId(tmdbId);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveTimer.current) window.clearTimeout(hoverLeaveTimer.current);
+    };
+  }, []);
+
+  const updateParams = useCallback(
+    (patch: Record<string, string | number | null | undefined>, replace = false) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(patch)) {
+            if (v === null || v === undefined || v === '') next.delete(k);
+            else next.set(k, String(v));
+          }
+          return next;
+        },
+        { replace }
+      );
+    },
+    [setSearchParams]
+  );
+
+  const handleSelectYear = useCallback(
+    (year: number) => {
+      setSelectedFilmKey(null);
+      setHoveredFilmTmdbId(null);
+      updateParams({ view: 'stage', year, film: null });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [updateParams]
+  );
+
+  const handleHoverYear = useCallback(
+    (year: number) => {
+      void qc.prefetchQuery({
+        queryKey: ['awards', 'ceremony', 'oscars', year],
+        queryFn: () => api.getAwardCeremony(year, 'oscars'),
+        staleTime: 5 * 60_000,
+      });
+    },
+    [qc]
+  );
+
+  const openDossier = useCallback(
+    (tmdbId: number | null, year?: number) => {
+      if (!tmdbId) return;
+      updateParams({ film: tmdbId, year: year ?? activeYear });
+    },
+    [updateParams, activeYear]
+  );
+
+  const closeDossier = useCallback(() => {
+    updateParams({ film: null });
+  }, [updateParams]);
+
+  const handleJumpFromDossier = useCallback(
+    (year: number, tmdbId: number | null) => {
+      setSelectedFilmKey(null);
+      updateParams({ view: 'stage', year, film: tmdbId });
+    },
+    [updateParams]
+  );
+
+  // Dynamic ambient glow tinted softly by active film's dominant_color (strictly 10–16% opacity)
+  const ambientColor = activeFilm?.dominantColor || null;
+
+  const isHonorLit = (card: AwardHonorCard) =>
+    spotlightTmdbId !== null && card.tmdbId !== null && card.tmdbId === spotlightTmdbId;
+
+  const openFilmTrailer = (film: AwardFilmQueueItem) => {
+    if (!film.primaryTrailerKey || !film.mediaId || !film.tmdbId) return;
+    openTrailer(
+      {
+        id: film.mediaId,
+        tmdbId: film.tmdbId,
+        mediaType: film.mediaType,
+        imdbId: film.imdbId,
+        titleZh: film.titleZh,
+        titleOriginal: film.titleOriginal,
+        releaseYear: film.releaseYear,
+        releaseDate: null,
+        runtimeMinutes: film.runtimeMinutes,
+        certification: null,
+        originCountry: film.originCountry,
+        episodeStatus: null,
+        genres: [],
+        providers: [],
+        taglineZh: null,
+        taglineOriginal: null,
+        overviewZh: null,
+        overviewOriginal: null,
+        overviewZhRefined: null,
+        vibeTags: [],
+        ratings: film.ratings ?? { tmdb: null, imdb: null, rt: null, mc: null, douban: null },
+        voteCount: 0,
+        popularity: 0,
+        backdropUrl: film.backdropUrl,
+        posterUrl: film.posterUrl,
+        blurhash: film.blurhash,
+        dominantColor: film.dominantColor,
+        primaryTrailerKey: film.primaryTrailerKey,
+        sourceTag: null,
+        userState: film.userState,
+      },
+      film.primaryTrailerKey
+    );
+  };
+
+  if (ceremoniesQuery.isLoading) {
+    return <CinemaLoader fullPage />;
+  }
+
+  if (ceremoniesQuery.isError) {
+    return (
+      <div className="flex min-h-[75vh] items-center justify-center px-6 pt-24">
+        <div className="max-w-md rounded-3xl border border-white/10 bg-[#13151B] p-8 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-red-300">
+            <WifiOff className="h-5 w-5" />
+          </div>
+          <h1 className="text-lg font-bold text-white">
+            {lang === 'zh' ? '奥斯卡典藏馆加载失败' : 'Failed to Load Oscars Archive'}
+          </h1>
+          <button
+            type="button"
+            onClick={() => void ceremoniesQuery.refetch()}
+            className="mt-5 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-xs font-semibold text-black"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {lang === 'zh' ? '重试' : 'Retry'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const heroBp = detail?.winningFilms.find((f) => f.isBestPictureWinner) ?? detail?.winningFilms[0] ?? null;
+  const heroEdition = detail?.ceremony.ceremonyNumber ?? activeYear - 1928;
+  const heroTitle = heroBp ? (lang === 'zh' ? heroBp.titleZh || heroBp.titleOriginal : heroBp.titleOriginal) : '';
+  const heroSubtitle =
+    heroBp && lang === 'zh' && heroBp.titleZh && heroBp.titleOriginal !== heroBp.titleZh
+      ? heroBp.titleOriginal
+      : null;
+
+  const subHeaderPills = (
+    <>
+      {/* Left: Awards body capsule (Emmys slot reserved, greyed out) */}
+      <div
+        className={`inline-flex shrink-0 items-center rounded-full border p-1 ${
+          viewMode === 'stage'
+            ? 'border-white/15 bg-black/28 backdrop-blur-md'
+            : 'border-white/[0.09] bg-[#111319]/80'
+        }`}
+      >
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-1 text-xs md:text-[13px] font-semibold text-[#0B0C10] shadow-sm sm:px-4"
+        >
+          <OscarLaurelIcon size={13} className="shrink-0 text-[#8E774D]" />
+          <span className="sm:hidden">{lang === 'zh' ? '奥斯卡' : 'Oscars'}</span>
+          <span className="hidden sm:inline">{lang === 'zh' ? '奥斯卡 Oscars' : 'Oscars'}</span>
+        </button>
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          title={lang === 'zh' ? '艾美奖专题筹备中' : 'Emmy Awards coming soon'}
+          className="inline-flex cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs md:text-[13px] text-zinc-400/80 sm:px-3.5"
+        >
+          <span className="sm:hidden">{lang === 'zh' ? '艾美奖' : 'Emmys'}</span>
+          <span className="hidden sm:inline">{lang === 'zh' ? '艾美奖 Emmys' : 'Emmys'}</span>
+          <span className="hidden rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-zinc-400/80 md:inline">
+            {lang === 'zh' ? '筹备中' : 'Soon'}
+          </span>
+        </button>
+      </div>
+
+      {/* Right: Dual peer view switch */}
+      <div
+        className={`inline-flex shrink-0 items-center rounded-full border p-1 ${
+          viewMode === 'stage'
+            ? 'border-white/15 bg-black/28 backdrop-blur-md'
+            : 'border-white/[0.09] bg-[#111319]/80'
+        }`}
+      >
+        {(
+          [
+            { key: 'stage', zh: '届次舞台', shortZh: '舞台', en: 'Ceremony', shortEn: 'Stage' },
+            { key: 'chronicle', zh: '按奖项纵览', shortZh: '纵览', en: 'Chronicle', shortEn: 'Grid' },
+          ] as const
+        ).map((tab) => {
+          const active = viewMode === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => updateParams({ view: tab.key })}
+              className={`relative whitespace-nowrap rounded-full px-3.5 py-1 text-xs md:text-[13px] font-medium transition sm:px-4 ${
+                active ? 'text-[#0B0C10]' : 'text-zinc-200/85 hover:text-white'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="awards-view-pill"
+                  transition={TAB_SPRING}
+                  className="absolute inset-0 rounded-full bg-[var(--oscar-gold-bright)] shadow-[0_4px_18px_rgba(232,207,156,0.28)]"
+                />
+              )}
+              <span className="relative z-10 sm:hidden">{lang === 'zh' ? tab.shortZh : tab.shortEn}</span>
+              <span className="relative z-10 hidden sm:inline">{lang === 'zh' ? tab.zh : tab.en}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      className="awards-typography relative min-h-screen bg-[#0B0C10] pb-12"
+      style={{
+        backgroundImage: ambientColor
+          ? `radial-gradient(ellipse 75% 42% at 50% 0%, ${ambientColor}24, transparent 70%), radial-gradient(ellipse 65% 35% at 75% 18%, rgba(212,180,117,0.11), transparent 70%)`
+          : `radial-gradient(ellipse 70% 38% at 50% 0%, rgba(212,180,117,0.14), transparent 70%)`,
+      }}
+    >
+      {viewMode === 'chronicle' && (
+        <div className="relative z-30 mx-auto flex max-w-[1600px] items-center justify-between gap-3 px-4 pt-20 pb-3 md:px-10 md:pt-22">
+          {subHeaderPills}
+        </div>
+      )}
+
+      {viewMode === 'stage' ? (
+        <>
+          {/* =================================================================
+              SCREEN 1 · Full-bleed edge-to-edge Best Picture Hero
+              (Zero boxed border — matches HomePage & DetailPage immersion)
+              ================================================================= */}
+          <section className="relative isolate w-full overflow-hidden bg-[#0B0C10] md:h-[70vh] md:min-h-[540px] md:max-h-[780px]">
+            {/* Mobile upper cinematic frame (avoids 2.5x portrait over-zoom); full-bleed on md+ */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-[330px] isolate overflow-hidden sm:h-[400px] md:inset-0 md:h-full">
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
+                style={{
+                  maskImage: 'linear-gradient(to bottom, #000 0%, #000 56%, transparent 93%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 56%, transparent 93%, transparent 100%)',
+                }}
+              >
+                <AnimatePresence mode="sync" initial={false}>
+                  {heroBp?.backdropUrl && (
+                    <motion.div
+                      key={`hero-bg-${activeYear}-${heroBp.tmdbId}`}
+                      initial={{ opacity: 0, scale: 1.04 }}
+                      animate={{ opacity: 1, scale: 1.01 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.65, ease: CINEMA_EASE }}
+                      className="absolute inset-0"
+                    >
+                      <CinemaImage
+                        src={resolveMediaUrl(heroBp.backdropUrl, 1600)}
+                        alt={heroTitle}
+                        blurhash={heroBp.blurhash}
+                        dominantColor={heroBp.dominantColor}
+                        priority
+                        kenBurns
+                        className="h-full w-full"
+                        imgClassName="object-cover object-[center_22%] md:object-[center_25%]"
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Left-only readability gradient on md+ (mobile stays bright & centered) */}
+              <div className="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-[#0B0C10]/86 via-[#0B0C10]/36 via-42% to-transparent md:block" />
+              {/* Vertical fade into solid #0B0C10 */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, rgba(11,12,16,0.52) 0%, rgba(11,12,16,0.10) 22%, rgba(11,12,16,0.24) 48%, rgba(11,12,16,0.84) 78%, #0B0C10 95%, #0B0C10 100%)',
+                }}
+              />
+            </div>
+
+            {/* Transparent floating sub-controls inside top of full-bleed Hero */}
+            <div className="relative z-20 mx-auto flex max-w-[1600px] items-center justify-between gap-3 px-4 pt-20 md:px-10 md:pt-22">
+              {subHeaderPills}
+            </div>
+
+            {ceremonyQuery.isLoading ? (
+              <div className="relative z-10 flex min-h-[260px] items-center justify-center md:h-[calc(100%-96px)]">
+                <CinemaLoader />
+              </div>
+            ) : (
+              <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col justify-between gap-6 px-4 pt-[170px] pb-8 sm:pt-[220px] md:h-[calc(100%-96px)] md:gap-0 md:px-10 md:pt-10 md:pb-14">
+                {/* Hero edition numeral */}
+                <div className="max-w-xl">
+                  <div className="flex items-center gap-2.5">
+                    <OscarLaurelIcon size={20} className="text-[var(--oscar-gold-primary)]" />
+                    <span className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.22em] text-[var(--oscar-gold-bright)]/85">
+                      {lang === 'zh' ? '奥斯卡金像奖 · 年度典藏' : 'ACADEMY AWARDS · ARCHIVE'}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 text-[clamp(2.85rem,4.8vw,5.25rem)] font-extralight leading-none tracking-[-0.03em] tabular-nums text-[var(--oscar-gold-bright)]">
+                    {formatCeremonyOrdinal(heroEdition)}{' '}
+                    <span className="text-white/25">·</span>{' '}
+                    <span className="text-white/95">{activeYear}</span>
+                  </div>
+                </div>
+
+                {/* Hero Best Picture details */}
+                {heroBp && (
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={`hero-copy-${activeYear}`}
+                      initial={{ opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.34, ease: CINEMA_EASE }}
+                      className="max-w-2xl"
+                    >
+                      <div className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-primary)]">
+                        {lang === 'zh' ? '最佳影片 · BEST PICTURE' : 'BEST PICTURE WINNER'}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                        <h1 className="text-[clamp(2rem,3.6vw,3.75rem)] font-bold leading-[1.08] tracking-tight text-white">
+                          {heroTitle}
+                        </h1>
+                        {heroSubtitle && (
+                          <span className="text-base md:text-lg xl:text-xl font-light uppercase tracking-[0.14em] text-zinc-200/85">
+                            {heroSubtitle}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] md:text-sm xl:text-[15px] text-zinc-200/90 tabular-nums">
+                        {heroBp.directorName && (
+                          <span>
+                            {lang === 'zh' ? `导演：${heroBp.directorName}` : `Dir. ${heroBp.directorName}`}
+                          </span>
+                        )}
+                        <span className="text-zinc-500">·</span>
+                        <span className="text-[var(--oscar-gold-bright)]">
+                          {lang === 'zh'
+                            ? `${heroBp.winsCount} 项获奖 / ${heroBp.nominationsCount} 项提名`
+                            : `${heroBp.winsCount} wins / ${heroBp.nominationsCount} noms`}
+                        </span>
+                      </div>
+
+                      {/* Honest rating micro-badges (hidden when null; show TMDB fallback honestly) */}
+                      {(heroBp.ratings?.imdb ||
+                        heroBp.ratings?.rt ||
+                        heroBp.ratings?.mc ||
+                        heroBp.ratings?.douban ||
+                        heroBp.ratings?.tmdb) && (
+                        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
+                          {heroBp.ratings.imdb != null && heroBp.ratings.imdb > 0 && (
+                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                              IMDb <strong className="font-semibold text-white">{heroBp.ratings.imdb.toFixed(1)}</strong>
+                            </span>
+                          )}
+                          {heroBp.ratings.rt != null && heroBp.ratings.rt > 0 && (
+                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                              RT <strong className="font-semibold text-white">{heroBp.ratings.rt}%</strong>
+                            </span>
+                          )}
+                          {heroBp.ratings.mc != null && heroBp.ratings.mc > 0 && (
+                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                              MC <strong className="font-semibold text-[var(--oscar-gold-bright)]">{heroBp.ratings.mc}</strong>
+                            </span>
+                          )}
+                          {heroBp.ratings.douban != null && heroBp.ratings.douban > 0 && (
+                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                              {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
+                              <strong className="font-semibold text-white">{heroBp.ratings.douban.toFixed(1)}</strong>
+                            </span>
+                          )}
+                          {!heroBp.ratings.imdb &&
+                            !heroBp.ratings.douban &&
+                            heroBp.ratings.tmdb != null &&
+                            heroBp.ratings.tmdb > 0 && (
+                              <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                                TMDB <strong className="font-semibold text-white">{heroBp.ratings.tmdb.toFixed(1)}</strong>
+                              </span>
+                            )}
+                        </div>
+                      )}
+
+                      <div className="mt-6 flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openDossier(heroBp.tmdbId, activeYear)}
+                          className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black shadow-lg transition hover:bg-zinc-200"
+                        >
+                          {lang === 'zh' ? '展开奥斯卡档案' : 'Open Dossier'}
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+
+                        {heroBp.primaryTrailerKey && (
+                          <button
+                            type="button"
+                            onClick={() => openFilmTrailer(heroBp)}
+                            className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/38 px-5 py-3 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15"
+                          >
+                            <Play className="h-4 w-4 fill-current" />
+                            {lang === 'zh' ? '预告片' : 'Trailer'}
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  </AnimatePresence>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Single Unified Sticky Optical Year Rail (works because index.css uses overflow-x: clip) */}
+          <div className="sticky top-16 z-40 -mt-1 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+            <div className="mx-auto max-w-[1600px]">
+              <OpticalYearRail
+                ceremonies={ceremonies}
+                selectedYear={activeYear}
+                onSelectYear={handleSelectYear}
+                onHoverYear={handleHoverYear}
+                viewMode={viewMode}
+                onViewModeChange={(m) => updateParams({ view: m })}
+                mode="sticky"
+                lang={lang}
+              />
+            </div>
+          </div>
+
+          {/* =================================================================
+              SCREEN 2 · Full-Width Winning Films Showcase + Horizontal Filmstrip Dock
+              ================================================================= */}
+          {detail && activeFilm && (
+            <section className="mx-auto max-w-[1600px] px-4 pt-10 md:px-10 md:pt-12">
+              {/* Editorial Tagline & Highlights Bar */}
+              <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-muted)]">
+                    {formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} ACADEMY AWARDS · {activeYear}
+                  </div>
+                  <h2 className="mt-1.5 text-2xl md:text-[28px] xl:text-[32px] font-semibold leading-snug tracking-tight text-white">
+                    {detail.ceremony.editorialTagline ||
+                      (detail.ceremony.highlights?.biggestWinner
+                        ? lang === 'zh'
+                          ? `第 ${detail.ceremony.ceremonyNumber} 届奥斯卡 · 《${detail.ceremony.highlights.biggestWinner.titleZh || detail.ceremony.highlights.biggestWinner.titleEn}》揽获 ${detail.ceremony.highlights.biggestWinner.wins} 项大奖`
+                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} Oscars · ${detail.ceremony.highlights.biggestWinner.titleEn} (${detail.ceremony.highlights.biggestWinner.wins} Wins)`
+                        : lang === 'zh'
+                          ? `第 ${detail.ceremony.ceremonyNumber} 届奥斯卡金像奖`
+                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} Academy Awards`)}
+                  </h2>
+                </div>
+
+                {/* Highlight pills */}
+                <div className="flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
+                  {detail.ceremony.highlights?.biggestWinner && (
+                    <span className="rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3.5 py-1.5 text-[var(--oscar-gold-bright)]">
+                      {lang === 'zh' ? '最大赢家' : 'Top Winner'} ·{' '}
+                      {detail.ceremony.highlights.biggestWinner.titleZh ||
+                        detail.ceremony.highlights.biggestWinner.titleEn}{' '}
+                      {detail.ceremony.highlights.biggestWinner.wins}
+                      {lang === 'zh' ? '奖' : 'W'}
+                    </span>
+                  )}
+                  {detail.ceremony.highlights?.biggestSnub && (
+                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-zinc-300">
+                      {lang === 'zh' ? '最大陪跑' : 'Biggest Snub'} ·{' '}
+                      {detail.ceremony.highlights.biggestSnub.titleZh ||
+                        detail.ceremony.highlights.biggestSnub.titleEn}{' '}
+                      {detail.ceremony.highlights.biggestSnub.nominations}
+                      {lang === 'zh' ? '提' : 'N'}
+                      {detail.ceremony.highlights.biggestSnub.wins}
+                      {lang === 'zh' ? '中' : 'W'}
+                    </span>
+                  )}
+                  {detail.ceremony.highlights?.topStudios &&
+                    detail.ceremony.highlights.topStudios.length > 0 && (
+                      <span className="hidden rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-zinc-400 sm:inline">
+                        {lang === 'zh' ? '厂牌' : 'Studios'} ·{' '}
+                        {detail.ceremony.highlights.topStudios.slice(0, 2).join(' / ')}
+                      </span>
+                    )}
+                </div>
+              </div>
+
+              <WinningFilmsShowcase
+                year={activeYear}
+                ceremonyNumber={detail.ceremony.ceremonyNumber}
+                films={winningFilms}
+                activeFilm={activeFilm}
+                onSelectFilmKey={setSelectedFilmKey}
+                onHoverFilm={handleHoverFilm}
+                onOpenDossier={openDossier}
+                pauseExternally={Boolean(urlFilm) || searchOpen || settingsOpen || Boolean(trailerItem)}
+                lang={lang}
+              />
+            </section>
+          )}
+
+          {/* =================================================================
+              SCREEN 3 · Directing & Acting Portraits (5× 3:4) + Craft Wide Cards
+              (Bidirectional Spotlight linked to hovered/selected film!)
+              ================================================================= */}
+          {detail && (
+            <section className="mx-auto max-w-[1600px] space-y-12 px-4 pt-14 md:px-10 md:pt-16">
+              {/* Directing & Acting Hall */}
+              {detail.actingDirectingWinners.length > 0 && (
+                <div>
+                  <div className="mb-5 flex items-baseline justify-between">
+                    <div>
+                      <h2 className="text-[22px] md:text-[26px] xl:text-[28px] font-semibold tracking-tight text-white">
+                        {lang === 'zh' ? '导演与表演荣誉' : 'Directing & Acting Honors'}
+                      </h2>
+                      <p className="mt-1 text-xs uppercase tracking-[0.2em] text-zinc-400/80">
+                        DIRECTOR &amp; ACTOR HONORS
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+                    {detail.actingDirectingWinners.map((card) => {
+                      const lit = isHonorLit(card);
+                      const dimmed = spotlightTmdbId !== null && !lit;
+                      return (
+                        <button
+                          key={card.categoryKey}
+                          type="button"
+                          onMouseEnter={() => handleHoverFilm(card.tmdbId)}
+                          onMouseLeave={() => handleHoverFilm(null)}
+                          onClick={() => {
+                            if (card.tmdbId) {
+                              const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
+                              if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
+                              openDossier(card.tmdbId, activeYear);
+                            }
+                          }}
+                          className={`cinema-card-motion group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
+                            lit
+                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.16)]'
+                              : dimmed
+                                ? 'border-white/[0.06] opacity-45'
+                                : 'border-white/[0.07] hover:border-white/20'
+                          }`}
+                        >
+                          {card.personProfileUrl ? (
+                            <CinemaImage
+                              src={resolveMediaUrl(card.personProfileUrl)}
+                              alt={card.recipientName || card.categoryNameZh}
+                              className="h-full w-full"
+                              imgClassName="object-cover object-top transition duration-500 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1F2B] via-[#13151B] to-[#0D0F14]">
+                              <span className="text-4xl font-extralight tracking-wider text-[var(--oscar-gold-muted)]">
+                                {getInitials(card.recipientName)}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/88 via-[#0B0C10]/14 via-45% to-transparent" />
+
+                          {lit && (
+                            <div className="absolute right-3 top-3 text-[var(--oscar-gold-bright)]">
+                              <OscarLaurelIcon size={18} />
+                            </div>
+                          )}
+
+                          <div className="absolute inset-x-4 bottom-4">
+                            <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--oscar-gold-primary)]">
+                              {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
+                            </div>
+                            <div className="mt-1 truncate text-base xl:text-[18px] font-semibold text-white">
+                              {card.recipientName || '—'}
+                            </div>
+                            <div className="mt-0.5 truncate text-xs xl:text-[13px] text-zinc-300">
+                              《{lang === 'zh' ? card.filmTitleZh || card.filmTitleEn : card.filmTitleEn || card.filmTitleZh}》
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Feature & Craft Full-Bleed 16:9 Cinema Gallery */}
+              {detail.featureWinners.length > 0 && (
+                <div>
+                  <div className="mb-5 flex items-baseline justify-between">
+                    <div>
+                      <h2 className="text-[22px] md:text-[26px] xl:text-[28px] font-semibold tracking-tight text-white">
+                        {lang === 'zh' ? '特色长片' : 'Feature Films'}
+                      </h2>
+                      <p className="mt-1 text-xs uppercase tracking-[0.2em] text-zinc-400/80">
+                        ANIMATED · INTERNATIONAL · DOCUMENTARY
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    {detail.featureWinners.map((card) => {
+                      const lit = isHonorLit(card);
+                      const dimmed = spotlightTmdbId !== null && !lit;
+                      const filmTitle =
+                        lang === 'zh'
+                          ? card.filmTitleZh || card.filmTitleEn
+                          : card.filmTitleEn || card.filmTitleZh;
+                      return (
+                        <button
+                          key={card.categoryKey}
+                          type="button"
+                          onMouseEnter={() => handleHoverFilm(card.tmdbId)}
+                          onMouseLeave={() => handleHoverFilm(null)}
+                          onClick={() => {
+                            if (card.tmdbId) {
+                              const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
+                              if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
+                              openDossier(card.tmdbId, activeYear);
+                            }
+                          }}
+                          className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
+                            lit
+                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.18)]'
+                              : dimmed
+                                ? 'border-white/[0.05] opacity-45'
+                                : 'border-white/[0.08] hover:border-white/25'
+                          }`}
+                        >
+                          {card.filmBackdropUrl ? (
+                            <CinemaImage
+                              src={resolveMediaUrl(card.filmBackdropUrl, 680)}
+                              alt={filmTitle || ''}
+                              blurhash={card.filmBlurhash}
+                              dominantColor={card.filmDominantColor}
+                              className="h-full w-full"
+                              imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F15] p-6">
+                              <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/[0.06]" />
+                              <OscarLaurelIcon size={72} className="text-[var(--oscar-gold-muted)]/14" />
+                            </div>
+                          )}
+
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/94 via-[#0B0C10]/30 to-transparent" />
+
+                          {/* Top-left crisp category pill */}
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--oscar-gold-bright)] ring-1 ring-[var(--oscar-gold-border)]/50">
+                            {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
+                          </span>
+
+                          {/* Bottom crisp film title & recipient */}
+                          <div className="absolute inset-x-4 bottom-4 flex items-end justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-lg xl:text-[20px] font-semibold tracking-tight text-white">
+                                {filmTitle}
+                              </div>
+                              {card.recipientName && (
+                                <div className="mt-0.5 truncate text-[13px] xl:text-sm text-zinc-300">
+                                  {card.recipientName}
+                                </div>
+                              )}
+                            </div>
+                            <OscarLaurelIcon
+                              size={16}
+                              className={
+                                lit
+                                  ? 'mb-0.5 shrink-0 text-[var(--oscar-gold-bright)]'
+                                  : 'mb-0.5 shrink-0 text-[var(--oscar-gold-muted)]/80'
+                              }
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {detail.craftWinners.length > 0 && (
+                <div>
+                  <div className="mb-5 flex items-baseline justify-between">
+                    <div>
+                      <h2 className="text-[22px] md:text-[26px] xl:text-[28px] font-semibold tracking-tight text-white">
+                        {lang === 'zh' ? '视听与工艺' : 'Screenplay & Craft'}
+                      </h2>
+                      <p className="mt-1 text-xs uppercase tracking-[0.2em] text-zinc-400/80">
+                        WRITING · CINEMATOGRAPHY · SOUND · DESIGN
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {detail.craftWinners.map((card) => {
+                      const lit = isHonorLit(card);
+                      const dimmed = spotlightTmdbId !== null && !lit;
+                      const filmTitle =
+                        lang === 'zh'
+                          ? card.filmTitleZh || card.filmTitleEn
+                          : card.filmTitleEn || card.filmTitleZh;
+                      return (
+                        <button
+                          key={card.categoryKey}
+                          type="button"
+                          onMouseEnter={() => handleHoverFilm(card.tmdbId)}
+                          onMouseLeave={() => handleHoverFilm(null)}
+                          onClick={() => {
+                            if (card.tmdbId) {
+                              const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
+                              if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
+                              openDossier(card.tmdbId, activeYear);
+                            }
+                          }}
+                          className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
+                            lit
+                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.16)]'
+                              : dimmed
+                                ? 'border-white/[0.05] opacity-45'
+                                : 'border-white/[0.08] hover:border-white/25'
+                          }`}
+                        >
+                          {card.filmBackdropUrl ? (
+                            <CinemaImage
+                              src={resolveMediaUrl(card.filmBackdropUrl, 680)}
+                              alt={filmTitle || ''}
+                              blurhash={card.filmBlurhash}
+                              dominantColor={card.filmDominantColor}
+                              className="h-full w-full"
+                              imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F15] p-6">
+                              <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/[0.06]" />
+                              <OscarLaurelIcon size={64} className="text-[var(--oscar-gold-muted)]/14" />
+                            </div>
+                          )}
+
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/94 via-[#0B0C10]/26 to-transparent" />
+
+                          {/* Top-left crisp category pill */}
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--oscar-gold-bright)] ring-1 ring-[var(--oscar-gold-border)]/45">
+                            {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
+                          </span>
+
+                          {/* Bottom crisp film title & craftsperson */}
+                          <div className="absolute inset-x-4 bottom-3.5 flex items-end justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-base xl:text-[18px] font-semibold tracking-tight text-white">
+                                {filmTitle}
+                              </div>
+                              {card.recipientName && (
+                                <div className="mt-0.5 truncate text-xs xl:text-[13px] text-zinc-300">
+                                  {card.recipientName}
+                                </div>
+                              )}
+                            </div>
+                            <OscarLaurelIcon
+                              size={14}
+                              className={
+                                lit
+                                  ? 'mb-0.5 shrink-0 text-[var(--oscar-gold-bright)]'
+                                  : 'mb-0.5 shrink-0 text-[var(--oscar-gold-muted)]/75'
+                              }
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      ) : (
+        /* =================================================================
+           VIEW 2 · Chronicle Gallery (按奖项纵览 · 30-year Poster Wall)
+           ================================================================= */
+        <section className="mx-auto max-w-[1600px] space-y-5 px-4 pt-4 md:px-10">
+          {/* Category Pills Row (default FIRST = 全部汇总) */}
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => updateParams({ category: 'all' })}
+              className={`relative h-9 shrink-0 rounded-full px-4 text-[13px] xl:text-sm font-medium transition ${
+                urlCategory === 'all'
+                  ? 'bg-white text-black'
+                  : 'border border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              {lang === 'zh' ? '全部汇总' : 'All'}
+            </button>
+            {OSCAR_CHRONICLE_CATEGORIES.map((cat) => {
+              const active = urlCategory === cat.key;
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => updateParams({ category: cat.key })}
+                  className={`h-9 shrink-0 rounded-full px-4 text-[13px] xl:text-sm font-medium transition ${
+                    active
+                      ? 'bg-white text-black'
+                      : 'border border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {lang === 'zh' ? cat.nameZh : cat.nameEn}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Curated Tag Filters + Decade Jump + Personal Progress */}
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            {/* Curated tags (Phase 2) */}
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+              <Sparkles className="mr-1 h-4 w-4 shrink-0 text-[var(--oscar-gold-muted)]" />
+              <button
+                type="button"
+                onClick={() => updateParams({ tag: null })}
+                className={`h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
+                  urlTag === null
+                    ? 'border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] text-[var(--oscar-gold-bright)]'
+                    : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {lang === 'zh' ? '不限标签' : 'All'}
+              </button>
+              {AWARD_CURATED_TAGS.map((t) => {
+                const active = urlTag === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => updateParams({ tag: active ? null : t.key })}
+                    className={`h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
+                      active
+                        ? 'border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] text-[var(--oscar-gold-bright)]'
+                        : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {lang === 'zh' ? t.labelZh : t.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end">
+              {/* Personal watch progress */}
+              {chronicleQuery.data && chronicleQuery.data.totalCount > 0 && (
+                <div className="flex items-center gap-2.5 text-xs xl:text-[13px] tabular-nums text-zinc-300">
+                  <span>
+                    {lang === 'zh'
+                      ? `已看 ${chronicleQuery.data.watchedCount} / ${chronicleQuery.data.totalCount}`
+                      : `Watched ${chronicleQuery.data.watchedCount} / ${chronicleQuery.data.totalCount}`}
+                  </span>
+                  <div className="h-[2px] w-16 overflow-hidden rounded-full bg-white/12">
+                    <div
+                      className="h-full rounded-full bg-[var(--oscar-gold-bright)] transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (chronicleQuery.data.watchedCount / chronicleQuery.data.totalCount) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Decade quick jump */}
+              <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+                {DECADE_OPTIONS.map((d) => {
+                  const active = (urlDecade ?? null) === d.key;
+                  return (
+                    <button
+                      key={d.key ?? 'all'}
+                      type="button"
+                      onClick={() => updateParams({ decade: d.key })}
+                      className={`h-8 shrink-0 rounded-full px-3 text-xs xl:text-[13px] tabular-nums transition ${
+                        active
+                          ? 'bg-white/15 font-medium text-white'
+                          : 'text-zinc-500 hover:text-zinc-200'
+                      }`}
+                    >
+                      {lang === 'zh' ? d.labelZh : d.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 30-Year 2:3 Poster Wall (PC 6 cols / Mobile 3 cols, ZERO backdrop-filter on cards) */}
+          {chronicleQuery.isLoading ? (
+            <div className="flex min-h-[380px] items-center justify-center">
+              <CinemaLoader />
+            </div>
+          ) : (chronicleQuery.data?.items.length ?? 0) === 0 ? (
+            <div className="rounded-2xl border border-white/[0.06] bg-[#13151B] py-20 text-center text-sm text-zinc-500">
+              {lang === 'zh' ? '当前筛选条件下暂无影片记录' : 'No titles match the current filter'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:gap-4 lg:grid-cols-6">
+              {chronicleQuery.data!.items.map((item) => {
+                const title = lang === 'zh' ? item.titleZh || item.titleOriginal : item.titleOriginal;
+                return (
+                  <div
+                    key={`${item.ceremonyYear}-${item.categoryKey}-${item.tmdbId ?? item.titleOriginal}`}
+                    className="group flex flex-col"
+                  >
+                    {/* Clickable year caption above poster -> jumps straight into that year's Stage */}
+                    <div className="mb-1.5 flex items-center justify-between px-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectYear(item.ceremonyYear)}
+                        className="text-xs xl:text-[13px] font-medium tabular-nums text-zinc-400 transition hover:text-[var(--oscar-gold-bright)]"
+                      >
+                        {item.ceremonyYear}
+                      </button>
+                      <span className="hidden text-[11px] xl:text-xs tabular-nums text-zinc-500 sm:inline">
+                        {formatCeremonyOrdinal(item.ceremonyNumber)}
+                      </span>
+                    </div>
+
+                    {/* 2:3 Poster */}
+                    <button
+                      type="button"
+                      onClick={() => openDossier(item.tmdbId, item.ceremonyYear)}
+                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-[#13151B] text-left group-hover:-translate-y-1 group-hover:scale-[1.02] group-hover:border-[var(--oscar-gold-border)] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.75)]"
+                    >
+                      {item.posterUrl ? (
+                        <CinemaImage
+                          src={resolveMediaUrl(item.posterUrl, 420)}
+                          alt={title}
+                          blurhash={item.blurhash}
+                          dominantColor={item.dominantColor}
+                          className="h-full w-full"
+                          imgClassName="cinema-img-motion object-cover group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1B1E29] to-[#0E1015] p-3 text-center">
+                          <OscarLaurelIcon size={22} className="mb-2 text-[var(--oscar-gold-muted)]" />
+                          <span className="line-clamp-3 text-xs font-medium text-zinc-300">{title}</span>
+                        </div>
+                      )}
+
+                      {/* Top-right subtle watched check */}
+                      {item.isWatched && (
+                        <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-black shadow-md">
+                          <Check className="h-3 w-3 stroke-[2.5]" />
+                        </span>
+                      )}
+
+                      {/* Desktop Hover Reveal Overlay */}
+                      <div className="absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/40 to-transparent p-3 opacity-0 transition-opacity duration-300 md:flex group-hover:opacity-100">
+                        <div className="truncate text-[13px] font-semibold text-white">{title}</div>
+                        <div className="mt-0.5 text-xs tabular-nums text-[var(--oscar-gold-bright)]">
+                          {item.winsCount}W / {item.nominationsCount}N
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Title & compact badge below poster */}
+                    <div className="mt-2 px-0.5">
+                      <div className="truncate text-[13px] xl:text-sm font-medium text-zinc-200">{title}</div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                        <OscarLaurelIcon size={12} className="shrink-0 text-[var(--oscar-gold-primary)]" />
+                        <span className="truncate tabular-nums">
+                          {urlTag !== null && urlCategory === 'all'
+                            ? lang === 'zh'
+                              ? `${item.winsCount} 冠 / ${item.nominationsCount} 提`
+                              : `${item.winsCount}W / ${item.nominationsCount}N`
+                            : lang === 'zh'
+                              ? `${item.categoryNameZh} · ${item.winsCount}冠`
+                              : `${item.winsCount}W/${item.nominationsCount}N`}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Film-Exclusive Dossier Drawer (PC Portal Right Slide / Mobile vaul Sheet) */}
+      <OscarFilmDossierDrawer
+        tmdbId={urlFilm && Number.isFinite(urlFilm) ? urlFilm : null}
+        ceremonyYear={urlYear ?? activeYear}
+        onClose={closeDossier}
+        onJumpToFilm={handleJumpFromDossier}
+      />
+    </div>
+  );
+}

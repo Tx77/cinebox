@@ -152,7 +152,7 @@ export function CommandSearch() {
                         <div className="h-14 w-9 shrink-0 overflow-hidden rounded-md bg-zinc-800">
                           {m.posterUrl && (
                             <CinemaImage
-                              src={resolveMediaUrl(m.posterUrl)}
+                              src={resolveMediaUrl(m.posterUrl, 320)}
                               alt={primary}
                               blurhash={m.blurhash}
                               dominantColor={m.dominantColor}

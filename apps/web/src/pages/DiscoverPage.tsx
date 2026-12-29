@@ -8,6 +8,7 @@ import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
+import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
 import { CINEMA_EASE, sectionRevealProps, TAB_SPRING } from '../lib/motion';
 
 type SectionKey = 'all' | 'themes' | 'studios' | 'masters' | 'eras' | 'cast';
@@ -112,43 +113,62 @@ export function DiscoverPage() {
       {/* 1. Full-Bleed Editorial Spotlight Carousel */}
       {activeSpot && (
         <section
-          className="relative h-[56vh] min-h-[420px] max-h-[600px] w-full overflow-hidden"
+          className="relative isolate h-[56vh] min-h-[420px] max-h-[600px] w-full overflow-hidden bg-[#0B0C10]"
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
         >
-          <AnimatePresence mode="sync" initial={false}>
-            <motion.div
-              key={activeSpot.id}
-              initial={{ opacity: 0, scale: 1.04 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.72, ease: CINEMA_EASE }}
-              className="absolute inset-0"
-            >
-              {activeSpot.backdropUrl && (
-                <CinemaImage
-                  src={resolveMediaUrl(activeSpot.backdropUrl, 1600)}
-                  alt={activeSpot.titleZh}
-                  blurhash={activeSpot.blurhash}
-                  dominantColor={activeSpot.dominantColor}
-                  priority
-                  className="h-full w-full"
-                  imgClassName="object-cover"
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-
           <div
-            className="absolute inset-0 opacity-35"
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
             style={{
-              background: `radial-gradient(circle at 18% 45%, ${activeSpot.dominantColor || '#1e293b'}, transparent 60%)`,
+              maskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 93%, transparent 100%)',
+              WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 93%, transparent 100%)',
+            }}
+          >
+            <AnimatePresence mode="sync" initial={false}>
+              <motion.div
+                key={activeSpot.id}
+                initial={{ opacity: 0, scale: 1.05 }}
+                animate={{ opacity: 1, scale: 1.01 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.72, ease: CINEMA_EASE }}
+                className="absolute inset-0"
+              >
+                {activeSpot.backdropUrl && (
+                  <CinemaImage
+                    src={resolveMediaUrl(activeSpot.backdropUrl, 1600)}
+                    alt={activeSpot.titleZh}
+                    blurhash={activeSpot.blurhash}
+                    dominantColor={activeSpot.dominantColor}
+                    priority
+                    className="h-full w-full"
+                    imgClassName="object-cover"
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+
+            {/* Confined ambient radial glow strictly inside the alpha-masked layer */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-35"
+              style={{
+                background: `radial-gradient(ellipse 55% 68% at 18% 42%, ${activeSpot.dominantColor || '#1e293b'}, transparent 65%)`,
+              }}
+            />
+          </div>
+
+          {/* Readability scrims using exact #0B0C10 matching page canvas */}
+          <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-[#0B0C10]/96 via-[#0B0C10]/68 to-[#0B0C10]/18" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10"
+            style={{
+              background:
+                'linear-gradient(to bottom, rgba(11,12,16,0.55) 0%, rgba(11,12,16,0.08) 24%, rgba(11,12,16,0.28) 58%, rgba(11,12,16,0.88) 82%, #0B0C10 96%, #0B0C10 100%)',
             }}
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0B0C10]/96 via-[#0B0C10]/68 to-[#0B0C10]/20" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-transparent to-[#0B0C10]/55" />
 
-          <div className="absolute inset-0 mx-auto flex max-w-[1600px] items-end justify-between gap-8 px-4 pb-10 md:px-10 md:pb-14">
+          <div className="absolute inset-0 z-20 mx-auto flex max-w-[1600px] items-end justify-between gap-8 px-4 pb-10 md:px-10 md:pb-14">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={activeSpot.id}
@@ -224,7 +244,7 @@ export function DiscoverPage() {
           </div>
 
           {spotlights.length > 1 && (
-            <div className="absolute bottom-4 right-4 z-10 flex items-center gap-1 md:bottom-12 md:right-10">
+            <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1 md:bottom-12 md:right-10">
               {spotlights.map((s, i) => {
                 const active = i === heroIdx % spotlights.length;
                 return (
@@ -249,7 +269,45 @@ export function DiscoverPage() {
       )}
 
       {/* 2. Section Switcher Capsule Bar */}
-      <div className="mx-auto max-w-[1600px] px-4 md:px-10">
+      <div className="mx-auto max-w-[1600px] space-y-5 px-4 md:px-10">
+        {/* Phase 5.8: Oscars 30-Year Archive Signature Entry Banner */}
+        <Link
+          to="/discover/awards"
+          className="cinema-card-motion group relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl border border-[rgba(212,180,117,0.34)] bg-[#101218] p-5 hover:z-10 hover:-translate-y-0.5 hover:border-[rgba(212,180,117,0.58)] hover:shadow-[0_18px_48px_rgba(0,0,0,0.65)] sm:flex-row sm:items-center sm:px-7 sm:py-6"
+          style={{
+            backgroundImage:
+              'radial-gradient(ellipse 60% 100% at 88% 50%, rgba(212,180,117,0.16), transparent 72%)',
+          }}
+        >
+          <div className="flex items-center gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[rgba(212,180,117,0.35)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C]">
+              <OscarLaurelIcon size={24} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-[10px] font-medium uppercase tracking-[0.2em] text-[#D4B475]">
+                <span>{lang === 'zh' ? '奥斯卡典藏馆' : 'ACADEMY AWARDS ARCHIVE'}</span>
+                <span className="text-zinc-600">·</span>
+                <span className="tabular-nums text-zinc-400">1996 – 2026</span>
+              </div>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight text-white md:text-xl">
+                {lang === 'zh'
+                  ? '第 68–98 届奥斯卡 30 年典藏专题'
+                  : '30 Years of the Academy Awards (68th–98th)'}
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {lang === 'zh'
+                  ? '年度颁奖礼全景特刊、莱卡环刻战绩表盘、学院派与观众缘对焦标尺及 30 年编年史画廊'
+                  : 'Interactive ceremony editions, precision dials, critics vs. audience scales & 30-year chronicle'}
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-[rgba(212,180,117,0.42)] bg-[rgba(212,180,117,0.12)] px-4 py-2 text-xs font-medium text-[#E8CF9C] transition group-hover:bg-[#E8CF9C] group-hover:text-[#0B0C10] sm:self-center">
+            {lang === 'zh' ? '进入专题' : 'Enter Archive'}
+            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </Link>
+
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
             {SECTION_PILLS.map((pill) => {
