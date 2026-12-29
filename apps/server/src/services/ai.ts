@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  getAwardBodyMeta,
+  getDefaultMediaTypeForAward,
+  type AwardBody,
+  type MediaType,
+} from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
 import { withTransaction, type CineboxDb } from '../db/index.js';
 
@@ -220,13 +226,14 @@ export class AiService {
   }
 
   /**
-   * Generate a concise Chinese editorial tagline for an Oscar ceremony and/or
-   * a dignified citation note for an award-winning film. Stored in award_ceremonies / award_film_notes.
+   * Generate a concise Chinese editorial tagline for an award ceremony and/or
+   * a dignified citation note for an award-winning title. Stored in award_ceremonies / award_film_notes.
    */
   async curateAwardEntry(opts: {
-    awardBody: 'oscars' | 'emmys';
+    awardBody: AwardBody;
     ceremonyYear: number;
     tmdbId?: number;
+    mediaType?: MediaType;
     force?: boolean;
   }): Promise<{ skipped: boolean; reason?: string; text?: string; model?: string }> {
     const cfg = this.configManager.get().ai;
@@ -237,6 +244,11 @@ export class AiService {
       return { skipped: true, reason: 'AI 精修开关未启用' };
     }
 
+    const awardMeta = getAwardBodyMeta(opts.awardBody);
+    const awardLabel = awardMeta.nameZh;
+    const mediaType: MediaType = opts.mediaType ?? getDefaultMediaTypeForAward(opts.awardBody) ?? 'movie';
+    const mediaNoun = mediaType === 'tv' ? '剧集' : '影片';
+
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
 
@@ -244,9 +256,9 @@ export class AiService {
       const existing = this.db
         .prepare(
           `SELECT citation_zh FROM award_film_notes
-           WHERE award_body = ? AND ceremony_year = ? AND tmdb_id = ? AND media_type = 'movie'`
+           WHERE award_body = ? AND ceremony_year = ? AND tmdb_id = ? AND media_type = ?`
         )
-        .get(opts.awardBody, opts.ceremonyYear, opts.tmdbId) as { citation_zh: string | null } | undefined;
+        .get(opts.awardBody, opts.ceremonyYear, opts.tmdbId, mediaType) as { citation_zh: string | null } | undefined;
       if (existing?.citation_zh && !opts.force) {
         return { skipped: true, reason: '已存在授奖词缓存' };
       }
@@ -257,9 +269,9 @@ export class AiService {
                   m.title_zh, m.title_original, m.overview_zh, m.overview_original
            FROM media_awards ma
            LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
-           WHERE ma.award_body = ? AND ma.ceremony_year = ? AND ma.tmdb_id = ? AND ma.media_type = 'movie'`
+           WHERE ma.award_body = ? AND ma.ceremony_year = ? AND ma.tmdb_id = ? AND ma.media_type = ?`
         )
-        .all(opts.awardBody, opts.ceremonyYear, opts.tmdbId) as any[];
+        .all(opts.awardBody, opts.ceremonyYear, opts.tmdbId, mediaType) as any[];
       if (rows.length === 0) return { skipped: true, reason: '未找到获奖记录' };
 
       const wins = rows.filter((r) => r.is_winner === 1).map((r) => r.category_name_zh);
@@ -282,13 +294,13 @@ export class AiService {
               {
                 role: 'system',
                 content:
-                  '你是一名电影典藏馆策展编辑，请为奥斯卡获奖影片撰写克制、典雅的中文授奖词（45-95字，零剧透、禁夸张感叹号、禁虚构胶片参数）。严格返回 JSON：{"citation_zh":"..."}',
+                  `你是一名影视典藏馆策展编辑，请为${awardLabel}获奖${mediaNoun}撰写克制、典雅的中文授奖词（45-95字，零剧透、禁夸张感叹号、禁虚构参数）。严格返回 JSON：{"citation_zh":"..."}`,
               },
               {
                 role: 'user',
                 content: [
-                  `第 ${first.ceremony_number} 届奥斯卡（${opts.ceremonyYear}）`,
-                  `片名：《${title}》`,
+                  `第 ${first.ceremony_number} 届${awardLabel}（${opts.ceremonyYear}）`,
+                  `${mediaNoun}名：《${title}》`,
                   wins.length > 0 ? `获奖：${wins.join('、')}` : `共 ${rows.length} 项提名`,
                   synopsis ? `参考简介：${synopsis}` : '',
                 ]
@@ -306,13 +318,13 @@ export class AiService {
         this.db
           .prepare(
             `INSERT INTO award_film_notes (award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at)
-             VALUES (?, ?, ?, 'movie', ?, ?, datetime('now'))
+             VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
              ON CONFLICT(award_body, ceremony_year, tmdb_id, media_type) DO UPDATE SET
                citation_zh = excluded.citation_zh,
                llm_model = excluded.llm_model,
                updated_at = datetime('now')`
           )
-          .run(opts.awardBody, opts.ceremonyYear, opts.tmdbId, parsed.citation_zh, cfg.model);
+          .run(opts.awardBody, opts.ceremonyYear, opts.tmdbId, mediaType, parsed.citation_zh, cfg.model);
         return { skipped: false, text: parsed.citation_zh, model: cfg.model };
       } finally {
         clearTimeout(timer);
@@ -348,11 +360,11 @@ export class AiService {
             {
               role: 'system',
               content:
-                '你是一名电影典藏馆策展编辑，请为该届奥斯卡写一句年度策展定调标题（12-26字，建筑感、克制、有影史视角）。严格返回 JSON：{"editorial_tagline":"..."}',
+                `你是一名影视典藏馆策展编辑，请为该届${awardLabel}写一句年度策展定调标题（12-26字，建筑感、克制、有影史视角）。严格返回 JSON：{"editorial_tagline":"..."}`,
             },
             {
               role: 'user',
-              content: `第 ${cer.ceremony_number} 届奥斯卡（${opts.ceremonyYear}），统计切片：${cer.highlights_json || '{}'}`,
+              content: `第 ${cer.ceremony_number} 届${awardLabel}（${opts.ceremonyYear}），统计切片：${cer.highlights_json || '{}'}`,
             },
           ],
         }),

@@ -1,4 +1,4 @@
-import type { AwardBody, AwardCategoryGroup, AwardCuratedTagKey } from './taxonomy.js';
+import type { AwardBody, AwardCategoryGroup, AwardCuratedTagKey, EmmyTrackKey } from './taxonomy.js';
 
 export type MediaType = 'movie' | 'tv';
 export type UserStatus = 'watching' | 'watchlist' | 'watched' | 'skipped';
@@ -294,6 +294,7 @@ export interface PersonDetail {
   };
   works: (MediaCard & { roles: string[]; characterName: string | null })[];
   awards?: PersonAwardSummary | null;
+  awardsByBody?: PersonAwardSummary[];
 }
 
 export interface SearchResponse {
@@ -627,6 +628,7 @@ export interface AwardCeremonySummary {
     blurhash: string | null;
     dominantColor: string | null;
     directorName: string | null;
+    network?: string | null;
     ratings: RatingsBundle | null;
   } | null;
   wonFilmsCount: number;
@@ -646,6 +648,8 @@ export interface AwardNominationItem {
   personId: number | null;
   personProfileUrl: string | null;
   characterOrNote: string | null;
+  track?: string | null;
+  seasonNumber?: number | null;
 }
 
 export interface AwardFilmQueueItem {
@@ -682,6 +686,8 @@ export interface AwardFilmQueueItem {
   }[];
   wonCategories: string[];
   curatedTags: AwardCuratedTagKey[];
+  track?: string | null;
+  network?: string | null;
 }
 
 export interface AwardHonorCard {
@@ -701,6 +707,7 @@ export interface AwardHonorCard {
   personId: number | null;
   personProfileUrl: string | null;
   characterOrNote: string | null;
+  track?: string | null;
 }
 
 export interface AwardCeremonyDetail {
@@ -710,6 +717,8 @@ export interface AwardCeremonyDetail {
   featureWinners: AwardHonorCard[];
   craftWinners: AwardHonorCard[];
   bestPictureNominees: AwardFilmQueueItem[];
+  trackWinners?: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>>;
+  networkBreakdown?: { network: string; wins: number; nominations: number }[];
 }
 
 export interface AwardPersonArcNode {
@@ -753,6 +762,14 @@ export interface AwardFilmDossier {
     videos: MediaVideo[];
   };
   otherYears: { ceremonyYear: number; ceremonyNumber: number; winsCount: number; nominationsCount: number }[];
+  cumulativeTotals?: { winsCount: number; nominationsCount: number; editionsCount: number };
+  seriesArc?: {
+    ceremonyYear: number;
+    ceremonyNumber: number;
+    seasonNumber: number | null;
+    winsCount: number;
+    nominationsCount: number;
+  }[];
 }
 
 export interface AwardChronicleItem {
@@ -795,6 +812,8 @@ export interface MediaAwardBadge {
   winsCount: number;
   nominationsCount: number;
   isBestPictureWinner: boolean;
+  isTopWinner?: boolean;
+  mediaType?: MediaType;
   topCategoriesZh: string[];
 }
 

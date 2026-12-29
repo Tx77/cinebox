@@ -309,9 +309,14 @@ export const api = {
     ),
   getAwardCeremony: (year: number, body: AwardBody = 'oscars') =>
     apiFetch<AwardCeremonyDetail>(`/api/awards/ceremonies/${year}${toQueryString({ body })}`),
-  getAwardFilmDossier: (tmdbId: number, year?: number, body: AwardBody = 'oscars') =>
+  getAwardFilmDossier: (
+    tmdbId: number,
+    year?: number,
+    body: AwardBody = 'oscars',
+    mediaType?: 'movie' | 'tv'
+  ) =>
     apiFetch<AwardFilmDossier>(
-      `/api/awards/films/${tmdbId}${toQueryString({ body, year })}`
+      `/api/awards/films/${tmdbId}${toQueryString({ body, year, mediaType })}`
     ),
   getAwardChronicle: (params: {
     body?: AwardBody;
@@ -327,13 +332,20 @@ export const api = {
         tag: params.tag ?? undefined,
       })}`
     ),
-  seedAwards: () =>
-    apiFetch<{ ok: boolean; ceremoniesUpserted: number; awardsInserted: number }>('/api/admin/awards/seed', {
-      method: 'POST',
-    }),
-  syncAwardsCeremony: (year?: number, force = false) =>
-    apiFetch<{ ok: boolean; message: string; status: string }>('/api/admin/awards/sync', {
-      method: 'POST',
-      body: JSON.stringify({ year, force }),
-    }),
+  seedAwards: (body: AwardBody = 'oscars') =>
+    apiFetch<{ ok: boolean; awardBody: AwardBody; ceremoniesUpserted: number; awardsInserted: number }>(
+      '/api/admin/awards/seed',
+      {
+        method: 'POST',
+        body: JSON.stringify({ body }),
+      }
+    ),
+  syncAwardsCeremony: (year?: number, force = false, body: AwardBody = 'oscars') =>
+    apiFetch<{ ok: boolean; awardBody: AwardBody; message: string; status: string }>(
+      '/api/admin/awards/sync',
+      {
+        method: 'POST',
+        body: JSON.stringify({ year, force, body }),
+      }
+    ),
 };

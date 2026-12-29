@@ -9,6 +9,7 @@ interface PersonAwardArcChartProps {
   activeYear: number;
   lang: 'zh' | 'en';
   variant?: 'card' | 'editorial';
+  maxItems?: number;
   onJumpToCeremonyFilm: (year: number, tmdbId: number | null) => void;
 }
 
@@ -21,6 +22,7 @@ export function PersonAwardArcChart({
   activeYear,
   lang,
   variant = 'card',
+  maxItems = 3,
   onJumpToCeremonyFilm,
 }: PersonAwardArcChartProps) {
   if (arcs.length === 0) return null;
@@ -29,7 +31,7 @@ export function PersonAwardArcChart({
 
   return (
     <div className={isEditorial ? 'divide-y divide-white/[0.07]' : 'space-y-3'}>
-      {arcs.slice(0, 3).map((arc) => {
+      {arcs.slice(0, maxItems).map((arc) => {
         const displayNodes = arc.nodes.slice(-6);
         const count = displayNodes.length;
         // Build clean SVG parabola connecting first to last node
@@ -69,7 +71,7 @@ export function PersonAwardArcChart({
                   {arc.personId ? (
                     <Link
                       to={`/people/${arc.personId}`}
-                      className="truncate text-sm xl:text-[15px] font-semibold text-white transition hover:text-[var(--oscar-gold-bright)]"
+                      className="truncate text-sm xl:text-[15px] font-semibold text-white transition hover:text-[var(--award-accent-bright)]"
                     >
                       {arc.name}
                     </Link>
@@ -77,7 +79,7 @@ export function PersonAwardArcChart({
                     <span className="truncate text-sm xl:text-[15px] font-semibold text-white">{arc.name}</span>
                   )}
                   {arc.spanYears > 0 && (
-                    <span className="rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--oscar-gold-bright)]">
+                    <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--award-accent-bright)]">
                       {lang === 'zh' ? `跨度 ${arc.spanYears} 年` : `${arc.spanYears}yr span`}
                     </span>
                   )}
@@ -90,13 +92,13 @@ export function PersonAwardArcChart({
               </div>
             </div>
 
-            {/* Minimal champagne arc curve */}
+            {/* Minimal accent arc curve */}
             <div className="mt-3 overflow-hidden">
               <svg viewBox="0 0 280 64" className="h-16 w-full">
                 <path
                   d={pathD}
                   fill="none"
-                  stroke="rgba(212,180,117,0.38)"
+                  stroke="var(--award-accent-tick)"
                   strokeWidth="1.25"
                   strokeDasharray="3 3"
                 />
@@ -116,14 +118,14 @@ export function PersonAwardArcChart({
                       onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId)}
                     >
                       {isCurrent && (
-                        <circle cx={cx} cy={cy} r={8} fill="rgba(232,207,156,0.18)" />
+                        <circle cx={cx} cy={cy} r={8} fill="var(--award-accent-glow)" />
                       )}
                       <circle
                         cx={cx}
                         cy={cy}
                         r={node.isWinner ? 4.2 : 3.4}
-                        fill={node.isWinner ? 'var(--oscar-gold-bright)' : '#0E1015'}
-                        stroke={node.isWinner ? 'var(--oscar-gold-bright)' : 'var(--oscar-gold-muted)'}
+                        fill={node.isWinner ? 'var(--award-accent-bright)' : '#0E1015'}
+                        stroke={node.isWinner ? 'var(--award-accent-bright)' : 'var(--award-accent-muted)'}
                         strokeWidth={1.4}
                       />
                     </g>
@@ -134,7 +136,7 @@ export function PersonAwardArcChart({
                   {displayNodes[0].ceremonyYear}
                 </text>
                 {count >= 2 && (
-                  <text x={xs[count - 1]} y={61} textAnchor="middle" fill="#E8CF9C" fontSize="10">
+                  <text x={xs[count - 1]} y={61} textAnchor="middle" fill="var(--award-accent-bright)" fontSize="10">
                     {displayNodes[count - 1].ceremonyYear}
                   </text>
                 )}
@@ -159,14 +161,14 @@ export function PersonAwardArcChart({
                     onClick={() => onJumpToCeremonyFilm(node.ceremonyYear, node.tmdbId)}
                     className={`rounded-lg border px-2 py-1 text-left transition ${
                       isCurrent
-                        ? 'border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)]'
+                        ? 'border-[var(--award-accent-border)] bg-[var(--award-accent-glow)]'
                         : 'border-white/[0.06] bg-white/[0.02] hover:border-white/20'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 text-xs tabular-nums">
                       <span
                         className={
-                          node.isWinner ? 'font-semibold text-[var(--oscar-gold-bright)]' : 'text-zinc-300'
+                          node.isWinner ? 'font-semibold text-[var(--award-accent-bright)]' : 'text-zinc-300'
                         }
                       >
                         {node.ceremonyYear}

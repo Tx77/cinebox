@@ -276,10 +276,10 @@ export function runMigrations(db: CineboxDb): void {
     CREATE INDEX IF NOT EXISTS idx_media_tmdb_synced_at ON media_items(tmdb_synced_at);
     CREATE INDEX IF NOT EXISTS idx_media_videos_media_type ON media_videos(media_id, video_type);
 
-    -- Phase 5.8: Awards Showcase (Oscars baseline + Emmys schema slot)
+    -- Phase 5.8+: Multi-Award Showcase (Oscars / Emmys / Golden Globes)
     CREATE TABLE IF NOT EXISTS award_ceremonies (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
       ceremony_number INTEGER NOT NULL,
       ceremony_year INTEGER NOT NULL,
       ceremony_date TEXT,
@@ -292,7 +292,7 @@ export function runMigrations(db: CineboxDb): void {
 
     CREATE TABLE IF NOT EXISTS media_awards (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
       ceremony_year INTEGER NOT NULL,
       ceremony_number INTEGER NOT NULL,
       category_key TEXT NOT NULL,
@@ -307,6 +307,9 @@ export function runMigrations(db: CineboxDb): void {
       person_tmdb_id INTEGER,
       recipient_name TEXT,
       character_or_note TEXT,
+      track TEXT,
+      network TEXT,
+      season_number INTEGER,
       dedupe_key TEXT NOT NULL,
       source TEXT DEFAULT 'seed',
       created_at TEXT NOT NULL,
@@ -314,7 +317,7 @@ export function runMigrations(db: CineboxDb): void {
     );
 
     CREATE TABLE IF NOT EXISTS award_film_notes (
-      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+      award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
       ceremony_year INTEGER NOT NULL,
       tmdb_id INTEGER NOT NULL,
       media_type TEXT NOT NULL DEFAULT 'movie',
@@ -323,7 +326,148 @@ export function runMigrations(db: CineboxDb): void {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (award_body, ceremony_year, tmdb_id, media_type)
     );
+  `);
 
+  // Idempotent table rebuild for legacy DBs whose CHECK constraint only allowed ('oscars', 'emmys')
+  const getTableSql = (name: string): string => {
+    const row = db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+      .get(name) as { sql: string | null } | undefined;
+    return row?.sql ?? '';
+  };
+
+  const needsCeremoniesRebuild = !getTableSql('award_ceremonies').includes('golden_globes');
+  const needsAwardsRebuild = !getTableSql('media_awards').includes('golden_globes');
+  const needsNotesRebuild = !getTableSql('award_film_notes').includes('golden_globes');
+
+  if (needsCeremoniesRebuild || needsAwardsRebuild || needsNotesRebuild) {
+    db.exec('BEGIN');
+    try {
+      if (needsCeremoniesRebuild) {
+        db.exec(`
+          CREATE TABLE award_ceremonies_v2 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
+            ceremony_number INTEGER NOT NULL,
+            ceremony_year INTEGER NOT NULL,
+            ceremony_date TEXT,
+            status TEXT NOT NULL DEFAULT 'finalized',
+            editorial_tagline TEXT,
+            highlights_json TEXT,
+            synced_at TEXT NOT NULL,
+            UNIQUE(award_body, ceremony_year)
+          );
+          INSERT INTO award_ceremonies_v2 (
+            id, award_body, ceremony_number, ceremony_year, ceremony_date,
+            status, editorial_tagline, highlights_json, synced_at
+          )
+          SELECT
+            id, award_body, ceremony_number, ceremony_year, ceremony_date,
+            status, editorial_tagline, highlights_json, synced_at
+          FROM award_ceremonies;
+          DROP TABLE award_ceremonies;
+          ALTER TABLE award_ceremonies_v2 RENAME TO award_ceremonies;
+        `);
+      }
+
+      if (needsAwardsRebuild) {
+        const oldCols = db.prepare(`PRAGMA table_info(media_awards)`).all() as { name: string }[];
+        const hasTrack = oldCols.some((c) => c.name === 'track');
+        const hasNetwork = oldCols.some((c) => c.name === 'network');
+        const hasSeasonNumber = oldCols.some((c) => c.name === 'season_number');
+        db.exec(`
+          CREATE TABLE media_awards_v2 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
+            ceremony_year INTEGER NOT NULL,
+            ceremony_number INTEGER NOT NULL,
+            category_key TEXT NOT NULL,
+            category_name_zh TEXT NOT NULL,
+            category_group TEXT NOT NULL,
+            is_winner INTEGER NOT NULL DEFAULT 0,
+            tmdb_id INTEGER,
+            media_type TEXT NOT NULL DEFAULT 'movie',
+            imdb_id TEXT,
+            film_title_zh TEXT,
+            film_title_en TEXT,
+            person_tmdb_id INTEGER,
+            recipient_name TEXT,
+            character_or_note TEXT,
+            track TEXT,
+            network TEXT,
+            season_number INTEGER,
+            dedupe_key TEXT NOT NULL,
+            source TEXT DEFAULT 'seed',
+            created_at TEXT NOT NULL,
+            UNIQUE(award_body, ceremony_year, category_key, dedupe_key)
+          );
+          INSERT INTO media_awards_v2 (
+            id, award_body, ceremony_year, ceremony_number, category_key, category_name_zh, category_group,
+            is_winner, tmdb_id, media_type, imdb_id, film_title_zh, film_title_en,
+            person_tmdb_id, recipient_name, character_or_note, track, network, season_number,
+            dedupe_key, source, created_at
+          )
+          SELECT
+            id, award_body, ceremony_year, ceremony_number, category_key, category_name_zh, category_group,
+            is_winner, tmdb_id, media_type, imdb_id, film_title_zh, film_title_en,
+            person_tmdb_id, recipient_name, character_or_note,
+            ${hasTrack ? 'track' : 'NULL'},
+            ${hasNetwork ? 'network' : 'NULL'},
+            ${hasSeasonNumber ? 'season_number' : 'NULL'},
+            dedupe_key, source, created_at
+          FROM media_awards;
+          DROP TABLE media_awards;
+          ALTER TABLE media_awards_v2 RENAME TO media_awards;
+        `);
+      }
+
+      if (needsNotesRebuild) {
+        db.exec(`
+          CREATE TABLE award_film_notes_v2 (
+            award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys', 'golden_globes')),
+            ceremony_year INTEGER NOT NULL,
+            tmdb_id INTEGER NOT NULL,
+            media_type TEXT NOT NULL DEFAULT 'movie',
+            citation_zh TEXT,
+            llm_model TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (award_body, ceremony_year, tmdb_id, media_type)
+          );
+          INSERT INTO award_film_notes_v2 (
+            award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at
+          )
+          SELECT
+            award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at
+          FROM award_film_notes;
+          DROP TABLE award_film_notes;
+          ALTER TABLE award_film_notes_v2 RENAME TO award_film_notes;
+        `);
+      }
+
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+  }
+
+  // Idempotent column additions in case media_awards already had the new CHECK constraint without these columns
+  const mediaAwardCols = db.prepare(`PRAGMA table_info(media_awards)`).all() as { name: string }[];
+  if (!mediaAwardCols.some((c) => c.name === 'track')) {
+    db.exec(`ALTER TABLE media_awards ADD COLUMN track TEXT;`);
+  }
+  if (!mediaAwardCols.some((c) => c.name === 'network')) {
+    db.exec(`ALTER TABLE media_awards ADD COLUMN network TEXT;`);
+  }
+  if (!mediaAwardCols.some((c) => c.name === 'season_number')) {
+    db.exec(`ALTER TABLE media_awards ADD COLUMN season_number INTEGER;`);
+  }
+
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_media_awards_body_year
       ON media_awards(award_body, ceremony_year DESC, is_winner DESC);
     CREATE INDEX IF NOT EXISTS idx_media_awards_category

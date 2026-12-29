@@ -49,6 +49,21 @@
 - [x] Phase 1 · Step 4：影片专属奥斯卡档案抽屉（PC Portal 右抽屉 / 移动 `vaul` 底抽屉 + `?film=` 深链）、按奖项纵览 30 年画廊（`全部汇总` + 补片进度 + 移动 3 列海报墙）、全量回归与 E2E 验收（含 `READ_ONLY_MODE=true` 守卫）
 - [x] Phase 2 · Step 5：AI 策展文案批处理（`awards_ai_curate`，配置就绪时自动生成年度定调与授奖词，未配置时优雅跳过）、影人 30 年冲奥轨迹弧线、纵览高阶策展标签（横扫局/最大陪跑/独立厂牌奇迹/非英语破局）、详情/影人页月桂微标反向跳转与实机 E2E 验收
 - [x] 收尾性能优化（零境外外链，保持离线/局域网可用）：Vite 构建插件裁剪 `@fontsource/noto-sans-sc` 仅保留简体分片（剔除 `extra` 7.6 MB 生僻字包与冗余子集），将 `Outfit` + `Noto Sans SC` 移至 `AwardsPage` 按需懒加载，并对 6 个二级路由做 `React.lazy` + `Suspense` 分包；服务端启用 `hono/compress`（gzip）与 SPA fallback `Cache-Control: no-cache`，补全搜索/抽签/影人页 `resolveMediaUrl` 宽度档位。量化收益：首屏 `index-*.css` `554.6 → 121.7 KB`（gz `192.2 → 17.4 KB`，-90.9%）、主包 `index-*.js` `309.0 → 138.0 KB`（gz `78.5 → 39.4 KB`，-49.8%）、`.woff2` 产物 `14.72 → 7.06 MB`（-52.1%）、`dist/assets` 总量 `16.24 → 8.45 MB`（-48.0%）、`/api/home` 传输 `138.9 → 48.8 KB` gz、`/api/awards/ceremonies/2024` `45.9 → 6.5 KB` gz
+- [x] 多奖项底座泛化重构（2026-12-29）：扩展 `AwardBody` 与 `AWARD_BODY_META`（`oscars` / `emmys` / `golden_globes`）、SQLite 三表 `CHECK` 约束无损自动迁移与 `track` / `network` / `season_number` 字段、后端路由/服务去硬编码与 TV/电影联合去重、CSS `[data-award-theme]` 语义变量（含艾美观众缘中性银白 `#D4D4D8` 防撞色）、`AwardBodyIcon`（内联 `EmmyAtomIcon` & `GlobeMeridianIcon`）、5 处 Portal 主题透传及跨页 `?body=` 徽标联动（`pnpm test` 31/31 通过）
+
+## Phase 5.9：艾美奖（Primetime Emmy Awards）典藏专题（已完成并上线，2026-12-29）
+> 详细定稿规范与新 session 提示词见 [emmys-feature-spec.md](design-specs/emmys/emmys-feature-spec.md) 与 [antigravity-prompt.md](design-specs/emmys/antigravity-prompt.md)
+- [x] 视觉参考图（`refs/01~04.jpg`）、极细原子图标（`assets/emmy-atom-minimal.svg`）与技术评审定稿（含 6 项红线与 ~33 项标准品类字典）
+- [x] 补充 `EMMY_CATEGORIES` 与离线校验种子 `emmys-seed-1996-2026.json`（31 届、4,380 条记录，赛季归属年规避 75th/76th 冲突、标准化 `network`、全量简体中文片名对齐）
+- [x] 扩展后端增量字段（`trackWinners` / `networkBreakdown` / `cumulativeTotals` / `seriesArc`）与 9 月追新（Wikidata `P4983` + Wikipedia/OpenAI 兜底）
+- [x] 解锁顶栏 `艾美奖 Emmys`、暖钛银主题与斜切三屏 Hero、电视网获奖比例条与自动轮播分栏展台、共用 4 章节均衡档案抽屉、6 列无边框一屏历届目录、去 AI/开发味自然编辑文案与 `DiscoverPage` 多奖项入口升级，完成桌面/移动/只读 E2E 验收
+- [x] 每日自动扩库优先级升级：`oscars → golden_globes → emmys → 12 常规维度`（缺失奖项优先补齐且不受 `maxLibraryItems` 阻断，常规维度仍受上限约束）
+
+## Phase 5.10：金球奖（Golden Globe Awards）典藏专题（前期规划中）
+> 前期设计规划见 [golden-globes-feature-spec.md](design-specs/golden-globes/golden-globes-feature-spec.md)
+- [x] 底层玫瑰古铜色板、`GlobeMeridianIcon`、SQLite `CHECK`、电影/剧集混合 `tmdb_id` 隔离与 1 月追新窗口预留
+- [ ] 准备 `refs/01~04.jpg` 视觉参考图、`GOLDEN_GLOBE_CATEGORIES` 与离线静态种子
+- [ ] 解锁顶栏 `金球奖` 第三强胶囊、双介质筛选与 1 月自动追新
 
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)

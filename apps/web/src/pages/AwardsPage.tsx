@@ -13,21 +13,26 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, Play, Sparkles, WifiOff, RefreshCw } from 'lucide-react';
 import {
   AWARD_CURATED_TAGS,
-  OSCAR_CHRONICLE_CATEGORIES,
   formatCeremonyOrdinal,
+  getAwardBodyMeta,
+  getAwardChronicleCategories,
+  parseAwardBody,
   type AwardCuratedTagKey,
   type AwardFilmQueueItem,
   type AwardHonorCard,
+  type EmmyTrackKey,
 } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
-import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
+import { AwardBodyIcon } from '../components/awards/AwardBodyIcon';
 import { OpticalYearRail } from '../components/awards/OpticalYearRail';
 import { OscarFilmDossierDrawer } from '../components/awards/OscarFilmDossierDrawer';
 import { WinningFilmsShowcase } from '../components/awards/WinningFilmsShowcase';
+import { EmmyTriptychHero } from '../components/awards/EmmyTriptychHero';
+import { EmmyTrackWorkbench } from '../components/awards/EmmyTrackWorkbench';
 
 const DECADE_OPTIONS: { key: string | null; labelZh: string; labelEn: string }[] = [
   { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
@@ -57,12 +62,22 @@ export function AwardsPage() {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const rawBody = searchParams.get('body');
+  const awardBody = parseAwardBody(rawBody);
+  const isEmmy = awardBody === 'emmys';
+  const awardMeta = getAwardBodyMeta(awardBody);
+  const chronicleCategories = getAwardChronicleCategories(awardBody);
+
   const viewMode: 'stage' | 'chronicle' =
     searchParams.get('view') === 'chronicle' ? 'chronicle' : 'stage';
   const urlYear = searchParams.get('year') ? Number(searchParams.get('year')) : null;
-  const urlFilm = searchParams.get('film') ? Number(searchParams.get('film')) : null;
+  const rawFilmParam = searchParams.get('film') || searchParams.get('title');
+  const urlFilm = rawFilmParam ? Number(rawFilmParam) : null;
   const urlCategory = searchParams.get('category') || 'all';
   const urlDecade = searchParams.get('decade') || null;
+  const rawTrackParam = searchParams.get('track');
+  const activeHeroTrack: EmmyTrackKey =
+    rawTrackParam === 'comedy' || rawTrackParam === 'limited' ? rawTrackParam : 'drama';
   const rawTag = searchParams.get('tag');
   const urlTag: AwardCuratedTagKey | null =
     rawTag === 'sweep' || rawTag === 'biggest_snub' || rawTag === 'indie_miracle' || rawTag === 'non_english'
@@ -74,8 +89,8 @@ export function AwardsPage() {
   const hoverLeaveTimer = useRef<number | null>(null);
 
   const ceremoniesQuery = useQuery({
-    queryKey: ['awards', 'ceremonies', 'oscars'],
-    queryFn: () => api.getAwardCeremonies('oscars'),
+    queryKey: ['awards', 'ceremonies', awardBody],
+    queryFn: () => api.getAwardCeremonies(awardBody),
     staleTime: 5 * 60_000,
   });
 
@@ -85,17 +100,17 @@ export function AwardsPage() {
     urlYear && ceremonies.some((c) => c.ceremonyYear === urlYear) ? urlYear : defaultYear;
 
   const ceremonyQuery = useQuery({
-    queryKey: ['awards', 'ceremony', 'oscars', activeYear],
-    queryFn: () => api.getAwardCeremony(activeYear, 'oscars'),
+    queryKey: ['awards', 'ceremony', awardBody, activeYear],
+    queryFn: () => api.getAwardCeremony(activeYear, awardBody),
     enabled: ceremonies.length > 0 && viewMode === 'stage',
     staleTime: 5 * 60_000,
   });
 
   const chronicleQuery = useQuery({
-    queryKey: ['awards', 'chronicle', 'oscars', urlCategory, urlDecade ?? 'all', urlTag ?? 'all'],
+    queryKey: ['awards', 'chronicle', awardBody, urlCategory, urlDecade ?? 'all', urlTag ?? 'all'],
     queryFn: () =>
       api.getAwardChronicle({
-        body: 'oscars',
+        body: awardBody,
         category: urlCategory,
         decade: urlDecade,
         tag: urlTag,
@@ -107,10 +122,12 @@ export function AwardsPage() {
   const detail = ceremonyQuery.data;
   const winningFilms = detail?.winningFilms ?? [];
 
-  // Default selected film when ceremony changes
+  // Default selected film when ceremony changes (Oscars showcase)
   useEffect(() => {
     if (winningFilms.length === 0) return;
-    const exists = selectedFilmKey && winningFilms.some((f) => filmKeyOf(f.tmdbId, f.titleOriginal) === selectedFilmKey);
+    const exists =
+      selectedFilmKey &&
+      winningFilms.some((f) => filmKeyOf(f.tmdbId, f.titleOriginal) === selectedFilmKey);
     if (!exists) {
       const bp = winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0];
       setSelectedFilmKey(filmKeyOf(bp.tmdbId, bp.titleOriginal));
@@ -125,6 +142,15 @@ export function AwardsPage() {
     }
     return winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0];
   }, [winningFilms, selectedFilmKey]);
+
+  const emmyTrackWinners = useMemo<Partial<Record<EmmyTrackKey, AwardFilmQueueItem>>>(() => {
+    if (!isEmmy || !detail) return {};
+    const out: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>> = {};
+    for (const tr of ['drama', 'comedy', 'limited'] as const) {
+      out[tr] = detail.trackWinners?.[tr] ?? detail.winningFilms.find((f) => f.track === tr);
+    }
+    return out;
+  }, [isEmmy, detail]);
 
   const spotlightTmdbId = hoveredFilmTmdbId;
 
@@ -178,12 +204,12 @@ export function AwardsPage() {
   const handleHoverYear = useCallback(
     (year: number) => {
       void qc.prefetchQuery({
-        queryKey: ['awards', 'ceremony', 'oscars', year],
-        queryFn: () => api.getAwardCeremony(year, 'oscars'),
+        queryKey: ['awards', 'ceremony', awardBody, year],
+        queryFn: () => api.getAwardCeremony(year, awardBody),
         staleTime: 5 * 60_000,
       });
     },
-    [qc]
+    [qc, awardBody]
   );
 
   const openDossier = useCallback(
@@ -251,6 +277,19 @@ export function AwardsPage() {
     );
   };
 
+  const heroBp = useMemo(() => {
+    if (!detail) return null;
+    if (isEmmy) {
+      return (
+        emmyTrackWinners[activeHeroTrack] ??
+        detail.winningFilms.find((f) => f.isBestPictureWinner) ??
+        detail.winningFilms[0] ??
+        null
+      );
+    }
+    return detail.winningFilms.find((f) => f.isBestPictureWinner) ?? detail.winningFilms[0] ?? null;
+  }, [detail, isEmmy, emmyTrackWinners, activeHeroTrack]);
+
   if (ceremoniesQuery.isLoading) {
     return <CinemaLoader fullPage />;
   }
@@ -263,7 +302,7 @@ export function AwardsPage() {
             <WifiOff className="h-5 w-5" />
           </div>
           <h1 className="text-lg font-bold text-white">
-            {lang === 'zh' ? '奥斯卡典藏馆加载失败' : 'Failed to Load Oscars Archive'}
+            {lang === 'zh' ? `${awardMeta.nameZh}典藏馆加载失败` : `Failed to Load ${awardMeta.nameEn} Archive`}
           </h1>
           <button
             type="button"
@@ -278,8 +317,7 @@ export function AwardsPage() {
     );
   }
 
-  const heroBp = detail?.winningFilms.find((f) => f.isBestPictureWinner) ?? detail?.winningFilms[0] ?? null;
-  const heroEdition = detail?.ceremony.ceremonyNumber ?? activeYear - 1928;
+  const heroEdition = detail?.ceremony.ceremonyNumber ?? awardMeta.estimateCeremonyNumber(activeYear);
   const heroTitle = heroBp ? (lang === 'zh' ? heroBp.titleZh || heroBp.titleOriginal : heroBp.titleOriginal) : '';
   const heroSubtitle =
     heroBp && lang === 'zh' && heroBp.titleZh && heroBp.titleOriginal !== heroBp.titleZh
@@ -288,40 +326,9 @@ export function AwardsPage() {
 
   const subHeaderPills = (
     <>
-      {/* Left: Awards body capsule (Emmys slot reserved, greyed out) */}
+      {/* Left: Three-body awards capsule (Golden Globes remains disabled placeholder) */}
       <div
-        className={`inline-flex shrink-0 items-center rounded-full border p-1 ${
-          viewMode === 'stage'
-            ? 'border-white/15 bg-black/28 backdrop-blur-md'
-            : 'border-white/[0.09] bg-[#111319]/80'
-        }`}
-      >
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-1 text-xs md:text-[13px] font-semibold text-[#0B0C10] shadow-sm sm:px-4"
-        >
-          <OscarLaurelIcon size={13} className="shrink-0 text-[#8E774D]" />
-          <span className="sm:hidden">{lang === 'zh' ? '奥斯卡' : 'Oscars'}</span>
-          <span className="hidden sm:inline">{lang === 'zh' ? '奥斯卡 Oscars' : 'Oscars'}</span>
-        </button>
-        <button
-          type="button"
-          disabled
-          aria-disabled="true"
-          title={lang === 'zh' ? '艾美奖专题筹备中' : 'Emmy Awards coming soon'}
-          className="inline-flex cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs md:text-[13px] text-zinc-400/80 sm:px-3.5"
-        >
-          <span className="sm:hidden">{lang === 'zh' ? '艾美奖' : 'Emmys'}</span>
-          <span className="hidden sm:inline">{lang === 'zh' ? '艾美奖 Emmys' : 'Emmys'}</span>
-          <span className="hidden rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-zinc-400/80 md:inline">
-            {lang === 'zh' ? '筹备中' : 'Soon'}
-          </span>
-        </button>
-      </div>
-
-      {/* Right: Dual peer view switch */}
-      <div
-        className={`inline-flex shrink-0 items-center rounded-full border p-1 ${
+        className={`inline-flex shrink-0 items-center rounded-full border p-0.5 sm:p-1 ${
           viewMode === 'stage'
             ? 'border-white/15 bg-black/28 backdrop-blur-md'
             : 'border-white/[0.09] bg-[#111319]/80'
@@ -329,8 +336,85 @@ export function AwardsPage() {
       >
         {(
           [
-            { key: 'stage', zh: '届次舞台', shortZh: '舞台', en: 'Ceremony', shortEn: 'Stage' },
-            { key: 'chronicle', zh: '按奖项纵览', shortZh: '纵览', en: 'Chronicle', shortEn: 'Grid' },
+            { key: 'oscars', enabled: true },
+            { key: 'emmys', enabled: true },
+            { key: 'golden_globes', enabled: false },
+          ] as const
+        ).map((slot) => {
+          const slotMeta = getAwardBodyMeta(slot.key);
+          const isActive = awardBody === slot.key && slot.enabled;
+          if (slot.enabled) {
+            return (
+              <button
+                key={slot.key}
+                type="button"
+                onClick={() => {
+                  if (slot.key === awardBody) return;
+                  setSelectedFilmKey(null);
+                  setHoveredFilmTmdbId(null);
+                  updateParams({
+                    body: slot.key,
+                    year: null,
+                    category: null,
+                    film: null,
+                    title: null,
+                    track: null,
+                    tag: null,
+                    decade: null,
+                  });
+                }}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-xs md:text-[13px] ${
+                  isActive
+                    ? 'bg-white text-[#0B0C10] shadow-sm'
+                    : 'text-zinc-200/85 hover:text-white'
+                }`}
+              >
+                <AwardBodyIcon
+                  body={slot.key}
+                  size={12}
+                  className={isActive ? 'shrink-0 text-[var(--award-accent-muted)]' : 'shrink-0 opacity-80'}
+                />
+                <span className="sm:hidden">{lang === 'zh' ? slotMeta.nameZh : slotMeta.nameEn}</span>
+                <span className="hidden sm:inline">
+                  {lang === 'zh' ? `${slotMeta.nameZh} ${slotMeta.nameEn}` : slotMeta.nameEn}
+                </span>
+              </button>
+            );
+          }
+          return (
+            <button
+              key={slot.key}
+              type="button"
+              disabled
+              aria-disabled="true"
+              title={lang === 'zh' ? `${slotMeta.nameZh}专题筹备中` : `${slotMeta.nameEn} coming soon`}
+              className="inline-flex cursor-not-allowed items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] text-zinc-400/80 sm:gap-1.5 sm:px-3.5 sm:text-xs md:text-[13px]"
+            >
+              <AwardBodyIcon body={slot.key} size={12} className="hidden shrink-0 opacity-60 sm:block" />
+              <span className="sm:hidden">{lang === 'zh' ? slotMeta.nameZh : slotMeta.nameEn}</span>
+              <span className="hidden sm:inline">
+                {lang === 'zh' ? `${slotMeta.nameZh} ${slotMeta.nameEn}` : slotMeta.nameEn}
+              </span>
+              <span className="hidden rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-zinc-400/80 lg:inline">
+                {lang === 'zh' ? '筹备中' : 'Soon'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Right: Dual peer view switch */}
+      <div
+        className={`inline-flex shrink-0 items-center rounded-full border p-0.5 sm:p-1 ${
+          viewMode === 'stage'
+            ? 'border-white/15 bg-black/28 backdrop-blur-md'
+            : 'border-white/[0.09] bg-[#111319]/80'
+        }`}
+      >
+        {(
+          [
+            { key: 'stage', zh: '按届浏览', shortZh: '按届', en: 'By Year', shortEn: 'Years' },
+            { key: 'chronicle', zh: '按奖项浏览', shortZh: '按奖项', en: 'By Award', shortEn: 'Awards' },
           ] as const
         ).map((tab) => {
           const active = viewMode === tab.key;
@@ -339,7 +423,7 @@ export function AwardsPage() {
               key={tab.key}
               type="button"
               onClick={() => updateParams({ view: tab.key })}
-              className={`relative whitespace-nowrap rounded-full px-3.5 py-1 text-xs md:text-[13px] font-medium transition sm:px-4 ${
+              className={`relative whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition sm:px-4 sm:text-xs md:text-[13px] ${
                 active ? 'text-[#0B0C10]' : 'text-zinc-200/85 hover:text-white'
               }`}
             >
@@ -347,7 +431,7 @@ export function AwardsPage() {
                 <motion.span
                   layoutId="awards-view-pill"
                   transition={TAB_SPRING}
-                  className="absolute inset-0 rounded-full bg-[var(--oscar-gold-bright)] shadow-[0_4px_18px_rgba(232,207,156,0.28)]"
+                  className="absolute inset-0 rounded-full bg-[var(--award-accent-bright)] shadow-[0_4px_18px_var(--award-accent-shadow)]"
                 />
               )}
               <span className="relative z-10 sm:hidden">{lang === 'zh' ? tab.shortZh : tab.shortEn}</span>
@@ -361,11 +445,12 @@ export function AwardsPage() {
 
   return (
     <div
+      data-award-theme={awardBody}
       className="awards-typography relative min-h-screen bg-[#0B0C10] pb-12"
       style={{
         backgroundImage: ambientColor
-          ? `radial-gradient(ellipse 75% 42% at 50% 0%, ${ambientColor}24, transparent 70%), radial-gradient(ellipse 65% 35% at 75% 18%, rgba(212,180,117,0.11), transparent 70%)`
-          : `radial-gradient(ellipse 70% 38% at 50% 0%, rgba(212,180,117,0.14), transparent 70%)`,
+          ? `radial-gradient(ellipse 75% 42% at 50% 0%, ${ambientColor}24, transparent 70%), radial-gradient(ellipse 65% 35% at 75% 18%, var(--award-accent-ambient-soft), transparent 70%)`
+          : `radial-gradient(ellipse 70% 38% at 50% 0%, var(--award-accent-ambient), transparent 70%)`,
       }}
     >
       {viewMode === 'chronicle' && (
@@ -375,9 +460,61 @@ export function AwardsPage() {
       )}
 
       {viewMode === 'stage' ? (
+        isEmmy ? (
+          <>
+            {/* =================================================================
+                EMMYS SCREEN 1 · Unequal 3-Panel Triptych Split Stage
+                ================================================================= */}
+            <EmmyTriptychHero
+              ceremonyNumber={heroEdition}
+              year={activeYear}
+              trackWinners={emmyTrackWinners}
+              activeTrack={activeHeroTrack}
+              onSelectTrack={(tr) => updateParams({ track: tr }, true)}
+              onOpenDossier={openDossier}
+              onOpenTrailer={openFilmTrailer}
+              subHeaderPills={subHeaderPills}
+              isLoading={ceremonyQuery.isLoading}
+              lang={lang}
+            />
+
+            {/* Single Unified Sticky Optical Year Rail (shared borderless 6-col index modal) */}
+            <div className="sticky top-16 z-40 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+              <div className="mx-auto max-w-[1600px]">
+                <OpticalYearRail
+                  awardBody={awardBody}
+                  ceremonies={ceremonies}
+                  selectedYear={activeYear}
+                  onSelectYear={handleSelectYear}
+                  onHoverYear={handleHoverYear}
+                  viewMode={viewMode}
+                  onViewModeChange={(m) => updateParams({ view: m })}
+                  mode="sticky"
+                  lang={lang}
+                />
+              </div>
+            </div>
+
+            {/* EMMYS SCREEN 2 & 3 · Network Dominance Scale + 3-Track Channel Workbench */}
+            {detail && (
+              <EmmyTrackWorkbench
+                year={activeYear}
+                ceremonyNumber={detail.ceremony.ceremonyNumber}
+                detail={detail}
+                activeTrack={activeHeroTrack}
+                onSelectTrack={(tr) => updateParams({ track: tr }, true)}
+                spotlightTmdbId={spotlightTmdbId}
+                onHoverFilm={handleHoverFilm}
+                onOpenDossier={openDossier}
+                pauseExternally={Boolean(urlFilm) || searchOpen || settingsOpen || Boolean(trailerItem)}
+                lang={lang}
+              />
+            )}
+          </>
+        ) : (
         <>
           {/* =================================================================
-              SCREEN 1 · Full-bleed edge-to-edge Best Picture Hero
+              OSCARS SCREEN 1 · Full-bleed edge-to-edge Best Picture Hero
               (Zero boxed border — matches HomePage & DetailPage immersion)
               ================================================================= */}
           <section className="relative isolate w-full overflow-hidden bg-[#0B0C10] md:h-[70vh] md:min-h-[540px] md:max-h-[780px]">
@@ -442,13 +579,13 @@ export function AwardsPage() {
                 {/* Hero edition numeral */}
                 <div className="max-w-xl">
                   <div className="flex items-center gap-2.5">
-                    <OscarLaurelIcon size={20} className="text-[var(--oscar-gold-primary)]" />
-                    <span className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.22em] text-[var(--oscar-gold-bright)]/85">
-                      {lang === 'zh' ? '奥斯卡金像奖 · 年度典藏' : 'ACADEMY AWARDS · ARCHIVE'}
+                    <AwardBodyIcon body={awardBody} size={20} className="text-[var(--award-accent-primary)]" />
+                    <span className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.22em] text-[var(--award-accent-bright)]/85">
+                      {lang === 'zh' ? awardMeta.archiveTitleZh : awardMeta.archiveTitleEn}
                     </span>
                   </div>
 
-                  <div className="mt-3 text-[clamp(2.85rem,4.8vw,5.25rem)] font-extralight leading-none tracking-[-0.03em] tabular-nums text-[var(--oscar-gold-bright)]">
+                  <div className="mt-3 text-[clamp(2.85rem,4.8vw,5.25rem)] font-extralight leading-none tracking-[-0.03em] tabular-nums text-[var(--award-accent-bright)]">
                     {formatCeremonyOrdinal(heroEdition)}{' '}
                     <span className="text-white/25">·</span>{' '}
                     <span className="text-white/95">{activeYear}</span>
@@ -457,106 +594,106 @@ export function AwardsPage() {
 
                 {/* Hero Best Picture details */}
                 {heroBp && (
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={`hero-copy-${activeYear}`}
-                      initial={{ opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.34, ease: CINEMA_EASE }}
-                      className="max-w-2xl"
-                    >
-                      <div className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-primary)]">
-                        {lang === 'zh' ? '最佳影片 · BEST PICTURE' : 'BEST PICTURE WINNER'}
-                      </div>
+                  <div className="max-w-2xl">
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={`hero-copy-${awardBody}-${activeYear}`}
+                        initial={{ opacity: 0, y: 16 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        transition={{ duration: 0.34, ease: CINEMA_EASE }}
+                      >
+                        <div className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.2em] text-[var(--award-accent-primary)]">
+                          {lang === 'zh' ? '最佳影片 · BEST PICTURE' : 'BEST PICTURE WINNER'}
+                        </div>
 
-                      <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                        <h1 className="text-[clamp(2rem,3.6vw,3.75rem)] font-bold leading-[1.08] tracking-tight text-white">
-                          {heroTitle}
-                        </h1>
-                        {heroSubtitle && (
-                          <span className="text-base md:text-lg xl:text-xl font-light uppercase tracking-[0.14em] text-zinc-200/85">
-                            {heroSubtitle}
+                        <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                          <h1 className="text-[clamp(2rem,3.6vw,3.75rem)] font-bold leading-[1.08] tracking-tight text-white">
+                            {heroTitle}
+                          </h1>
+                          {heroSubtitle && (
+                            <span className="text-base md:text-lg xl:text-xl font-light uppercase tracking-[0.14em] text-zinc-200/85">
+                              {heroSubtitle}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] md:text-sm xl:text-[15px] text-zinc-200/90 tabular-nums">
+                          {heroBp.directorName && (
+                            <span>
+                              {lang === 'zh' ? `导演：${heroBp.directorName}` : `Dir. ${heroBp.directorName}`}
+                            </span>
+                          )}
+                          {heroBp.directorName && <span className="text-zinc-500">·</span>}
+                          <span className="text-[var(--award-accent-bright)]">
+                            {lang === 'zh'
+                              ? `${heroBp.winsCount} 项获奖 / ${heroBp.nominationsCount} 项提名`
+                              : `${heroBp.winsCount} wins / ${heroBp.nominationsCount} noms`}
                           </span>
-                        )}
-                      </div>
+                        </div>
 
-                      <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] md:text-sm xl:text-[15px] text-zinc-200/90 tabular-nums">
-                        {heroBp.directorName && (
-                          <span>
-                            {lang === 'zh' ? `导演：${heroBp.directorName}` : `Dir. ${heroBp.directorName}`}
-                          </span>
-                        )}
-                        <span className="text-zinc-500">·</span>
-                        <span className="text-[var(--oscar-gold-bright)]">
-                          {lang === 'zh'
-                            ? `${heroBp.winsCount} 项获奖 / ${heroBp.nominationsCount} 项提名`
-                            : `${heroBp.winsCount} wins / ${heroBp.nominationsCount} noms`}
-                        </span>
-                      </div>
-
-                      {/* Honest rating micro-badges (hidden when null; show TMDB fallback honestly) */}
-                      {(heroBp.ratings?.imdb ||
-                        heroBp.ratings?.rt ||
-                        heroBp.ratings?.mc ||
-                        heroBp.ratings?.douban ||
-                        heroBp.ratings?.tmdb) && (
-                        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
-                          {heroBp.ratings.imdb != null && heroBp.ratings.imdb > 0 && (
-                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
-                              IMDb <strong className="font-semibold text-white">{heroBp.ratings.imdb.toFixed(1)}</strong>
-                            </span>
-                          )}
-                          {heroBp.ratings.rt != null && heroBp.ratings.rt > 0 && (
-                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
-                              RT <strong className="font-semibold text-white">{heroBp.ratings.rt}%</strong>
-                            </span>
-                          )}
-                          {heroBp.ratings.mc != null && heroBp.ratings.mc > 0 && (
-                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
-                              MC <strong className="font-semibold text-[var(--oscar-gold-bright)]">{heroBp.ratings.mc}</strong>
-                            </span>
-                          )}
-                          {heroBp.ratings.douban != null && heroBp.ratings.douban > 0 && (
-                            <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
-                              {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
-                              <strong className="font-semibold text-white">{heroBp.ratings.douban.toFixed(1)}</strong>
-                            </span>
-                          )}
-                          {!heroBp.ratings.imdb &&
-                            !heroBp.ratings.douban &&
-                            heroBp.ratings.tmdb != null &&
-                            heroBp.ratings.tmdb > 0 && (
+                        {(heroBp.ratings?.imdb ||
+                          heroBp.ratings?.rt ||
+                          heroBp.ratings?.mc ||
+                          heroBp.ratings?.douban ||
+                          heroBp.ratings?.tmdb) && (
+                          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
+                            {heroBp.ratings.imdb != null && heroBp.ratings.imdb > 0 && (
                               <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
-                                TMDB <strong className="font-semibold text-white">{heroBp.ratings.tmdb.toFixed(1)}</strong>
+                                IMDb <strong className="font-semibold text-white">{heroBp.ratings.imdb.toFixed(1)}</strong>
                               </span>
                             )}
-                        </div>
-                      )}
+                            {heroBp.ratings.rt != null && heroBp.ratings.rt > 0 && (
+                              <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                                RT <strong className="font-semibold text-white">{heroBp.ratings.rt}%</strong>
+                              </span>
+                            )}
+                            {heroBp.ratings.mc != null && heroBp.ratings.mc > 0 && (
+                              <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                                MC <strong className="font-semibold text-[var(--award-accent-bright)]">{heroBp.ratings.mc}</strong>
+                              </span>
+                            )}
+                            {heroBp.ratings.douban != null && heroBp.ratings.douban > 0 && (
+                              <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                                {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
+                                <strong className="font-semibold text-white">{heroBp.ratings.douban.toFixed(1)}</strong>
+                              </span>
+                            )}
+                            {!heroBp.ratings.imdb &&
+                              !heroBp.ratings.douban &&
+                              heroBp.ratings.tmdb != null &&
+                              heroBp.ratings.tmdb > 0 && (
+                                <span className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-zinc-100 backdrop-blur-sm">
+                                  TMDB <strong className="font-semibold text-white">{heroBp.ratings.tmdb.toFixed(1)}</strong>
+                                </span>
+                              )}
+                          </div>
+                        )}
 
-                      <div className="mt-6 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => openDossier(heroBp.tmdbId, activeYear)}
-                          className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black shadow-lg transition hover:bg-zinc-200"
-                        >
-                          {lang === 'zh' ? '展开奥斯卡档案' : 'Open Dossier'}
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-
-                        {heroBp.primaryTrailerKey && (
+                        <div className="mt-6 flex flex-wrap items-center gap-3">
                           <button
                             type="button"
-                            onClick={() => openFilmTrailer(heroBp)}
-                            className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/38 px-5 py-3 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15"
+                            onClick={() => openDossier(heroBp.tmdbId, activeYear)}
+                            className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black shadow-lg transition hover:bg-zinc-200"
                           >
-                            <Play className="h-4 w-4 fill-current" />
-                            {lang === 'zh' ? '预告片' : 'Trailer'}
+                            {lang === 'zh' ? `查看${awardMeta.nameZh}档案` : 'View Dossier'}
+                            <ArrowRight className="h-4 w-4" />
                           </button>
-                        )}
-                      </div>
-                    </motion.div>
-                  </AnimatePresence>
+
+                          {heroBp.primaryTrailerKey && (
+                            <button
+                              type="button"
+                              onClick={() => openFilmTrailer(heroBp)}
+                              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/38 px-5 py-3 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15"
+                            >
+                              <Play className="h-4 w-4 fill-current" />
+                              {lang === 'zh' ? '预告片' : 'Trailer'}
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    </AnimatePresence>
+                  </div>
                 )}
               </div>
             )}
@@ -566,6 +703,7 @@ export function AwardsPage() {
           <div className="sticky top-16 z-40 -mt-1 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
             <div className="mx-auto max-w-[1600px]">
               <OpticalYearRail
+                awardBody={awardBody}
                 ceremonies={ceremonies}
                 selectedYear={activeYear}
                 onSelectYear={handleSelectYear}
@@ -581,30 +719,30 @@ export function AwardsPage() {
           {/* =================================================================
               SCREEN 2 · Full-Width Winning Films Showcase + Horizontal Filmstrip Dock
               ================================================================= */}
-          {detail && activeFilm && (
+          {detail && winningFilms.length > 0 && (
             <section className="mx-auto max-w-[1600px] px-4 pt-10 md:px-10 md:pt-12">
               {/* Editorial Tagline & Highlights Bar */}
               <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-muted)]">
-                    {formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} ACADEMY AWARDS · {activeYear}
+                  <div className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-muted)]">
+                    {formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} {awardMeta.fullNameEn.toUpperCase()} · {activeYear}
                   </div>
                   <h2 className="mt-1.5 text-2xl md:text-[28px] xl:text-[32px] font-semibold leading-snug tracking-tight text-white">
                     {detail.ceremony.editorialTagline ||
                       (detail.ceremony.highlights?.biggestWinner
                         ? lang === 'zh'
-                          ? `第 ${detail.ceremony.ceremonyNumber} 届奥斯卡 · 《${detail.ceremony.highlights.biggestWinner.titleZh || detail.ceremony.highlights.biggestWinner.titleEn}》揽获 ${detail.ceremony.highlights.biggestWinner.wins} 项大奖`
-                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} Oscars · ${detail.ceremony.highlights.biggestWinner.titleEn} (${detail.ceremony.highlights.biggestWinner.wins} Wins)`
+                          ? `第 ${detail.ceremony.ceremonyNumber} 届${awardMeta.nameZh} · 《${detail.ceremony.highlights.biggestWinner.titleZh || detail.ceremony.highlights.biggestWinner.titleEn}》揽获 ${detail.ceremony.highlights.biggestWinner.wins} 项大奖`
+                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} ${awardMeta.nameEn} · ${detail.ceremony.highlights.biggestWinner.titleEn} (${detail.ceremony.highlights.biggestWinner.wins} Wins)`
                         : lang === 'zh'
-                          ? `第 ${detail.ceremony.ceremonyNumber} 届奥斯卡金像奖`
-                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} Academy Awards`)}
+                          ? `第 ${detail.ceremony.ceremonyNumber} 届${awardMeta.fullNameZh}`
+                          : `${formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} ${awardMeta.fullNameEn}`)}
                   </h2>
                 </div>
 
                 {/* Highlight pills */}
                 <div className="flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
                   {detail.ceremony.highlights?.biggestWinner && (
-                    <span className="rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3.5 py-1.5 text-[var(--oscar-gold-bright)]">
+                    <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3.5 py-1.5 text-[var(--award-accent-bright)]">
                       {lang === 'zh' ? '最大赢家' : 'Top Winner'} ·{' '}
                       {detail.ceremony.highlights.biggestWinner.titleZh ||
                         detail.ceremony.highlights.biggestWinner.titleEn}{' '}
@@ -626,24 +764,27 @@ export function AwardsPage() {
                   {detail.ceremony.highlights?.topStudios &&
                     detail.ceremony.highlights.topStudios.length > 0 && (
                       <span className="hidden rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-zinc-400 sm:inline">
-                        {lang === 'zh' ? '厂牌' : 'Studios'} ·{' '}
+                        {lang === 'zh' ? '出品' : 'Studios'} ·{' '}
                         {detail.ceremony.highlights.topStudios.slice(0, 2).join(' / ')}
                       </span>
                     )}
                 </div>
               </div>
 
-              <WinningFilmsShowcase
-                year={activeYear}
-                ceremonyNumber={detail.ceremony.ceremonyNumber}
-                films={winningFilms}
-                activeFilm={activeFilm}
-                onSelectFilmKey={setSelectedFilmKey}
-                onHoverFilm={handleHoverFilm}
-                onOpenDossier={openDossier}
-                pauseExternally={Boolean(urlFilm) || searchOpen || settingsOpen || Boolean(trailerItem)}
-                lang={lang}
-              />
+              {activeFilm && (
+                <WinningFilmsShowcase
+                  awardBody={awardBody}
+                  year={activeYear}
+                  ceremonyNumber={detail.ceremony.ceremonyNumber}
+                  films={winningFilms}
+                  activeFilm={activeFilm}
+                  onSelectFilmKey={setSelectedFilmKey}
+                  onHoverFilm={handleHoverFilm}
+                  onOpenDossier={openDossier}
+                  pauseExternally={Boolean(urlFilm) || searchOpen || settingsOpen || Boolean(trailerItem)}
+                  lang={lang}
+                />
+              )}
             </section>
           )}
 
@@ -686,7 +827,7 @@ export function AwardsPage() {
                           }}
                           className={`cinema-card-motion group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
                             lit
-                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.16)]'
+                              ? '-translate-y-1 border-[var(--award-accent-border)] shadow-[0_14px_38px_var(--award-accent-glow)]'
                               : dimmed
                                 ? 'border-white/[0.06] opacity-45'
                                 : 'border-white/[0.07] hover:border-white/20'
@@ -701,7 +842,7 @@ export function AwardsPage() {
                             />
                           ) : (
                             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1F2B] via-[#13151B] to-[#0D0F14]">
-                              <span className="text-4xl font-extralight tracking-wider text-[var(--oscar-gold-muted)]">
+                              <span className="text-4xl font-extralight tracking-wider text-[var(--award-accent-muted)]">
                                 {getInitials(card.recipientName)}
                               </span>
                             </div>
@@ -710,13 +851,13 @@ export function AwardsPage() {
                           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/88 via-[#0B0C10]/14 via-45% to-transparent" />
 
                           {lit && (
-                            <div className="absolute right-3 top-3 text-[var(--oscar-gold-bright)]">
-                              <OscarLaurelIcon size={18} />
+                            <div className="absolute right-3 top-3 text-[var(--award-accent-bright)]">
+                              <AwardBodyIcon body={awardBody} size={18} />
                             </div>
                           )}
 
                           <div className="absolute inset-x-4 bottom-4">
-                            <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--oscar-gold-primary)]">
+                            <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--award-accent-primary)]">
                               {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                             </div>
                             <div className="mt-1 truncate text-base xl:text-[18px] font-semibold text-white">
@@ -733,7 +874,7 @@ export function AwardsPage() {
                 </div>
               )}
 
-              {/* Feature & Craft Full-Bleed 16:9 Cinema Gallery */}
+              {/* Feature & Craft Full-Bleed 16:9 Cinema Gallery (Oscars mode) */}
               {detail.featureWinners.length > 0 && (
                 <div>
                   <div className="mb-5 flex items-baseline justify-between">
@@ -770,7 +911,7 @@ export function AwardsPage() {
                           }}
                           className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
                             lit
-                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.18)]'
+                              ? '-translate-y-1 border-[var(--award-accent-border)] shadow-[0_14px_38px_var(--award-accent-glow)]'
                               : dimmed
                                 ? 'border-white/[0.05] opacity-45'
                                 : 'border-white/[0.08] hover:border-white/25'
@@ -788,14 +929,14 @@ export function AwardsPage() {
                           ) : (
                             <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F15] p-6">
                               <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/[0.06]" />
-                              <OscarLaurelIcon size={72} className="text-[var(--oscar-gold-muted)]/14" />
+                              <AwardBodyIcon body={awardBody} size={72} className="text-[var(--award-accent-muted)]/14" />
                             </div>
                           )}
 
                           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/94 via-[#0B0C10]/30 to-transparent" />
 
                           {/* Top-left crisp category pill */}
-                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--oscar-gold-bright)] ring-1 ring-[var(--oscar-gold-border)]/50">
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/50">
                             {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                           </span>
 
@@ -811,12 +952,13 @@ export function AwardsPage() {
                                 </div>
                               )}
                             </div>
-                            <OscarLaurelIcon
+                            <AwardBodyIcon
+                              body={awardBody}
                               size={16}
                               className={
                                 lit
-                                  ? 'mb-0.5 shrink-0 text-[var(--oscar-gold-bright)]'
-                                  : 'mb-0.5 shrink-0 text-[var(--oscar-gold-muted)]/80'
+                                  ? 'mb-0.5 shrink-0 text-[var(--award-accent-bright)]'
+                                  : 'mb-0.5 shrink-0 text-[var(--award-accent-muted)]/80'
                               }
                             />
                           </div>
@@ -863,7 +1005,7 @@ export function AwardsPage() {
                           }}
                           className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl border bg-[#13151B] text-left ${
                             lit
-                              ? '-translate-y-1 border-[var(--oscar-gold-border)] shadow-[0_14px_38px_rgba(212,180,117,0.16)]'
+                              ? '-translate-y-1 border-[var(--award-accent-border)] shadow-[0_14px_38px_var(--award-accent-glow)]'
                               : dimmed
                                 ? 'border-white/[0.05] opacity-45'
                                 : 'border-white/[0.08] hover:border-white/25'
@@ -881,14 +1023,14 @@ export function AwardsPage() {
                           ) : (
                             <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F15] p-6">
                               <div className="pointer-events-none absolute inset-3 rounded-xl border border-white/[0.06]" />
-                              <OscarLaurelIcon size={64} className="text-[var(--oscar-gold-muted)]/14" />
+                              <AwardBodyIcon body={awardBody} size={64} className="text-[var(--award-accent-muted)]/14" />
                             </div>
                           )}
 
                           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0C10]/94 via-[#0B0C10]/26 to-transparent" />
 
                           {/* Top-left crisp category pill */}
-                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--oscar-gold-bright)] ring-1 ring-[var(--oscar-gold-border)]/45">
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/45">
                             {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                           </span>
 
@@ -904,12 +1046,13 @@ export function AwardsPage() {
                                 </div>
                               )}
                             </div>
-                            <OscarLaurelIcon
+                            <AwardBodyIcon
+                              body={awardBody}
                               size={14}
                               className={
                                 lit
-                                  ? 'mb-0.5 shrink-0 text-[var(--oscar-gold-bright)]'
-                                  : 'mb-0.5 shrink-0 text-[var(--oscar-gold-muted)]/75'
+                                  ? 'mb-0.5 shrink-0 text-[var(--award-accent-bright)]'
+                                  : 'mb-0.5 shrink-0 text-[var(--award-accent-muted)]/75'
                               }
                             />
                           </div>
@@ -922,6 +1065,7 @@ export function AwardsPage() {
             </section>
           )}
         </>
+        )
       ) : (
         /* =================================================================
            VIEW 2 · Chronicle Gallery (按奖项纵览 · 30-year Poster Wall)
@@ -940,7 +1084,7 @@ export function AwardsPage() {
             >
               {lang === 'zh' ? '全部汇总' : 'All'}
             </button>
-            {OSCAR_CHRONICLE_CATEGORIES.map((cat) => {
+            {chronicleCategories.map((cat) => {
               const active = urlCategory === cat.key;
               return (
                 <button
@@ -963,13 +1107,13 @@ export function AwardsPage() {
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             {/* Curated tags (Phase 2) */}
             <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
-              <Sparkles className="mr-1 h-4 w-4 shrink-0 text-[var(--oscar-gold-muted)]" />
+              <Sparkles className="mr-1 h-4 w-4 shrink-0 text-[var(--award-accent-muted)]" />
               <button
                 type="button"
                 onClick={() => updateParams({ tag: null })}
                 className={`h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
                   urlTag === null
-                    ? 'border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] text-[var(--oscar-gold-bright)]'
+                    ? 'border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] text-[var(--award-accent-bright)]'
                     : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
                 }`}
               >
@@ -984,7 +1128,7 @@ export function AwardsPage() {
                     onClick={() => updateParams({ tag: active ? null : t.key })}
                     className={`h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
                       active
-                        ? 'border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] text-[var(--oscar-gold-bright)]'
+                        ? 'border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] text-[var(--award-accent-bright)]'
                         : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -1005,7 +1149,7 @@ export function AwardsPage() {
                   </span>
                   <div className="h-[2px] w-16 overflow-hidden rounded-full bg-white/12">
                     <div
-                      className="h-full rounded-full bg-[var(--oscar-gold-bright)] transition-all duration-500"
+                      className="h-full rounded-full bg-[var(--award-accent-bright)] transition-all duration-500"
                       style={{
                         width: `${Math.min(
                           100,
@@ -1049,7 +1193,7 @@ export function AwardsPage() {
             </div>
           ) : (chronicleQuery.data?.items.length ?? 0) === 0 ? (
             <div className="rounded-2xl border border-white/[0.06] bg-[#13151B] py-20 text-center text-sm text-zinc-500">
-              {lang === 'zh' ? '当前筛选条件下暂无影片记录' : 'No titles match the current filter'}
+              {lang === 'zh' ? '当前筛选条件下暂无获奖作品' : 'No titles match the current filter'}
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:gap-4 lg:grid-cols-6">
@@ -1065,7 +1209,7 @@ export function AwardsPage() {
                       <button
                         type="button"
                         onClick={() => handleSelectYear(item.ceremonyYear)}
-                        className="text-xs xl:text-[13px] font-medium tabular-nums text-zinc-400 transition hover:text-[var(--oscar-gold-bright)]"
+                        className="text-xs xl:text-[13px] font-medium tabular-nums text-zinc-400 transition hover:text-[var(--award-accent-bright)]"
                       >
                         {item.ceremonyYear}
                       </button>
@@ -1078,7 +1222,7 @@ export function AwardsPage() {
                     <button
                       type="button"
                       onClick={() => openDossier(item.tmdbId, item.ceremonyYear)}
-                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-[#13151B] text-left group-hover:-translate-y-1 group-hover:scale-[1.02] group-hover:border-[var(--oscar-gold-border)] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.75)]"
+                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/[0.06] bg-[#13151B] text-left group-hover:-translate-y-1 group-hover:scale-[1.02] group-hover:border-[var(--award-accent-border)] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.75)]"
                     >
                       {item.posterUrl ? (
                         <CinemaImage
@@ -1091,7 +1235,7 @@ export function AwardsPage() {
                         />
                       ) : (
                         <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1B1E29] to-[#0E1015] p-3 text-center">
-                          <OscarLaurelIcon size={22} className="mb-2 text-[var(--oscar-gold-muted)]" />
+                          <AwardBodyIcon body={awardBody} size={22} className="mb-2 text-[var(--award-accent-muted)]" />
                           <span className="line-clamp-3 text-xs font-medium text-zinc-300">{title}</span>
                         </div>
                       )}
@@ -1106,7 +1250,7 @@ export function AwardsPage() {
                       {/* Desktop Hover Reveal Overlay */}
                       <div className="absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/40 to-transparent p-3 opacity-0 transition-opacity duration-300 md:flex group-hover:opacity-100">
                         <div className="truncate text-[13px] font-semibold text-white">{title}</div>
-                        <div className="mt-0.5 text-xs tabular-nums text-[var(--oscar-gold-bright)]">
+                        <div className="mt-0.5 text-xs tabular-nums text-[var(--award-accent-bright)]">
                           {item.winsCount}W / {item.nominationsCount}N
                         </div>
                       </div>
@@ -1116,14 +1260,14 @@ export function AwardsPage() {
                     <div className="mt-2 px-0.5">
                       <div className="truncate text-[13px] xl:text-sm font-medium text-zinc-200">{title}</div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
-                        <OscarLaurelIcon size={12} className="shrink-0 text-[var(--oscar-gold-primary)]" />
+                        <AwardBodyIcon body={awardBody} size={12} className="shrink-0 text-[var(--award-accent-primary)]" />
                         <span className="truncate tabular-nums">
                           {urlTag !== null && urlCategory === 'all'
                             ? lang === 'zh'
-                              ? `${item.winsCount} 冠 / ${item.nominationsCount} 提`
+                              ? `${item.winsCount} 奖 / ${item.nominationsCount} 提`
                               : `${item.winsCount}W / ${item.nominationsCount}N`
                             : lang === 'zh'
-                              ? `${item.categoryNameZh} · ${item.winsCount}冠`
+                              ? `${item.categoryNameZh} · ${item.winsCount} 奖`
                               : `${item.winsCount}W/${item.nominationsCount}N`}
                         </span>
                       </div>
@@ -1138,6 +1282,8 @@ export function AwardsPage() {
 
       {/* Film-Exclusive Dossier Drawer (PC Portal Right Slide / Mobile vaul Sheet) */}
       <OscarFilmDossierDrawer
+        awardBody={awardBody}
+        mediaType={isEmmy ? 'tv' : 'movie'}
         tmdbId={urlFilm && Number.isFinite(urlFilm) ? urlFilm : null}
         ceremonyYear={urlYear ?? activeYear}
         onClose={closeDossier}

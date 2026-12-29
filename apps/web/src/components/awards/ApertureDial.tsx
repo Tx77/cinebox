@@ -18,7 +18,7 @@ const LeicaTicksBase = memo(function LeicaTicksBase() {
     <g>
       <circle cx="80" cy="80" r="62" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
       <circle cx="80" cy="80" r="74" stroke="rgba(255,255,255,0.04)" strokeWidth="0.75" />
-      <g stroke="rgba(212,180,117,0.38)" strokeWidth="1" strokeLinecap="round">
+      <g stroke="var(--award-accent-tick)" strokeWidth="1" strokeLinecap="round">
         {MAJOR_ANGLES.map((deg) => (
           <line key={deg} x1="80" y1="6" x2="80" y2="14" transform={`rotate(${deg} 80 80)`} />
         ))}
@@ -69,24 +69,24 @@ export function ApertureDial({
 
         {ratio > 0 && (
           <>
-            {/* Subtle wide champagne halo ring (no runtime SVG drop-shadow filter) */}
+            {/* Subtle wide accent halo ring (no runtime SVG drop-shadow filter) */}
             <motion.circle
               cx="80"
               cy="80"
               r="62"
-              stroke="rgba(212,180,117,0.22)"
+              stroke="var(--award-accent-halo)"
               strokeWidth="6"
               strokeLinecap="round"
               initial={{ pathLength: 0 }}
               animate={{ pathLength: ratio }}
               transition={{ duration: 0.9, ease: CINEMA_EASE }}
             />
-            {/* Sharp 1.8px architectural champagne gold arc */}
+            {/* Sharp 1.8px architectural accent arc */}
             <motion.circle
               cx="80"
               cy="80"
               r="62"
-              stroke="var(--oscar-gold-bright)"
+              stroke="var(--award-accent-bright)"
               strokeWidth="1.9"
               strokeLinecap="round"
               initial={{ pathLength: 0 }}
@@ -100,7 +100,7 @@ export function ApertureDial({
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
         {compact ? (
           <div className="flex items-baseline gap-0.5 tabular-nums leading-none">
-            <span className="text-[24px] font-light tracking-tight text-[var(--oscar-gold-bright)]">
+            <span className="text-[24px] font-light tracking-tight text-[var(--award-accent-bright)]">
               {winStr}
             </span>
             <span className="text-xs font-light text-zinc-400">
@@ -111,7 +111,7 @@ export function ApertureDial({
           <>
             <div className="flex items-baseline gap-1 tabular-nums leading-none">
               <span
-                className={`${isLarge ? 'text-[38px]' : 'text-[30px]'} font-extralight tracking-tight text-[var(--oscar-gold-bright)]`}
+                className={`${isLarge ? 'text-[38px]' : 'text-[30px]'} font-extralight tracking-tight text-[var(--award-accent-bright)]`}
               >
                 {winStr}
               </span>

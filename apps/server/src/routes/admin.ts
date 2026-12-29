@@ -19,8 +19,9 @@ import type { AiService } from '../services/ai.js';
 import type { JobWorker } from '../services/job-worker.js';
 import type { RatingsService } from '../services/ratings.js';
 import type { QuotaGuard } from '../services/quota.js';
+import { parseAwardBody } from '@cinebox/shared';
 import type { AwardsSyncService } from '../services/awards-sync.js';
-import { importOscarsSeed } from '../services/awards-seed.js';
+import { importAwardSeed } from '../services/awards-seed.js';
 
 const configPatchSchema = z.object({
   tmdbApiKey: z.string().optional(),
@@ -519,23 +520,33 @@ export function createAdminRoutes(
     return c.json(payload);
   });
 
-  app.post('/admin/awards/seed', (c) => {
+  app.post('/admin/awards/seed', async (c) => {
+    const reqBody = (await c.req.json().catch(() => ({}))) as { body?: string };
+    const awardBody = parseAwardBody(reqBody.body);
     try {
-      const summary = importOscarsSeed(db);
-      return c.json({ ok: true, ...summary });
+      const summary = importAwardSeed(db, awardBody);
+      return c.json({ ok: true, awardBody, ...summary });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }
   });
 
   app.post('/admin/awards/sync', async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { year?: number; force?: boolean };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      year?: number;
+      force?: boolean;
+      body?: string;
+    };
+    const awardBody = parseAwardBody(body.body);
     const year = body.year && Number.isFinite(Number(body.year))
       ? Number(body.year)
       : new Date().getFullYear();
     try {
-      const result = await awardsSync.syncCeremony(year, { force: Boolean(body.force) });
-      return c.json({ ok: true, ...result });
+      const result = await awardsSync.syncCeremony(year, {
+        force: Boolean(body.force),
+        body: awardBody,
+      });
+      return c.json({ ok: true, awardBody, ...result });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }
@@ -545,9 +556,18 @@ export function createAdminRoutes(
     if (!ai.isConfigured()) {
       return c.json({ ok: false, skipped: true, error: '尚未配置 AI（缺少 Base URL / 模型或 API Key）' }, 400);
     }
-    const body = (await c.req.json().catch(() => ({}))) as { limit?: number; force?: boolean };
-    const enqueued = jobWorker.enqueueAwardsCurateBatch(body.limit ?? 20, Boolean(body.force));
-    return c.json({ ok: true, enqueued, jobs: jobWorker.getStats() });
+    const body = (await c.req.json().catch(() => ({}))) as {
+      limit?: number;
+      force?: boolean;
+      body?: string;
+    };
+    const awardBody = parseAwardBody(body.body);
+    const enqueued = jobWorker.enqueueAwardsCurateBatch(
+      body.limit ?? 20,
+      Boolean(body.force),
+      awardBody
+    );
+    return c.json({ ok: true, awardBody, enqueued, jobs: jobWorker.getStats() });
   });
 
   return app;

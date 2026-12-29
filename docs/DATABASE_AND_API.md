@@ -22,6 +22,9 @@
 | `api_usage` | 每日外部 API 配额账本与 429 熔断冷静期 `(provider, day_utc, request_count, blocked_until, last_error)` |
 | `expand_cursors` | 安全分批扩库轮巡游标 `(track_key, next_page, last_run_at, items_added)` |
 | `sync_logs` | 同步日志与统计 |
+| `award_ceremonies` | 三大奖项届次元数据 `(award_body, ceremony_number, ceremony_year, ceremony_date, status, editorial_tagline, highlights_json, synced_at)`，`award_body CHECK IN ('oscars','emmys','golden_globes')`，`UNIQUE(award_body, ceremony_year)`（艾美奖统一存赛季归属年以规避 2024 年第 75/76 届冲突） |
+| `media_awards` | 获奖与提名明细（含非空确定性 `dedupe_key`、`media_type` 联合关联 `media_items(tmdb_id, media_type)`，及可选 `track` / `network` / `season_number`），`UNIQUE(award_body, ceremony_year, category_key, dedupe_key)` |
+| `award_film_notes` | 作品届次级策展授奖词 `(award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at)` |
 | `media_fts` | FTS5 虚表（`tokenize=trigram`），索引片名/原文片名/导演/演员；搜索词去空格 `< 3` 字符自动回退 `LIKE` |
 
 ### 核心覆盖索引（大容量支撑）
@@ -33,6 +36,11 @@
 - `idx_vibe_tag_media ON media_vibe_tags(tag, media_id)`
 - `idx_media_created_at ON media_items(created_at DESC)`
 - `idx_media_videos_media_type ON media_videos(media_id, video_type)`
+- `idx_media_awards_body_year ON media_awards(award_body, ceremony_year DESC, is_winner DESC)`
+- `idx_media_awards_category ON media_awards(award_body, category_key, ceremony_year DESC)`
+- `idx_media_awards_tmdb_type ON media_awards(tmdb_id, media_type, award_body)`
+- `idx_media_awards_person ON media_awards(person_tmdb_id, award_body, ceremony_year ASC)`
+- `idx_media_items_imdb_id ON media_items(imdb_id) WHERE imdb_id IS NOT NULL`
 
 ### 统一分类映射（`@cinebox/shared`）
 TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
@@ -75,9 +83,18 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `GET /api/collections` / `POST /api/collections` / `DELETE /api/collections/:id`
 - `POST /api/collections/:id/items`（`{ mediaId }`）/ `DELETE /api/collections/:id/items/:mediaId`
 
+### 三大奖项典藏（`body=oscars|emmys|golden_globes`）
+- `GET /api/awards/ceremonies?body=` — 返回已入库届次摘要列表（供时间轴与历届速览使用；`body` 兼容 `'golden-globes'`）。
+- `GET /api/awards/ceremonies/:year?body=` — 返回单届全景数据（含统计切片、获奖作品队列、导演表演荣誉、特色长片与工艺分组；艾美奖额外返回 `trackWinners` 与标准化 `networkBreakdown`）。
+- `GET /api/awards/films/:tmdbId?body=&year=&mediaType=` — 返回专属档案抽屉数据（当届获奖/提名明细、授奖词、主创跨届轨迹、预告片段与多届年份列表；艾美奖额外返回 `cumulativeTotals` 与 `seriesArc`）；未传 `mediaType` 时取该奖项 `defaultMediaType`（金球奖为 `null`，建议显式传递 `movie|tv`）。
+- `GET /api/awards/chronicle?body=&category=all|...&decade=&tag=` — 返回按奖项纵览海报墙与个人已看进度。
+- `POST /api/admin/awards/seed`（Body: `{ body? }`）— 幂等导入对应奖项静态种子底库（受 `READ_ONLY_MODE` 拦截返回 403）。
+- `POST /api/admin/awards/sync`（Body: `{ body?, year?, force? }`）— 触发指定届次同步追新（受 `READ_ONLY_MODE` 拦截返回 403）。
+- `POST /api/admin/awards/curate`（Body: `{ body?, limit?, force? }`）— 批量入队 AI 策展年度定调与授奖词任务（受 `READ_ONLY_MODE` 拦截返回 403）。
+
 ### 影人
 - `GET /api/people` — 影人列表（支持 `q` 与分页）。
-- `GET /api/people/:id` — 影人详情 + 按年份/评分排序的本地作品墙（附个人状态与进度统计）。
+- `GET /api/people/:id` — 影人详情 + 按年份/评分排序的本地作品墙（附个人状态与进度统计、主奖项摘要 `awards` 与全奖项汇总 `awardsByBody`）。
 - `POST /api/people/:id/sync` — 向 TMDB 同步该影人的代表作入本地库。
 
 ### 搜索与联网入库
@@ -97,7 +114,7 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `GET /api/admin/status` — 同步任务状态、进度条、`jobs` 队列统计、`quotas` 今日安全配额快照、`cache` 媒体缓存统计、片库统计（含 `refinedCount` / `ratedImdbCount`）、最近同步日志。
 - `POST /api/admin/init` — 后台启动冷启动一键初始化片库（近期 7 天内已同步自动跳过，遇配额上限安全停止）。
 - `POST /api/admin/sync` — 后台启动一次增量同步（受最小同步间隔与每日配额约束；可传 `{ force: true }` 跳过间隔检查）。
-- `POST /api/admin/expand` — 启动一次安全分批扩库任务（按 10 个精选维度轮巡，仅入库元数据不预下载大图，受每日配额与 `expandBatchSize` 上限控制；支持 `{ limit?, trackKey? }`）。
+- `POST /api/admin/expand` — 启动一次安全分批扩库任务（未指定 `trackKey` 时优先补齐 **奥斯卡 → 金球奖 → 艾美奖** 缺失片源，获奖优先且不受 `maxLibraryItems` 阻断；补齐后自动转入 12 个精选维度常规扩库，常规维度仍受 `maxLibraryItems` 约束；仅入库元数据不预下载大图，受每日配额与 `expandBatchSize` 上限控制；支持 `{ limit?, trackKey? }`）。
 - `GET /api/admin/export` — 导出个人状态与自定义合集备份 JSON（`version: 1`，按 `tmdb_id + media_type` 关联）。
 - `POST /api/admin/import-backup` — 导入备份 JSON 恢复个人状态与合集（按 `tmdb_id + media_type` 匹配本地库）。
 - `GET /api/admin/backup-db` — 通过 SQLite `VACUUM INTO` 导出一致性数据库快照 `.db`。

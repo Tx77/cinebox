@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AwardFilmQueueItem } from '@cinebox/shared';
+import type { AwardBody, AwardFilmQueueItem } from '@cinebox/shared';
 
 interface PrecisionLightSlitsProps {
   slits: AwardFilmQueueItem['slits'];
   lang: 'zh' | 'en';
+  awardBody?: AwardBody;
   interactive?: boolean;
   maxVisible?: number;
 }
@@ -26,6 +27,7 @@ interface HoverTip {
 export function PrecisionLightSlits({
   slits,
   lang,
+  awardBody = 'oscars',
   interactive = true,
   maxVisible = 14,
 }: PrecisionLightSlitsProps) {
@@ -64,7 +66,7 @@ export function PrecisionLightSlits({
             <span
               className={`block w-[1.25px] rounded-full transition-all duration-150 ${
                 slit.isWinner
-                  ? 'h-[14px] bg-[var(--oscar-gold-bright)] shadow-[0_0_6px_rgba(232,207,156,0.55)] group-hover/slit:h-[17px]'
+                  ? 'h-[14px] bg-[var(--award-accent-bright)] shadow-[0_0_6px_var(--award-accent-shadow)] group-hover/slit:h-[17px]'
                   : 'h-[8px] bg-white/[0.2] group-hover/slit:h-[12px] group-hover/slit:bg-white/55'
               }`}
             />
@@ -80,6 +82,7 @@ export function PrecisionLightSlits({
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            data-award-theme={awardBody}
             style={{
               left: Math.max(90, Math.min(window.innerWidth - 90, tip.x)),
               top: tip.y,
@@ -88,7 +91,7 @@ export function PrecisionLightSlits({
           >
             <div
               className={`whitespace-nowrap text-[11px] font-medium ${
-                tip.isWinner ? 'text-[var(--oscar-gold-bright)]' : 'text-zinc-200'
+                tip.isWinner ? 'text-[var(--award-accent-bright)]' : 'text-zinc-200'
               }`}
             >
               {tip.label}

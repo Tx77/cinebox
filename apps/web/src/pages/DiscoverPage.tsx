@@ -8,7 +8,7 @@ import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
-import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
+import { AwardBodyIcon } from '../components/awards/AwardBodyIcon';
 import { CINEMA_EASE, sectionRevealProps, TAB_SPRING } from '../lib/motion';
 
 type SectionKey = 'all' | 'themes' | 'studios' | 'masters' | 'eras' | 'cast';
@@ -270,43 +270,80 @@ export function DiscoverPage() {
 
       {/* 2. Section Switcher Capsule Bar */}
       <div className="mx-auto max-w-[1600px] space-y-5 px-4 md:px-10">
-        {/* Phase 5.8: Oscars 30-Year Archive Signature Entry Banner */}
-        <Link
-          to="/discover/awards"
-          className="cinema-card-motion group relative flex flex-col justify-between gap-4 overflow-hidden rounded-3xl border border-[rgba(212,180,117,0.34)] bg-[#101218] p-5 hover:z-10 hover:-translate-y-0.5 hover:border-[rgba(212,180,117,0.58)] hover:shadow-[0_18px_48px_rgba(0,0,0,0.65)] sm:flex-row sm:items-center sm:px-7 sm:py-6"
+        {/* Multi-Award Archive Signature Banner (Oscars + Emmys + Golden Globes placeholder) */}
+        <div
+          className="relative overflow-hidden rounded-3xl border border-white/[0.1] bg-[#101218] p-5 sm:px-7 sm:py-6"
           style={{
             backgroundImage:
-              'radial-gradient(ellipse 60% 100% at 88% 50%, rgba(212,180,117,0.16), transparent 72%)',
+              'radial-gradient(ellipse 45% 95% at 15% 50%, rgba(212,180,117,0.12), transparent 70%), radial-gradient(ellipse 45% 95% at 85% 50%, rgba(200,195,184,0.12), transparent 70%)',
           }}
         >
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[rgba(212,180,117,0.35)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C]">
-              <OscarLaurelIcon size={24} />
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.2em] text-zinc-300">
+              <span>{lang === 'zh' ? '三大奖项典藏馆' : 'AWARDS ARCHIVE'}</span>
+              <span className="text-zinc-600">·</span>
+              <span className="tabular-nums text-zinc-400">1996 – 2026</span>
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-[10px] font-medium uppercase tracking-[0.2em] text-[#D4B475]">
-                <span>{lang === 'zh' ? '奥斯卡典藏馆' : 'ACADEMY AWARDS ARCHIVE'}</span>
-                <span className="text-zinc-600">·</span>
-                <span className="tabular-nums text-zinc-400">1996 – 2026</span>
-              </div>
-              <h2 className="mt-1 text-lg font-semibold tracking-tight text-white md:text-xl">
-                {lang === 'zh'
-                  ? '第 68–98 届奥斯卡 30 年典藏专题'
-                  : '30 Years of the Academy Awards (68th–98th)'}
-              </h2>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                {lang === 'zh'
-                  ? '年度颁奖礼全景特刊、莱卡环刻战绩表盘、学院派与观众缘对焦标尺及 30 年编年史画廊'
-                  : 'Interactive ceremony editions, precision dials, critics vs. audience scales & 30-year chronicle'}
-              </p>
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-zinc-400">
+              <AwardBodyIcon body="golden_globes" size={12} className="text-[#C4836B]/80" />
+              {lang === 'zh' ? '金球奖 · 筹备中' : 'Golden Globes · Soon'}
+            </span>
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-[rgba(212,180,117,0.42)] bg-[rgba(212,180,117,0.12)] px-4 py-2 text-xs font-medium text-[#E8CF9C] transition group-hover:bg-[#E8CF9C] group-hover:text-[#0B0C10] sm:self-center">
-            {lang === 'zh' ? '进入专题' : 'Enter Archive'}
-            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </Link>
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {/* Oscars */}
+            <Link
+              to="/discover/awards?body=oscars"
+              className="cinema-card-motion group flex items-center justify-between gap-4 rounded-2xl border border-[rgba(212,180,117,0.28)] bg-[#0D0F14]/80 p-4 hover:-translate-y-0.5 hover:border-[rgba(212,180,117,0.58)] hover:shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[rgba(212,180,117,0.34)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C]">
+                  <AwardBodyIcon body="oscars" size={22} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#D4B475] tabular-nums">
+                    {lang === 'zh' ? '第 68–98 届 · 电影' : '68th–98th · Film'}
+                  </div>
+                  <h2 className="mt-0.5 truncate text-base font-semibold tracking-tight text-white md:text-lg">
+                    {lang === 'zh' ? '奥斯卡金像奖典藏' : 'Academy Awards'}
+                  </h2>
+                  <p className="mt-0.5 truncate text-xs text-zinc-400">
+                    {lang === 'zh' ? '历届最佳影片 · 媒体与观众口碑 · 30 年典藏' : 'Best Picture · Critics & audience · 30-year archive'}
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(212,180,117,0.38)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C] transition group-hover:bg-[#E8CF9C] group-hover:text-[#0B0C10]">
+                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+
+            {/* Emmys */}
+            <Link
+              to="/discover/awards?body=emmys"
+              className="cinema-card-motion group flex items-center justify-between gap-4 rounded-2xl border border-[rgba(200,195,184,0.28)] bg-[#0D0F14]/80 p-4 hover:-translate-y-0.5 hover:border-[rgba(240,236,227,0.52)] hover:shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
+            >
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[rgba(200,195,184,0.34)] bg-[rgba(240,236,227,0.08)] text-[#F0ECE3]">
+                  <AwardBodyIcon body="emmys" size={22} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#C8C3B8] tabular-nums">
+                    {lang === 'zh' ? '第 48–78 届 · 剧集' : '48th–78th · Television'}
+                  </div>
+                  <h2 className="mt-0.5 truncate text-base font-semibold tracking-tight text-white md:text-lg">
+                    {lang === 'zh' ? '黄金时段艾美奖典藏' : 'Primetime Emmy Awards'}
+                  </h2>
+                  <p className="mt-0.5 truncate text-xs text-zinc-400">
+                    {lang === 'zh' ? '剧情 / 喜剧 / 限定剧 · 电视网分布 · 历届回顾' : 'Drama, Comedy & Limited · Networks · Multi-season archive'}
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(200,195,184,0.36)] bg-[rgba(240,236,227,0.08)] text-[#F0ECE3] transition group-hover:bg-[#F0ECE3] group-hover:text-[#0B0C10]">
+                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">

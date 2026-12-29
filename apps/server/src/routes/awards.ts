@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import {
-  OSCAR_CATEGORY_MAP,
+  AWARD_BODIES,
+  getAwardBodyMeta,
+  getAwardCategoryMap,
+  getDefaultMediaTypeForAward,
+  isTopAwardCategory,
+  parseAwardBody,
   type AwardBody,
   type AwardCeremonyDetail,
   type AwardCeremonySummary,
@@ -14,6 +19,7 @@ import {
   type AwardNominationItem,
   type AwardPersonArc,
   type AwardPersonArcNode,
+  type EmmyTrackKey,
   type MediaAwardBadge,
   type MediaVideo,
   type PersonAwardSummary,
@@ -42,6 +48,9 @@ interface JoinedAwardRow {
   person_tmdb_id: number | null;
   recipient_name: string | null;
   character_or_note: string | null;
+  track: string | null;
+  network: string | null;
+  season_number: number | null;
   media_id: number | null;
   m_title_zh: string | null;
   m_title_original: string | null;
@@ -79,6 +88,7 @@ const AWARD_JOIN_SQL = `
          ma.is_winner, ma.tmdb_id, ma.media_type, ma.imdb_id,
          ma.film_title_zh, ma.film_title_en, ma.person_tmdb_id,
          ma.recipient_name, ma.character_or_note,
+         ma.track, ma.network, ma.season_number,
          m.id AS media_id, m.title_zh AS m_title_zh, m.title_original AS m_title_original,
          m.release_year, m.runtime_minutes, m.origin_country, m.original_language,
          m.studios_json, m.poster_path, m.backdrop_path, m.blurhash, m.dominant_color,
@@ -102,10 +112,6 @@ function parseHighlights(raw: string | null | undefined): AwardHighlights | null
   } catch {
     return null;
   }
-}
-
-function parseAwardBody(val: string | undefined): AwardBody {
-  return val === 'emmys' ? 'emmys' : 'oscars';
 }
 
 function buildRatings(r: JoinedAwardRow): RatingsBundle | null {
@@ -134,18 +140,24 @@ function buildUserState(r: JoinedAwardRow): UserStateInfo | null {
   };
 }
 
-function filmGroupKey(r: { tmdb_id: number | null; imdb_id: string | null; film_title_en: string | null; film_title_zh: string | null }): string {
-  if (r.tmdb_id) return `t:${r.tmdb_id}`;
+function filmGroupKey(r: {
+  tmdb_id: number | null;
+  media_type: 'movie' | 'tv';
+  imdb_id: string | null;
+  film_title_en: string | null;
+  film_title_zh: string | null;
+}): string {
+  if (r.tmdb_id) return `t:${r.media_type}:${r.tmdb_id}`;
   if (r.imdb_id) return `i:${r.imdb_id.toLowerCase()}`;
   return `n:${normalizeAwardText(r.film_title_en || r.film_title_zh || 'unknown')}`;
 }
 
-function getCategoryOrder(key: string): number {
-  return OSCAR_CATEGORY_MAP.get(key)?.order ?? 99;
+function getCategoryOrder(body: AwardBody, key: string): number {
+  return getAwardCategoryMap(body).get(key)?.order ?? 99;
 }
 
-function getCategoryNameEn(key: string): string {
-  return OSCAR_CATEGORY_MAP.get(key)?.nameEn ?? key;
+function getCategoryNameEn(body: AwardBody, key: string): string {
+  return getAwardCategoryMap(body).get(key)?.nameEn ?? key;
 }
 
 function loadTrailerMap(db: CineboxDb, mediaIds: number[]): Map<number, string> {
@@ -221,19 +233,34 @@ function aggregateFilmsForCeremony(
   const out: AwardFilmQueueItem[] = [];
   for (const group of grouped.values()) {
     const rep = group.find((r) => r.media_id !== null) ?? group[0];
-    // Sort category results: winners first, then by canonical OSCAR_CATEGORIES order
+    // Sort category results: winners first, then by canonical category order
     const sorted = [...group].sort((a, b) => {
       if (a.is_winner !== b.is_winner) return b.is_winner - a.is_winner;
-      return getCategoryOrder(a.category_key) - getCategoryOrder(b.category_key);
+      return getCategoryOrder(awardBody, a.category_key) - getCategoryOrder(awardBody, b.category_key);
     });
     const wins = sorted.filter((r) => r.is_winner === 1);
-    const isBestPictureWinner = wins.some((r) => r.category_key === 'best_picture');
+    const isBestPictureWinner = wins.some((r) => isTopAwardCategory(awardBody, r.category_key));
     const wonInternationalFeature = wins.some((r) => r.category_key === 'best_international_feature');
-    const directorAwardRow = group.find((r) => r.category_key === 'best_director');
+    const directorAwardRow = group.find(
+      (r) =>
+        r.category_key === 'best_director' ||
+        r.category_key === 'best_drama_directing' ||
+        r.category_key === 'best_comedy_directing' ||
+        r.category_key === 'best_limited_directing'
+    );
     const directorName =
       (rep.media_id ? directorMap.get(rep.media_id) : undefined) ??
       directorAwardRow?.p_name_zh ??
       directorAwardRow?.recipient_name ??
+      null;
+    const trackRow =
+      group.find((r) => r.track && r.category_group === 'top') ??
+      group.find((r) => r.track && r.category_group === 'acting_directing') ??
+      group.find((r) => Boolean(r.track));
+    const resolvedTrack = trackRow?.track ?? null;
+    const resolvedNetwork =
+      group.find((r) => r.network && r.category_group === 'top')?.network ??
+      group.find((r) => Boolean(r.network))?.network ??
       null;
     const studios = safeJsonArray(rep.studios_json);
     const isBiggestSnub = Boolean(
@@ -282,12 +309,14 @@ function aggregateFilmsForCeremony(
       slits: sorted.map((r) => ({
         categoryKey: r.category_key,
         categoryNameZh: r.category_name_zh,
-        categoryNameEn: getCategoryNameEn(r.category_key),
+        categoryNameEn: getCategoryNameEn(awardBody, r.category_key),
         isWinner: r.is_winner === 1,
         recipientName: r.p_name_zh || r.recipient_name,
       })),
       wonCategories: wins.map((w) => w.category_name_zh),
       curatedTags,
+      track: resolvedTrack,
+      network: resolvedNetwork,
     });
   }
 
@@ -303,7 +332,7 @@ function toHonorCard(r: JoinedAwardRow): AwardHonorCard {
   return {
     categoryKey: r.category_key,
     categoryNameZh: r.category_name_zh,
-    categoryNameEn: getCategoryNameEn(r.category_key),
+    categoryNameEn: getCategoryNameEn(r.award_body, r.category_key),
     categoryGroup: r.category_group,
     tmdbId: r.tmdb_id,
     mediaId: r.media_id,
@@ -317,6 +346,7 @@ function toHonorCard(r: JoinedAwardRow): AwardHonorCard {
     personId: r.person_id,
     personProfileUrl: mediaUrlFromPath(r.p_profile_path),
     characterOrNote: r.character_or_note,
+    track: r.track ?? null,
   };
 }
 
@@ -356,14 +386,17 @@ export function getMediaAwardBadges(
   return [...grouped.values()].map((list) => {
     const first = list[0];
     const wins = list.filter((x) => x.is_winner === 1);
+    const isTopWinner = wins.some((x) => isTopAwardCategory(first.award_body, x.category_key));
     return {
       awardBody: first.award_body,
       ceremonyYear: first.ceremony_year,
       ceremonyNumber: first.ceremony_number,
       tmdbId,
+      mediaType,
       winsCount: wins.length,
       nominationsCount: list.length,
-      isBestPictureWinner: wins.some((x) => x.category_key === 'best_picture'),
+      isBestPictureWinner: isTopWinner,
+      isTopWinner,
       topCategoriesZh: (wins.length > 0 ? wins : list)
         .slice(0, 3)
         .map((x) => x.category_name_zh),
@@ -372,23 +405,24 @@ export function getMediaAwardBadges(
 }
 
 /**
- * Helper for PersonDetailPage: Oscar career nomination/win summary.
+ * Helper for PersonDetailPage: multi-award career summaries grouped by award body.
  */
-export function getPersonAwardSummary(
+export function getPersonAwardSummaries(
   db: CineboxDb,
   tmdbPersonId: number
-): PersonAwardSummary | null {
+): PersonAwardSummary[] {
   const rows = db
     .prepare(
-      `SELECT ma.ceremony_year, ma.ceremony_number, ma.category_key, ma.category_name_zh,
+      `SELECT ma.award_body, ma.ceremony_year, ma.ceremony_number, ma.category_key, ma.category_name_zh,
               ma.is_winner, ma.tmdb_id, ma.film_title_zh, ma.film_title_en,
               m.title_zh AS m_title_zh, m.title_original AS m_title_en
        FROM media_awards ma
        LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
-       WHERE ma.person_tmdb_id = ? AND ma.award_body = 'oscars'
+       WHERE ma.person_tmdb_id = ?
        ORDER BY ma.ceremony_year DESC, ma.is_winner DESC`
     )
     .all(tmdbPersonId) as {
+    award_body: AwardBody;
     ceremony_year: number;
     ceremony_number: number;
     category_key: string;
@@ -401,23 +435,44 @@ export function getPersonAwardSummary(
     m_title_en: string | null;
   }[];
 
-  if (rows.length === 0) return null;
-  const totalWins = rows.filter((r) => r.is_winner === 1).length;
-  return {
-    awardBody: 'oscars',
-    totalWins,
-    totalNominations: rows.length,
-    highlights: rows.slice(0, 8).map((r) => ({
-      ceremonyYear: r.ceremony_year,
-      ceremonyNumber: r.ceremony_number,
-      categoryNameZh: r.category_name_zh,
-      categoryNameEn: getCategoryNameEn(r.category_key),
-      isWinner: r.is_winner === 1,
-      tmdbId: r.tmdb_id,
-      filmTitleZh: r.m_title_zh || r.film_title_zh,
-      filmTitleEn: r.m_title_en || r.film_title_en,
-    })),
-  };
+  if (rows.length === 0) return [];
+
+  const grouped = new Map<AwardBody, typeof rows>();
+  for (const r of rows) {
+    const arr = grouped.get(r.award_body);
+    if (arr) arr.push(r);
+    else grouped.set(r.award_body, [r]);
+  }
+
+  return AWARD_BODIES.filter((b) => grouped.has(b)).map((body) => {
+    const list = grouped.get(body)!;
+    const totalWins = list.filter((r) => r.is_winner === 1).length;
+    return {
+      awardBody: body,
+      totalWins,
+      totalNominations: list.length,
+      highlights: list.slice(0, 8).map((r) => ({
+        ceremonyYear: r.ceremony_year,
+        ceremonyNumber: r.ceremony_number,
+        categoryNameZh: r.category_name_zh,
+        categoryNameEn: getCategoryNameEn(body, r.category_key),
+        isWinner: r.is_winner === 1,
+        tmdbId: r.tmdb_id,
+        filmTitleZh: r.m_title_zh || r.film_title_zh,
+        filmTitleEn: r.m_title_en || r.film_title_en,
+      })),
+    };
+  });
+}
+
+/**
+ * Backward-compatible helper returning the primary award summary (preferring Oscars).
+ */
+export function getPersonAwardSummary(
+  db: CineboxDb,
+  tmdbPersonId: number
+): PersonAwardSummary | null {
+  return getPersonAwardSummaries(db, tmdbPersonId)[0] ?? null;
 }
 
 export function createAwardsRoutes(db: CineboxDb): Hono {
@@ -457,20 +512,46 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       .all(body) as { ceremony_year: number; total_noms: number; won_films: number; in_lib: number }[];
     const statMap = new Map(statRows.map((s) => [s.ceremony_year, s]));
 
-    const bpRows = db
-      .prepare(
-        `${AWARD_JOIN_SQL}
-         WHERE ma.award_body = ? AND ma.category_key = 'best_picture' AND ma.is_winner = 1`
-      )
-      .all(body) as unknown as JoinedAwardRow[];
+    const topKeys = getAwardBodyMeta(body).topCategoryKeys;
+    const topPh = topKeys.map(() => '?').join(',');
+    const bpRows = topKeys.length > 0
+      ? (db
+          .prepare(
+            `${AWARD_JOIN_SQL}
+             WHERE ma.award_body = ? AND ma.category_key IN (${topPh}) AND ma.is_winner = 1`
+          )
+          .all(body, ...topKeys) as unknown as JoinedAwardRow[])
+      : [];
     const bpMap = new Map<number, JoinedAwardRow>();
+    const topRank = new Map(topKeys.map((k, idx) => [k, idx]));
     for (const r of bpRows) {
-      if (!bpMap.has(r.ceremony_year)) bpMap.set(r.ceremony_year, r);
+      const prev = bpMap.get(r.ceremony_year);
+      if (!prev || (topRank.get(r.category_key) ?? 99) < (topRank.get(prev.category_key) ?? 99)) {
+        bpMap.set(r.ceremony_year, r);
+      }
+    }
+
+    // Fallback to top-winning row for ceremonies missing a registered topCategoryKey winner
+    const missingYears = ceremonies
+      .map((cer) => cer.ceremony_year)
+      .filter((y) => !bpMap.has(y));
+    if (missingYears.length > 0) {
+      const missPh = missingYears.map(() => '?').join(',');
+      const fallbackRows = db
+        .prepare(
+          `${AWARD_JOIN_SQL}
+           WHERE ma.award_body = ? AND ma.is_winner = 1 AND ma.ceremony_year IN (${missPh})
+           ORDER BY ma.ceremony_year DESC, ma.id ASC`
+        )
+        .all(body, ...missingYears) as unknown as JoinedAwardRow[];
+      for (const r of fallbackRows) {
+        if (!bpMap.has(r.ceremony_year)) bpMap.set(r.ceremony_year, r);
+      }
     }
 
     const dirMap = loadDirectorMap(
       db,
-      bpRows.map((r) => r.media_id).filter((id): id is number => id !== null)
+      [...bpMap.values()].map((r) => r.media_id).filter((id): id is number => id !== null)
     );
 
     const items: AwardCeremonySummary[] = ceremonies.map((cer) => {
@@ -495,6 +576,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
               blurhash: bp.blurhash,
               dominantColor: bp.dominant_color,
               directorName: bp.media_id ? dirMap.get(bp.media_id) ?? null : null,
+              network: bp.network ?? null,
               ratings: buildRatings(bp),
             }
           : null,
@@ -544,21 +626,27 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const allFilms = aggregateFilmsForCeremony(db, body, year, rows, highlights);
     const winningFilms = allFilms.filter((f) => f.winsCount > 0);
     const bpNomTmdbKeys = new Set(
-      rows.filter((r) => r.category_key === 'best_picture').map((r) => filmGroupKey(r))
+      rows.filter((r) => isTopAwardCategory(body, r.category_key)).map((r) => filmGroupKey(r))
     );
     const bestPictureNominees = allFilms.filter((f) =>
       bpNomTmdbKeys.has(
-        f.tmdbId ? `t:${f.tmdbId}` : f.imdbId ? `i:${f.imdbId.toLowerCase()}` : `n:${normalizeAwardText(f.titleOriginal)}`
+        f.tmdbId
+          ? `t:${f.mediaType}:${f.tmdbId}`
+          : f.imdbId
+            ? `i:${f.imdbId.toLowerCase()}`
+            : `n:${normalizeAwardText(f.titleOriginal)}`
       )
     );
 
     const actingDirectingWinners: AwardHonorCard[] = [];
     const seenPortraitCat = new Set<string>();
-    for (const catKey of ['best_director', 'best_actor', 'best_actress', 'best_supporting_actor', 'best_supporting_actress']) {
-      const hit = rows.find((r) => r.category_key === catKey && r.is_winner === 1);
-      if (hit && !seenPortraitCat.has(catKey)) {
-        seenPortraitCat.add(catKey);
-        actingDirectingWinners.push(toHonorCard(hit));
+    const actingWinRows = rows
+      .filter((r) => r.is_winner === 1 && r.category_group === 'acting_directing')
+      .sort((a, b) => getCategoryOrder(body, a.category_key) - getCategoryOrder(body, b.category_key));
+    for (const r of actingWinRows) {
+      if (!seenPortraitCat.has(r.category_key)) {
+        seenPortraitCat.add(r.category_key);
+        actingDirectingWinners.push(toHonorCard(r));
       }
     }
 
@@ -567,7 +655,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const seenCardCat = new Set<string>();
     const sortedWinRows = rows
       .filter((r) => r.is_winner === 1)
-      .sort((a, b) => getCategoryOrder(a.category_key) - getCategoryOrder(b.category_key));
+      .sort((a, b) => getCategoryOrder(body, a.category_key) - getCategoryOrder(body, b.category_key));
 
     for (const r of sortedWinRows) {
       if (seenCardCat.has(r.category_key)) continue;
@@ -581,6 +669,54 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     }
 
     const bpWinner = winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0] ?? null;
+
+    // Emmys-specific: 3-track headline winners & standardized network breakdown
+    let trackWinners: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>> | undefined;
+    let networkBreakdown: { network: string; wins: number; nominations: number }[] | undefined;
+    if (body === 'emmys') {
+      const tw: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>> = {};
+      const trackCatMap: [EmmyTrackKey, string][] = [
+        ['drama', 'best_drama_series'],
+        ['comedy', 'best_comedy_series'],
+        ['limited', 'best_limited_series'],
+      ];
+      for (const [tr, catKey] of trackCatMap) {
+        const directWinner = rows.find((r) => r.category_key === catKey && r.is_winner === 1);
+        if (directWinner) {
+          const fk = filmGroupKey(directWinner);
+          const hit = allFilms.find((f) => {
+            const key = f.tmdbId
+              ? `t:${f.mediaType}:${f.tmdbId}`
+              : f.imdbId
+                ? `i:${f.imdbId.toLowerCase()}`
+                : `n:${normalizeAwardText(f.titleOriginal)}`;
+            return key === fk;
+          });
+          if (hit) tw[tr] = hit;
+        }
+        if (!tw[tr]) {
+          const fallback = winningFilms.find((f) => f.track === tr);
+          if (fallback) tw[tr] = fallback;
+        }
+      }
+      if (Object.keys(tw).length > 0) trackWinners = tw;
+
+      const netMap = new Map<string, { wins: number; nominations: number }>();
+      for (const r of rows) {
+        const net = r.network?.trim();
+        if (!net) continue;
+        const e = netMap.get(net) ?? { wins: 0, nominations: 0 };
+        e.nominations += 1;
+        if (r.is_winner === 1) e.wins += 1;
+        netMap.set(net, e);
+      }
+      if (netMap.size > 0) {
+        networkBreakdown = [...netMap.entries()]
+          .map(([network, stats]) => ({ network, wins: stats.wins, nominations: stats.nominations }))
+          .sort((a, b) => b.wins - a.wins || b.nominations - a.nominations || a.network.localeCompare(b.network));
+      }
+    }
+
     const summary: AwardCeremonySummary = {
       awardBody: cer.award_body,
       ceremonyNumber: cer.ceremony_number,
@@ -600,6 +736,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
             blurhash: bpWinner.blurhash,
             dominantColor: bpWinner.dominantColor,
             directorName: bpWinner.directorName,
+            network: bpWinner.network ?? null,
             ratings: bpWinner.ratings,
           }
         : null,
@@ -615,36 +752,78 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       featureWinners,
       craftWinners,
       bestPictureNominees,
+      ...(trackWinners ? { trackWinners } : {}),
+      ...(networkBreakdown ? { networkBreakdown } : {}),
     };
     return c.json(payload);
   });
 
-  // 3. GET /api/awards/films/:tmdbId?body=oscars&year=2025
+  // 3. GET /api/awards/films/:tmdbId?body=oscars&year=2025&mediaType=movie|tv
   app.get('/awards/films/:tmdbId', (c) => {
     const body = parseAwardBody(c.req.query('body'));
     const tmdbId = Number(c.req.param('tmdbId'));
     if (!Number.isFinite(tmdbId)) return c.json({ error: 'Invalid tmdbId' }, 400);
     const reqYear = c.req.query('year') ? Number(c.req.query('year')) : null;
+    const rawMediaType = c.req.query('mediaType');
+    const resolvedMediaType: 'movie' | 'tv' | null =
+      rawMediaType === 'movie' || rawMediaType === 'tv'
+        ? rawMediaType
+        : getDefaultMediaTypeForAward(body);
 
-    const allFilmRows = db
-      .prepare(
-        `${AWARD_JOIN_SQL}
-         WHERE ma.award_body = ? AND ma.tmdb_id = ? AND ma.media_type = 'movie'
-         ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
-      )
-      .all(body, tmdbId) as unknown as JoinedAwardRow[];
+    const allFilmRows = (
+      resolvedMediaType !== null
+        ? db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ? AND ma.tmdb_id = ? AND ma.media_type = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, tmdbId, resolvedMediaType)
+        : db
+            .prepare(
+              `${AWARD_JOIN_SQL}
+               WHERE ma.award_body = ? AND ma.tmdb_id = ?
+               ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
+            )
+            .all(body, tmdbId)
+    ) as unknown as JoinedAwardRow[];
 
     if (allFilmRows.length === 0) {
-      return c.json({ error: 'Film not found in awards archive' }, 404);
+      return c.json({ error: 'Title not found in awards archive' }, 404);
     }
 
-    const yearsMap = new Map<number, { ceremonyNumber: number; wins: number; noms: number }>();
+    const yearsMap = new Map<
+      number,
+      { ceremonyNumber: number; wins: number; noms: number; seasonNumber: number | null }
+    >();
     for (const r of allFilmRows) {
-      const e = yearsMap.get(r.ceremony_year) ?? { ceremonyNumber: r.ceremony_number, wins: 0, noms: 0 };
+      const e = yearsMap.get(r.ceremony_year) ?? {
+        ceremonyNumber: r.ceremony_number,
+        wins: 0,
+        noms: 0,
+        seasonNumber: null,
+      };
       e.noms++;
       if (r.is_winner === 1) e.wins++;
+      if (e.seasonNumber == null && r.season_number != null) e.seasonNumber = r.season_number;
       yearsMap.set(r.ceremony_year, e);
     }
+
+    const totalWinsAllYears = allFilmRows.filter((r) => r.is_winner === 1).length;
+    const cumulativeTotals = {
+      winsCount: totalWinsAllYears,
+      nominationsCount: allFilmRows.length,
+      editionsCount: yearsMap.size,
+    };
+    const seriesArc = [...yearsMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([y, v]) => ({
+        ceremonyYear: y,
+        ceremonyNumber: v.ceremonyNumber,
+        seasonNumber: v.seasonNumber,
+        winsCount: v.wins,
+        nominationsCount: v.noms,
+      }));
 
     const activeYear =
       reqYear && yearsMap.has(reqYear)
@@ -667,13 +846,13 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const nominations: AwardNominationItem[] = [...yearRows]
       .sort((a, b) => {
         if (a.is_winner !== b.is_winner) return b.is_winner - a.is_winner;
-        return getCategoryOrder(a.category_key) - getCategoryOrder(b.category_key);
+        return getCategoryOrder(body, a.category_key) - getCategoryOrder(body, b.category_key);
       })
       .map((r) => ({
         id: r.id,
         categoryKey: r.category_key,
         categoryNameZh: r.category_name_zh,
-        categoryNameEn: getCategoryNameEn(r.category_key),
+        categoryNameEn: getCategoryNameEn(body, r.category_key),
         categoryGroup: r.category_group,
         isWinner: r.is_winner === 1,
         recipientName: r.p_name_zh || r.recipient_name || r.p_name_original,
@@ -681,13 +860,15 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         personId: r.person_id,
         personProfileUrl: mediaUrlFromPath(r.p_profile_path),
         characterOrNote: r.character_or_note,
+        track: r.track ?? null,
+        seasonNumber: r.season_number ?? null,
       }));
 
-    // Build 30-year Oscar career arcs for key people linked to this film via idx_media_awards_person
+    // Build career arcs for key people linked to this title via idx_media_awards_person
     const candidatePeople = new Map<number, { name: string; personId: number | null; profileUrl: string | null; isWinner: boolean; order: number }>();
     for (const r of yearRows) {
       if (!r.person_tmdb_id) continue;
-      const ord = getCategoryOrder(r.category_key);
+      const ord = getCategoryOrder(body, r.category_key);
       const prev = candidatePeople.get(r.person_tmdb_id);
       if (!prev || (r.is_winner === 1 && !prev.isWinner) || ord < prev.order) {
         candidatePeople.set(r.person_tmdb_id, {
@@ -739,7 +920,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         ceremonyNumber: pr.ceremony_number,
         categoryKey: pr.category_key,
         categoryNameZh: pr.category_name_zh,
-        categoryNameEn: getCategoryNameEn(pr.category_key),
+        categoryNameEn: getCategoryNameEn(body, pr.category_key),
         isWinner: pr.is_winner === 1,
         tmdbId: pr.tmdb_id,
         mediaId: pr.media_id,
@@ -786,7 +967,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const payload: AwardFilmDossier = {
       awardBody: body,
       ceremonyYear: activeYear,
-      ceremonyNumber: cer?.ceremony_number ?? activeYear - 1928,
+      ceremonyNumber: cer?.ceremony_number ?? getAwardBodyMeta(body).estimateCeremonyNumber(activeYear),
       ceremonyDate: cer?.ceremony_date ?? null,
       film,
       nominations,
@@ -806,6 +987,8 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           winsCount: v.wins,
           nominationsCount: v.noms,
         })),
+      cumulativeTotals,
+      seriesArc,
     };
 
     return c.json(payload);
@@ -876,13 +1059,13 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         isBiggestSnub,
         originalLanguage: rep.original_language,
         studios: safeJsonArray(rep.studios_json),
-        isBestPictureWinner: list.some((r) => r.category_key === 'best_picture' && r.is_winner === 1),
+        isBestPictureWinner: list.some((r) => isTopAwardCategory(body, r.category_key) && r.is_winner === 1),
         wonInternationalFeature: list.some((r) => r.category_key === 'best_international_feature' && r.is_winner === 1),
       });
       filmStatsMap.set(k, {
         wins,
         noms: list.length,
-        isBpWinner: list.some((r) => r.category_key === 'best_picture' && r.is_winner === 1),
+        isBpWinner: list.some((r) => isTopAwardCategory(body, r.category_key) && r.is_winner === 1),
         wonIntl: list.some((r) => r.category_key === 'best_international_feature' && r.is_winner === 1),
         curatedTags,
       });
@@ -891,7 +1074,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const items: AwardChronicleItem[] = [];
 
     if (category === 'all' && tag === null) {
-      // One representative film card per ceremony year (Best Picture winner, fallback to top winner)
+      // One representative title card per ceremony year (top category winner, fallback to first winner)
       const byYear = new Map<number, JoinedAwardRow[]>();
       for (const r of allRows) {
         if (r.is_winner !== 1) continue;
@@ -901,7 +1084,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       }
       for (const year of [...byYear.keys()].sort((a, b) => b - a)) {
         const list = byYear.get(year)!;
-        const bp = list.find((r) => r.category_key === 'best_picture') ?? list[0];
+        const bp = list.find((r) => isTopAwardCategory(body, r.category_key)) ?? list[0];
         const fk = `${year}|${filmGroupKey(bp)}`;
         const meta = filmStatsMap.get(fk)!;
         items.push({
@@ -909,7 +1092,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           ceremonyNumber: bp.ceremony_number,
           categoryKey: bp.category_key,
           categoryNameZh: bp.category_name_zh,
-          categoryNameEn: getCategoryNameEn(bp.category_key),
+          categoryNameEn: getCategoryNameEn(body, bp.category_key),
           tmdbId: bp.tmdb_id,
           mediaId: bp.media_id,
           titleZh: bp.m_title_zh || bp.film_title_zh,
@@ -944,7 +1127,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           ceremonyNumber: rep.ceremony_number,
           categoryKey: rep.category_key,
           categoryNameZh: rep.category_name_zh,
-          categoryNameEn: getCategoryNameEn(rep.category_key),
+          categoryNameEn: getCategoryNameEn(body, rep.category_key),
           tmdbId: rep.tmdb_id,
           mediaId: rep.media_id,
           titleZh: rep.m_title_zh || rep.film_title_zh,
@@ -982,7 +1165,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           ceremonyNumber: rep.ceremony_number,
           categoryKey: rep.category_key,
           categoryNameZh: rep.category_name_zh,
-          categoryNameEn: getCategoryNameEn(rep.category_key),
+          categoryNameEn: getCategoryNameEn(body, rep.category_key),
           tmdbId: rep.tmdb_id,
           mediaId: rep.media_id,
           titleZh: rep.m_title_zh || rep.film_title_zh,

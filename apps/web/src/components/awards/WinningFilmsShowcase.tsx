@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight } from 'lucide-react';
-import { formatCeremonyOrdinal, type AwardFilmQueueItem } from '@cinebox/shared';
+import { ArrowRight, X } from 'lucide-react';
+import {
+  EMMY_TRACKS,
+  formatCeremonyOrdinal,
+  getAwardBodyMeta,
+  type AwardBody,
+  type AwardFilmQueueItem,
+  type EmmyTrackKey,
+} from '@cinebox/shared';
 import { resolveMediaUrl } from '../../lib/api';
 import { CINEMA_EASE } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 import { ApertureDial } from './ApertureDial';
 import { TypographicScoreMatrix, computeCriticsAndAudience } from './FocusScaleAndMatrix';
-import { OscarLaurelIcon } from './OscarLaurelIcon';
+import { AwardBodyIcon } from './AwardBodyIcon';
 
 const AUTO_SLIDE_MS = 7500;
 
@@ -16,6 +23,7 @@ function filmKeyOf(tmdbId: number | null, titleOriginal: string): string {
 }
 
 interface WinningFilmsShowcaseProps {
+  awardBody?: AwardBody;
   year: number;
   ceremonyNumber: number;
   films: AwardFilmQueueItem[];
@@ -24,6 +32,10 @@ interface WinningFilmsShowcaseProps {
   onHoverFilm: (tmdbId: number | null) => void;
   onOpenDossier: (tmdbId: number | null, year: number) => void;
   pauseExternally?: boolean;
+  activeTrackFilter?: 'all' | EmmyTrackKey;
+  onTrackFilterChange?: (track: 'all' | EmmyTrackKey) => void;
+  activeNetworkFilter?: string | null;
+  onClearNetworkFilter?: () => void;
   lang: 'zh' | 'en';
 }
 
@@ -32,6 +44,7 @@ interface WinningFilmsShowcaseProps {
  * with a calm, dignified optical film dissolve auto-play transition (zero flashy particles).
  */
 export function WinningFilmsShowcase({
+  awardBody = 'oscars',
   year,
   ceremonyNumber,
   films,
@@ -40,8 +53,13 @@ export function WinningFilmsShowcase({
   onHoverFilm,
   onOpenDossier,
   pauseExternally = false,
+  activeTrackFilter = 'all',
+  onTrackFilterChange,
+  activeNetworkFilter = null,
+  onClearNetworkFilter,
   lang,
 }: WinningFilmsShowcaseProps) {
+  const awardMeta = getAwardBodyMeta(awardBody);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const dockDragRef = useRef<{ down: boolean; startX: number; startLeft: number; moved: boolean }>({
@@ -292,7 +310,7 @@ export function WinningFilmsShowcase({
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F14]">
-                    <OscarLaurelIcon size={108} className="text-[var(--oscar-gold-muted)]/14" />
+                    <AwardBodyIcon body={awardBody} size={108} className="text-[var(--award-accent-muted)]/14" />
                   </div>
                 )}
               </motion.div>
@@ -345,25 +363,49 @@ export function WinningFilmsShowcase({
             >
               {/* Eyebrow */}
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs md:text-[13px] xl:text-sm tracking-[0.18em] tabular-nums">
-                <span className="font-normal uppercase text-[var(--oscar-gold-bright)]/90">
-                  {formatCeremonyOrdinal(ceremonyNumber).toUpperCase()} OSCARS · {year}
+                <span className="font-normal uppercase text-[var(--award-accent-bright)]/90">
+                  {formatCeremonyOrdinal(ceremonyNumber).toUpperCase()} {awardMeta.nameEn.toUpperCase()} · {year}
                 </span>
                 {activeFilm.isBestPictureWinner && (
                   <>
                     <span className="text-zinc-600">·</span>
-                    <span className="inline-flex items-center gap-1 font-medium uppercase text-[var(--oscar-gold-bright)]">
-                      <OscarLaurelIcon size={13} className="text-[var(--oscar-gold-primary)]" />
-                      {lang === 'zh' ? '最佳影片' : 'BEST PICTURE'}
+                    <span className="inline-flex items-center gap-1 font-medium uppercase text-[var(--award-accent-bright)]">
+                      <AwardBodyIcon body={awardBody} size={13} className="text-[var(--award-accent-primary)]" />
+                      {awardBody === 'emmys'
+                        ? (() => {
+                            const tm = activeFilm.track
+                              ? EMMY_TRACKS.find((t) => t.key === activeFilm.track)
+                              : null;
+                            return tm
+                              ? lang === 'zh'
+                                ? tm.key === 'limited'
+                                  ? '最佳限定剧'
+                                  : `${tm.shortZh}类最佳剧集`
+                                : tm.topBadgeEn
+                              : lang === 'zh'
+                                ? '最佳剧集'
+                                : 'TOP SERIES';
+                          })()
+                        : lang === 'zh'
+                          ? '最佳影片'
+                          : 'BEST PICTURE'}
                     </span>
                   </>
                 )}
-                {activeFilm.directorName && (
+                {awardBody === 'emmys' && activeFilm.network ? (
                   <>
                     <span className="text-zinc-600">·</span>
-                    <span className="tracking-[0.06em] text-zinc-300/90">
-                      {lang === 'zh' ? `导演：${activeFilm.directorName}` : `Dir. ${activeFilm.directorName}`}
-                    </span>
+                    <span className="tracking-[0.06em] text-zinc-200/90">{activeFilm.network}</span>
                   </>
+                ) : (
+                  activeFilm.directorName && (
+                    <>
+                      <span className="text-zinc-600">·</span>
+                      <span className="tracking-[0.06em] text-zinc-300/90">
+                        {lang === 'zh' ? `导演：${activeFilm.directorName}` : `Dir. ${activeFilm.directorName}`}
+                      </span>
+                    </>
+                  )
                 )}
               </div>
 
@@ -398,7 +440,7 @@ export function WinningFilmsShowcase({
                   onClick={() => onOpenDossier(activeFilm.tmdbId, year)}
                   className="inline-flex items-center gap-2.5 rounded-full bg-white px-6 py-3 text-sm font-semibold text-[#0B0C10] shadow-xl transition hover:bg-zinc-200"
                 >
-                  {lang === 'zh' ? '展开奥斯卡档案' : 'Open Dossier'}
+                  {lang === 'zh' ? `查看${awardMeta.nameZh}档案` : 'View Dossier'}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -439,6 +481,46 @@ export function WinningFilmsShowcase({
           Bottom Horizontal 16:9 Filmstrip Dock (Zero sidebar, zero toolbar buttons, seamless #0D0F14 canvas)
           ===================================================================== */}
       <div className="bg-[#0D0F14] px-5 pt-2 pb-5 md:px-10 md:pt-3 md:pb-6 lg:px-14 2xl:px-16">
+        {/* Emmys Dock Track Filter Pills (+ active network clear pill) */}
+        {awardBody === 'emmys' && onTrackFilterChange && (
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+              {(
+                [
+                  { key: 'all', zh: '全部', en: 'All' },
+                  ...EMMY_TRACKS.map((t) => ({ key: t.key, zh: t.shortZh, en: t.shortEn })),
+                ] as const
+              ).map((pill) => {
+                const isAct = activeTrackFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => onTrackFilterChange(pill.key)}
+                    className={`shrink-0 rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                      isAct
+                        ? 'border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] text-[var(--award-accent-bright)]'
+                        : 'border border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-white'
+                    }`}
+                  >
+                    {lang === 'zh' ? pill.zh : pill.en}
+                  </button>
+                );
+              })}
+            </div>
+            {activeNetworkFilter && onClearNetworkFilter && (
+              <button
+                type="button"
+                onClick={onClearNetworkFilter}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3 py-1 text-xs text-[var(--award-accent-bright)] transition hover:bg-white/15"
+              >
+                <span>{activeNetworkFilter}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Horizontal snap track with mouse drag + wheel scroll */}
         <div
           ref={dockRef}
@@ -471,7 +553,7 @@ export function WinningFilmsShowcase({
                 <div className="mb-2 flex min-w-0 items-baseline gap-2">
                   <span
                     className={`shrink-0 text-xs xl:text-[13px] font-medium tabular-nums ${
-                      isActive ? 'text-[var(--oscar-gold-bright)]' : 'text-zinc-500'
+                      isActive ? 'text-[var(--award-accent-bright)]' : 'text-zinc-500'
                     }`}
                   >
                     {String(idx + 1).padStart(2, '0')}
@@ -491,7 +573,7 @@ export function WinningFilmsShowcase({
                 <div
                   className={`cinema-card-motion relative aspect-video w-full overflow-hidden rounded-xl border bg-[#13151B] ${
                     isActive
-                      ? 'border-[var(--oscar-gold-border)] shadow-[0_0_18px_rgba(212,180,117,0.16)]'
+                      ? 'border-[var(--award-accent-border)] shadow-[0_0_18px_var(--award-accent-glow)]'
                       : 'border-white/[0.08] group-hover:border-white/25'
                   }`}
                 >
@@ -506,10 +588,30 @@ export function WinningFilmsShowcase({
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#191D28] via-[#12151E] to-[#0D0F14]">
-                      <OscarLaurelIcon size={24} className="text-[var(--oscar-gold-muted)]/35" />
+                      <AwardBodyIcon body={awardBody} size={24} className="text-[var(--award-accent-muted)]/35" />
                     </div>
                   )}
                 </div>
+
+                {/* Compact Emmys subtitle (wins + track) */}
+                {awardBody === 'emmys' && (
+                  <div className="mt-1.5 flex items-center gap-1.5 truncate text-[11px] tabular-nums text-zinc-400">
+                    <span className={isActive ? 'text-[var(--award-accent-bright)]' : 'text-zinc-300'}>
+                      {lang === 'zh' ? `${film.winsCount} 项大奖` : `${film.winsCount}W`}
+                    </span>
+                    {film.track && (
+                      <>
+                        <span className="text-zinc-600">·</span>
+                        <span>
+                          {(() => {
+                            const tm = EMMY_TRACKS.find((t) => t.key === film.track);
+                            return tm ? (lang === 'zh' ? tm.shortZh : tm.shortEn) : film.track;
+                          })()}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {/* Synchronized bottom hairline progress indicator */}
                 <div className="mt-2.5 h-[2px] w-full overflow-hidden rounded-full">
@@ -518,12 +620,12 @@ export function WinningFilmsShowcase({
                       <div className="h-full w-full bg-white/[0.08]">
                         <div
                           key={`prog-${progressKey}`}
-                          className="hero-progress-bar h-full w-full bg-[var(--oscar-gold-bright)]"
+                          className="hero-progress-bar h-full w-full bg-[var(--award-accent-bright)]"
                           style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
                         />
                       </div>
                     ) : (
-                      <div className="h-full w-full bg-[var(--oscar-gold-bright)]" />
+                      <div className="h-full w-full bg-[var(--award-accent-bright)]" />
                     )
                   ) : (
                     <div className="h-full w-6 rounded-full bg-white/15 transition-colors group-hover:bg-white/35" />

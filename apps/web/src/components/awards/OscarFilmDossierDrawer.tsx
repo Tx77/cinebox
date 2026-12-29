@@ -5,7 +5,14 @@ import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { Drawer } from 'vaul';
 import { ArrowUpRight, Play, X } from 'lucide-react';
-import { formatCeremonyOrdinal, type AwardFilmDossier } from '@cinebox/shared';
+import {
+  EMMY_TRACKS,
+  formatCeremonyOrdinal,
+  getAwardBodyMeta,
+  type AwardBody,
+  type AwardFilmDossier,
+  type MediaType,
+} from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../../lib/api';
 import { useApp } from '../../context/AppContext';
 import { DRAWER_SPRING } from '../../lib/motion';
@@ -13,8 +20,9 @@ import { CinemaImage } from '../CinemaImage';
 import { CinemaLoader } from '../CinemaLoader';
 import { ApertureDial } from './ApertureDial';
 import { PrecisionFocusScale } from './FocusScaleAndMatrix';
-import { OscarLaurelIcon } from './OscarLaurelIcon';
+import { AwardBodyIcon } from './AwardBodyIcon';
 import { PersonAwardArcChart } from './PersonAwardArcChart';
+import { SeriesDynastyArcChart } from './SeriesDynastyArcChart';
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(
@@ -31,6 +39,8 @@ function useIsMobile() {
 }
 
 interface OscarFilmDossierDrawerProps {
+  awardBody?: AwardBody;
+  mediaType?: MediaType;
   tmdbId: number | null;
   ceremonyYear?: number;
   onClose: () => void;
@@ -50,11 +60,28 @@ function DossierBody({
 }) {
   const { openTrailer } = useApp();
   const { film, nominations, personArcs, stills } = dossier;
+  const awardBody = dossier.awardBody;
+  const awardMeta = getAwardBodyMeta(awardBody);
   const displayTitle = lang === 'zh' ? film.titleZh || film.titleOriginal : film.titleOriginal;
   const subtitle =
     lang === 'zh' && film.titleZh && film.titleOriginal !== film.titleZh ? film.titleOriginal : null;
   const wins = nominations.filter((n) => n.isWinner);
   const snubs = nominations.filter((n) => !n.isWinner);
+  const isEmmy = awardBody === 'emmys';
+  const hasMultiEdition = dossier.otherYears.length > 0;
+  const trackMeta = film.track ? EMMY_TRACKS.find((t) => t.key === film.track) : null;
+  const studioLabel = isEmmy ? film.network || film.studios[0] || null : film.studios[0] || null;
+  const showSeriesArc = isEmmy && Array.isArray(dossier.seriesArc) && dossier.seriesArc.length > 1;
+  const allEditionsSorted = [
+    {
+      ceremonyYear: dossier.ceremonyYear,
+      ceremonyNumber: dossier.ceremonyNumber,
+      winsCount: film.winsCount,
+      nominationsCount: film.nominationsCount,
+      isCurrent: true,
+    },
+    ...dossier.otherYears.map((oy) => ({ ...oy, isCurrent: false })),
+  ].sort((a, b) => b.ceremonyYear - a.ceremonyYear);
 
   return (
     <div className="flex flex-col pb-10">
@@ -90,9 +117,9 @@ function DossierBody({
           <button
             type="button"
             onClick={() => onJumpToFilm(dossier.ceremonyYear, null)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--oscar-gold-border)] bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--oscar-gold-bright)] backdrop-blur-md transition hover:bg-[var(--oscar-gold-glow)]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-accent-bright)] backdrop-blur-md transition hover:bg-[var(--award-accent-glow)]"
           >
-            <OscarLaurelIcon size={14} className="text-[var(--oscar-gold-primary)]" />
+            <AwardBodyIcon body={awardBody} size={14} className="text-[var(--award-accent-primary)]" />
             {formatCeremonyOrdinal(dossier.ceremonyNumber)} · {dossier.ceremonyYear}
           </button>
 
@@ -102,7 +129,7 @@ function DossierBody({
               <Link
                 to={`/media/${film.mediaId}`}
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium text-white backdrop-blur-md transition hover:border-[var(--oscar-gold-border)] hover:text-[var(--oscar-gold-bright)]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium text-white backdrop-blur-md transition hover:border-[var(--award-accent-border)] hover:text-[var(--award-accent-bright)]"
               >
                 <span className="hidden sm:inline">
                   {lang === 'zh' ? '进入片库完整详情' : 'Full Library Detail'}
@@ -134,23 +161,31 @@ function DossierBody({
               </p>
             )}
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] xl:text-sm text-zinc-300 tabular-nums">
-              {film.directorName && <span>{lang === 'zh' ? `导演：${film.directorName}` : `Dir. ${film.directorName}`}</span>}
+              {studioLabel && <span className="font-medium text-zinc-200">{studioLabel}</span>}
+              {trackMeta && (
+                <>
+                  {studioLabel && <span className="text-zinc-600">·</span>}
+                  <span className="text-[var(--award-accent-bright)]">
+                    {lang === 'zh' ? trackMeta.shortZh : trackMeta.shortEn}
+                  </span>
+                </>
+              )}
+              {!isEmmy && film.directorName && (
+                <>
+                  {(studioLabel || trackMeta) && <span className="text-zinc-600">·</span>}
+                  <span>{lang === 'zh' ? `导演：${film.directorName}` : `Dir. ${film.directorName}`}</span>
+                </>
+              )}
               {film.releaseYear && (
                 <>
-                  <span className="text-zinc-600">·</span>
+                  {(studioLabel || trackMeta || (!isEmmy && film.directorName)) && <span className="text-zinc-600">·</span>}
                   <span>{film.releaseYear}</span>
                 </>
               )}
-              {film.runtimeMinutes && (
+              {!isEmmy && film.runtimeMinutes && (
                 <>
                   <span className="text-zinc-600">·</span>
                   <span>{film.runtimeMinutes} min</span>
-                </>
-              )}
-              {film.studios.length > 0 && (
-                <>
-                  <span className="text-zinc-600">·</span>
-                  <span className="text-zinc-400">{film.studios[0]}</span>
                 </>
               )}
             </div>
@@ -176,276 +211,345 @@ function DossierBody({
         </div>
       </div>
 
-      {/* Main Content Grid (Editorial Festival Annual Layout) */}
-      <div className="grid grid-cols-1 gap-8 px-5 pt-6 sm:px-8 md:grid-cols-12 lg:gap-12 lg:px-12 lg:pt-9">
-        {/* Left Primary Column */}
-        <div className="space-y-8 md:col-span-7">
-          {/* Mobile dial row */}
-          <div className="flex items-center justify-between border-y border-white/[0.08] py-4 sm:hidden">
-            <div>
-              <div className="text-xs uppercase tracking-[0.18em] text-[var(--oscar-gold-muted)]">
-                {lang === 'zh' ? '荣誉统计' : 'HONORS'}
-              </div>
-              <div className="mt-1 text-sm text-zinc-200 tabular-nums">
-                {lang === 'zh'
-                  ? `${film.winsCount} 项获奖 · ${film.nominationsCount} 项提名`
-                  : `${film.winsCount} wins · ${film.nominationsCount} nominations`}
-              </div>
-            </div>
-            <ApertureDial
-              wins={film.winsCount}
-              nominations={film.nominationsCount}
-              size={84}
-              lang={lang}
-              compact
-            />
+      {/* =================================================================
+          Chapter 1B · Full-Width Cross-Edition Strip (when multi-edition)
+          ================================================================= */}
+      {allEditionsSorted.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.015] px-5 py-3.5 sm:px-8 lg:px-12">
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
+            <span className="mr-1 shrink-0 text-[11px] uppercase tracking-[0.18em] text-zinc-400">
+              {lang === 'zh' ? '历届记录' : 'EDITIONS'}
+            </span>
+            {allEditionsSorted.map((oy) => (
+              <button
+                key={oy.ceremonyYear}
+                type="button"
+                onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId)}
+                className={`shrink-0 rounded-full border px-3.5 py-1 text-xs tabular-nums transition ${
+                  oy.isCurrent
+                    ? 'border-[var(--award-accent-bright)] bg-white font-semibold text-[#0B0C10]'
+                    : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:border-[var(--award-accent-border)] hover:text-[var(--award-accent-bright)]'
+                }`}
+              >
+                {formatCeremonyOrdinal(oy.ceremonyNumber)} · {oy.ceremonyYear}
+              </button>
+            ))}
           </div>
 
-          {/* Editorial Citation (only shown when real citation exists in DB — zero placeholder copy) */}
+          {dossier.cumulativeTotals && (
+            <div className="shrink-0 text-xs tabular-nums text-[var(--award-accent-bright)]">
+              {lang === 'zh'
+                ? `累计 ${dossier.cumulativeTotals.winsCount} 奖 / ${dossier.cumulativeTotals.nominationsCount} 提 · 共 ${dossier.cumulativeTotals.editionsCount} 届`
+                : `Total ${dossier.cumulativeTotals.winsCount}W / ${dossier.cumulativeTotals.nominationsCount}N · ${dossier.cumulativeTotals.editionsCount} editions`}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================
+          Balanced 4-Chapter Editorial Yearbook Body
+          (Reusable across Oscars, Emmys, and future Golden Globes!)
+          ================================================================= */}
+      <div className="space-y-9 px-5 pt-6 sm:px-8 lg:space-y-11 lg:px-12 lg:pt-9">
+        {/* Mobile dial row */}
+        <div className="flex items-center justify-between border-y border-white/[0.08] py-4 sm:hidden">
+          <div>
+            <div className="text-xs uppercase tracking-[0.18em] text-[var(--award-accent-muted)]">
+              {lang === 'zh' ? '荣誉统计' : 'HONORS'}
+            </div>
+            <div className="mt-1 text-sm text-zinc-200 tabular-nums">
+              {lang === 'zh'
+                ? `${film.winsCount} 项获奖 · ${film.nominationsCount} 项提名`
+                : `${film.winsCount} wins · ${film.nominationsCount} nominations`}
+            </div>
+          </div>
+          <ApertureDial
+            wins={film.winsCount}
+            nominations={film.nominationsCount}
+            size={84}
+            lang={lang}
+            compact
+          />
+        </div>
+
+        {/* Chapter 2 · Full-Width Current Edition Honors (Balanced 2–3 Col Grid) */}
+        <div className="space-y-8">
+          {/* Editorial Citation (only shown when real citation exists in DB) */}
           {film.citationZh && (
-            <blockquote className="border-l-2 border-[var(--oscar-gold-primary)]/70 pl-5 py-1">
-              <div className="mb-1.5 text-xs font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-primary)]">
+            <blockquote className="max-w-4xl border-l-2 border-[var(--award-accent-primary)]/70 py-1 pl-5">
+              <div className="mb-1.5 text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-primary)]">
                 {lang === 'zh' ? '授奖词' : 'CITATION'}
               </div>
-              <p className="text-base xl:text-[17px] leading-relaxed text-zinc-100">“{film.citationZh}”</p>
+              <p className="text-base leading-relaxed text-zinc-100 xl:text-[17px]">“{film.citationZh}”</p>
             </blockquote>
           )}
 
-          {/* Won & Nominated — Borderless Editorial Festival Annual Typography */}
-          <div>
-            {wins.length > 0 && (
-              <div>
-                <div className="mb-4 flex items-baseline justify-between gap-3">
-                  <div className="flex items-baseline gap-2.5">
-                    <OscarLaurelIcon size={16} className="self-center text-[var(--oscar-gold-primary)]" />
-                    <h3 className="text-base xl:text-lg font-medium tracking-[0.06em] text-white">
-                      {lang === 'zh' ? '获奖' : 'Won'}
-                    </h3>
-                    <span className="text-3xl xl:text-[34px] font-extralight leading-none tabular-nums text-[var(--oscar-gold-bright)]">
-                      {String(wins.length).padStart(2, '0')}
-                    </span>
-                  </div>
-                  <span className="text-[11px] xl:text-xs uppercase tracking-[0.2em] text-[var(--oscar-gold-muted)]">
-                    ACADEMY AWARD WINS
+          {wins.length > 0 && (
+            <div>
+              <div className="mb-4 flex items-baseline justify-between gap-3">
+                <div className="flex items-baseline gap-2.5">
+                  <AwardBodyIcon body={awardBody} size={16} className="self-center text-[var(--award-accent-primary)]" />
+                  <h3 className="text-base font-medium tracking-[0.06em] text-white xl:text-lg">
+                    {hasMultiEdition
+                      ? lang === 'zh'
+                        ? '当届获奖'
+                        : 'Edition Wins'
+                      : lang === 'zh'
+                        ? '获奖'
+                        : 'Won'}
+                  </h3>
+                  <span className="text-3xl font-extralight leading-none tabular-nums text-[var(--award-accent-bright)] xl:text-[34px]">
+                    {String(wins.length).padStart(2, '0')}
                   </span>
                 </div>
+                <span className="text-[11px] uppercase tracking-[0.2em] text-[var(--award-accent-muted)] tabular-nums xl:text-xs">
+                  {formatCeremonyOrdinal(dossier.ceremonyNumber).toUpperCase()} · {dossier.ceremonyYear}
+                </span>
+              </div>
 
-                <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-                  {wins.map((nom) => (
-                    <div
-                      key={nom.id}
-                      className="flex items-start gap-3 border-b border-[rgba(212,180,117,0.18)] py-3.5"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="mt-1 h-8 w-[1.5px] shrink-0 rounded-full bg-[var(--oscar-gold-bright)] shadow-[0_0_8px_rgba(232,207,156,0.45)]"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-base xl:text-[17px] font-medium tracking-tight text-white">
-                          {lang === 'zh' ? nom.categoryNameZh : nom.categoryNameEn}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs xl:text-[13px] text-zinc-400">
-                          {nom.recipientName && (
-                            <span className="text-zinc-300">
-                              {nom.personId ? (
-                                <Link
-                                  to={`/people/${nom.personId}`}
-                                  onClick={onClose}
-                                  className="transition hover:text-[var(--oscar-gold-bright)]"
-                                >
-                                  {nom.recipientName}
-                                </Link>
-                              ) : (
-                                nom.recipientName
-                              )}
-                            </span>
-                          )}
-                          {lang === 'zh' && nom.categoryNameEn && (
-                            <span className="text-zinc-500">{nom.categoryNameEn}</span>
-                          )}
-                        </div>
+              <div
+                className={`grid grid-cols-1 gap-x-8 ${
+                  wins.length <= 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'
+                }`}
+              >
+                {wins.map((nom) => (
+                  <div
+                    key={nom.id}
+                    className="flex items-start gap-3 border-b border-[var(--award-accent-hairline)] py-3.5"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 h-8 w-[1.5px] shrink-0 rounded-full bg-[var(--award-accent-bright)] shadow-[0_0_8px_var(--award-accent-shadow)]"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-base font-medium tracking-tight text-white xl:text-[17px]">
+                        {lang === 'zh' ? nom.categoryNameZh : nom.categoryNameEn}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400 xl:text-[13px]">
+                        {nom.recipientName && (
+                          <span className="text-zinc-200">
+                            {nom.personId ? (
+                              <Link
+                                to={`/people/${nom.personId}`}
+                                onClick={onClose}
+                                className="transition hover:text-[var(--award-accent-bright)]"
+                              >
+                                {nom.recipientName}
+                              </Link>
+                            ) : (
+                              nom.recipientName
+                            )}
+                          </span>
+                        )}
+                        {nom.seasonNumber != null && (
+                          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-300">
+                            S{nom.seasonNumber}
+                          </span>
+                        )}
+                        {nom.characterOrNote && (
+                          <span className="truncate text-zinc-400">“{nom.characterOrNote}”</span>
+                        )}
+                        {lang === 'zh' && nom.categoryNameEn && !nom.characterOrNote && (
+                          <span className="text-zinc-500">{nom.categoryNameEn}</span>
+                        )}
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {snubs.length > 0 && (
-              <div className={wins.length > 0 ? 'mt-8' : ''}>
-                <div className="mb-3 flex items-baseline justify-between gap-3">
-                  <div className="flex items-baseline gap-2.5">
-                    <h3 className="text-base xl:text-lg font-medium tracking-[0.06em] text-zinc-300">
-                      {lang === 'zh' ? '提名' : 'Nominated'}
-                    </h3>
-                    <span className="text-3xl xl:text-[34px] font-extralight leading-none tabular-nums text-zinc-400">
-                      {String(snubs.length).padStart(2, '0')}
-                    </span>
                   </div>
-                  <span className="text-[11px] xl:text-xs uppercase tracking-[0.2em] text-zinc-500">
-                    NOMINATIONS
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-                  {snubs.map((nom) => (
-                    <div
-                      key={nom.id}
-                      className="flex items-baseline justify-between gap-3 border-b border-white/[0.06] py-3"
-                    >
-                      <span className="min-w-0 truncate text-sm xl:text-[15px] text-zinc-200">
-                        {lang === 'zh' ? nom.categoryNameZh : nom.categoryNameEn}
-                      </span>
-                      {nom.recipientName && (
-                        <span className="shrink-0 text-right text-xs xl:text-[13px] text-zinc-400">
-                          {nom.personId ? (
-                            <Link
-                              to={`/people/${nom.personId}`}
-                              onClick={onClose}
-                              className="transition hover:text-zinc-200"
-                            >
-                              {nom.recipientName}
-                            </Link>
-                          ) : (
-                            nom.recipientName
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Critics vs Audience single-axis precision scale (editorial hairline variant) */}
-          <PrecisionFocusScale ratings={film.ratings} lang={lang} variant="editorial" />
-        </div>
-
-        {/* Right Secondary Column: Career Arcs + Videos */}
-        <div className="space-y-8 md:col-span-5">
-          {/* Other ceremony years if multi-year nominations */}
-          {dossier.otherYears.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {dossier.otherYears.map((oy) => (
-                <button
-                  key={oy.ceremonyYear}
-                  type="button"
-                  onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] tabular-nums text-zinc-300 transition hover:border-[var(--oscar-gold-border)] hover:text-[var(--oscar-gold-bright)]"
-                >
-                  {formatCeremonyOrdinal(oy.ceremonyNumber)} · {oy.ceremonyYear} ({oy.winsCount}W/{oy.nominationsCount}N)
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* 30-Year Career Arcs (editorial divider variant) */}
-          {personArcs.length > 0 && (
-            <div>
-              <div className="mb-3 text-xs xl:text-[13px] font-medium uppercase tracking-[0.16em] text-zinc-300">
-                {lang === 'zh' ? '主创 30 年冲奥轨迹' : '30-Year Oscar Trajectory'}
-              </div>
-              <PersonAwardArcChart
-                arcs={personArcs}
-                activeYear={dossier.ceremonyYear}
-                lang={lang}
-                variant="editorial"
-                onJumpToCeremonyFilm={onJumpToFilm}
-              />
-            </div>
-          )}
-
-          {/* Official Trailers / Clips (only real videos from DB — NEVER fake durations!) */}
-          {stills.videos.length > 0 && film.mediaId != null && (
-            <div className="border-t border-white/[0.08] pt-6">
-              <div className="mb-3.5 flex items-center justify-between">
-                <span className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.16em] text-zinc-300">
-                  {lang === 'zh' ? '预告与高光片段' : 'Trailers & Clips'}
-                </span>
-                <span className="text-xs tabular-nums text-zinc-500">
-                  {stills.videos.length}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-1">
-                {stills.videos.slice(0, 3).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() =>
-                      openTrailer(
-                        {
-                          id: film.mediaId!,
-                          tmdbId: film.tmdbId!,
-                          mediaType: film.mediaType,
-                          imdbId: film.imdbId,
-                          titleZh: film.titleZh,
-                          titleOriginal: film.titleOriginal,
-                          releaseYear: film.releaseYear,
-                          releaseDate: null,
-                          runtimeMinutes: film.runtimeMinutes,
-                          certification: null,
-                          originCountry: film.originCountry,
-                          episodeStatus: null,
-                          genres: [],
-                          providers: [],
-                          taglineZh: null,
-                          taglineOriginal: null,
-                          overviewZh: null,
-                          overviewOriginal: null,
-                          overviewZhRefined: null,
-                          vibeTags: [],
-                          ratings: film.ratings ?? { tmdb: null, imdb: null, rt: null, mc: null, douban: null },
-                          voteCount: 0,
-                          popularity: 0,
-                          backdropUrl: film.backdropUrl,
-                          posterUrl: film.posterUrl,
-                          blurhash: film.blurhash,
-                          dominantColor: film.dominantColor,
-                          primaryTrailerKey: v.youtubeKey,
-                          sourceTag: null,
-                          userState: film.userState,
-                        },
-                        v.youtubeKey,
-                        v.title,
-                        v.videoType ?? undefined
-                      )
-                    }
-                    className="group relative flex aspect-video w-full items-end overflow-hidden rounded-xl border border-white/10 bg-zinc-900 text-left"
-                  >
-                    <CinemaImage
-                      src={`/media/yt/${v.youtubeKey}.webp`}
-                      alt={v.title}
-                      className="absolute inset-0 h-full w-full"
-                      imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/15 to-transparent" />
-                    <span className="absolute left-1/2 top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-xl transition group-hover:scale-110">
-                      <Play className="ml-0.5 h-4 w-4 fill-current" />
-                    </span>
-                    <div className="relative z-10 w-full p-3">
-                      <div className="truncate text-[13px] font-medium text-white">{v.title}</div>
-                      {v.videoType && (
-                        <div className="text-[11px] uppercase tracking-[0.1em] text-zinc-300/85">
-                          {v.videoType}
-                        </div>
-                      )}
-                    </div>
-                  </button>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Subtle not-in-library notice when mediaId is null */}
-          {film.mediaId == null && (
-            <div className="border-t border-white/[0.08] pt-5 text-xs leading-relaxed text-zinc-400">
-              {lang === 'zh'
-                ? '该片暂未收录进本地片库，此处展示奥斯卡典藏档案数据。'
-                : 'This title is not yet in your local library; showing Oscars archive record.'}
+          {snubs.length > 0 && (
+            <div>
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <div className="flex items-baseline gap-2.5">
+                  <h3 className="text-base font-medium tracking-[0.06em] text-zinc-300 xl:text-lg">
+                    {hasMultiEdition
+                      ? lang === 'zh'
+                        ? '当届提名'
+                        : 'Edition Noms'
+                      : lang === 'zh'
+                        ? '提名'
+                        : 'Nominated'}
+                  </h3>
+                  <span className="text-3xl font-extralight leading-none tabular-nums text-zinc-400 xl:text-[34px]">
+                    {String(snubs.length).padStart(2, '0')}
+                  </span>
+                </div>
+                <span className="text-[11px] uppercase tracking-[0.2em] text-zinc-500 xl:text-xs">
+                  NOMINATIONS
+                </span>
+              </div>
+
+              <div
+                className={`grid grid-cols-1 gap-x-8 ${
+                  snubs.length <= 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'
+                }`}
+              >
+                {snubs.map((nom) => (
+                  <div
+                    key={nom.id}
+                    className="flex items-baseline justify-between gap-3 border-b border-white/[0.06] py-3"
+                  >
+                    <span className="min-w-0 truncate text-sm text-zinc-200 xl:text-[15px]">
+                      {lang === 'zh' ? nom.categoryNameZh : nom.categoryNameEn}
+                    </span>
+                    {nom.recipientName && (
+                      <span className="shrink-0 text-right text-xs text-zinc-400 xl:text-[13px]">
+                        {nom.personId ? (
+                          <Link
+                            to={`/people/${nom.personId}`}
+                            onClick={onClose}
+                            className="transition hover:text-zinc-200"
+                          >
+                            {nom.recipientName}
+                          </Link>
+                        ) : (
+                          nom.recipientName
+                        )}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
+
+        {/* Chapter 3 · Balanced Data Insights & Trajectory (No tall stacked trailers!) */}
+        {(() => {
+          const hasTrajectory = showSeriesArc || personArcs.length > 0;
+          if (hasTrajectory) {
+            return (
+              <div className="grid grid-cols-1 gap-8 border-t border-white/[0.08] pt-8 lg:grid-cols-12 lg:items-start lg:gap-10">
+                <div className="lg:col-span-5">
+                  <PrecisionFocusScale ratings={film.ratings} lang={lang} variant="card" />
+                </div>
+                <div className="lg:col-span-7">
+                  {showSeriesArc ? (
+                    <SeriesDynastyArcChart
+                      seriesArc={dossier.seriesArc!}
+                      cumulativeTotals={dossier.cumulativeTotals}
+                      activeYear={dossier.ceremonyYear}
+                      lang={lang}
+                      onJumpToYear={(yr) => onJumpToFilm(yr, film.tmdbId)}
+                    />
+                  ) : (
+                    <div>
+                      <div className="mb-3 text-xs font-medium uppercase tracking-[0.16em] text-zinc-300 xl:text-[13px]">
+                        {lang === 'zh' ? `主创历届${awardMeta.nameZh}记录` : `Creator ${awardMeta.nameEn} History`}
+                      </div>
+                      <PersonAwardArcChart
+                        arcs={personArcs}
+                        activeYear={dossier.ceremonyYear}
+                        lang={lang}
+                        variant="editorial"
+                        maxItems={2}
+                        onJumpToCeremonyFilm={onJumpToFilm}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div className="border-t border-white/[0.08] pt-7">
+              <PrecisionFocusScale ratings={film.ratings} lang={lang} variant="editorial" />
+            </div>
+          );
+        })()}
+
+        {/* Chapter 4 · Full-Width Horizontal Trailers & Clips Screening Row */}
+        {stills.videos.length > 0 && film.mediaId != null && (
+          <div className="border-t border-white/[0.08] pt-8">
+            <div className="mb-4 flex items-center justify-between">
+              <span className="text-xs font-medium uppercase tracking-[0.16em] text-zinc-300 xl:text-[13px]">
+                {lang === 'zh' ? '预告与片段' : 'Trailers & Clips'}
+              </span>
+              <span className="text-xs tabular-nums text-zinc-500">
+                {stills.videos.slice(0, 3).length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {stills.videos.slice(0, 3).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() =>
+                    openTrailer(
+                      {
+                        id: film.mediaId!,
+                        tmdbId: film.tmdbId!,
+                        mediaType: film.mediaType,
+                        imdbId: film.imdbId,
+                        titleZh: film.titleZh,
+                        titleOriginal: film.titleOriginal,
+                        releaseYear: film.releaseYear,
+                        releaseDate: null,
+                        runtimeMinutes: film.runtimeMinutes,
+                        certification: null,
+                        originCountry: film.originCountry,
+                        episodeStatus: null,
+                        genres: [],
+                        providers: [],
+                        taglineZh: null,
+                        taglineOriginal: null,
+                        overviewZh: null,
+                        overviewOriginal: null,
+                        overviewZhRefined: null,
+                        vibeTags: [],
+                        ratings: film.ratings ?? { tmdb: null, imdb: null, rt: null, mc: null, douban: null },
+                        voteCount: 0,
+                        popularity: 0,
+                        backdropUrl: film.backdropUrl,
+                        posterUrl: film.posterUrl,
+                        blurhash: film.blurhash,
+                        dominantColor: film.dominantColor,
+                        primaryTrailerKey: v.youtubeKey,
+                        sourceTag: null,
+                        userState: film.userState,
+                      },
+                      v.youtubeKey,
+                      v.title,
+                      v.videoType ?? undefined
+                    )
+                  }
+                  className="group relative flex aspect-video w-full items-end overflow-hidden rounded-xl border border-white/10 bg-zinc-900 text-left"
+                >
+                  <CinemaImage
+                    src={`/media/yt/${v.youtubeKey}.webp`}
+                    alt={v.title}
+                    className="absolute inset-0 h-full w-full"
+                    imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/15 to-transparent" />
+                  <span className="absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-xl transition group-hover:scale-110">
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </span>
+                  <div className="relative z-10 w-full p-3.5">
+                    <div className="truncate text-[13px] font-medium text-white">{v.title}</div>
+                    {v.videoType && (
+                      <div className="text-[11px] uppercase tracking-[0.1em] text-zinc-300/85">
+                        {v.videoType}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Subtle not-in-library notice when mediaId is null */}
+        {film.mediaId == null && (
+          <div className="border-t border-white/[0.08] pt-5 text-xs leading-relaxed text-zinc-400">
+            {lang === 'zh'
+              ? `该作品暂未收录进本地片库，此处展示${awardMeta.nameZh}典藏档案数据。`
+              : `This title is not yet in your local library; showing ${awardMeta.nameEn} archive record.`}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -457,6 +561,8 @@ function DossierBody({
  * - Mobile (< md): vaul Drawer.Root bottom sheet (92dvh, z-[60] covering bottom 4-Tab bar)
  */
 export function OscarFilmDossierDrawer({
+  awardBody = 'oscars',
+  mediaType,
   tmdbId,
   ceremonyYear,
   onClose,
@@ -464,11 +570,12 @@ export function OscarFilmDossierDrawer({
 }: OscarFilmDossierDrawerProps) {
   const { lang } = useApp();
   const isMobile = useIsMobile();
+  const awardMeta = getAwardBodyMeta(awardBody);
   const open = tmdbId !== null && tmdbId > 0;
 
   const dossierQuery = useQuery({
-    queryKey: ['awards', 'film', tmdbId, ceremonyYear ?? 'latest'],
-    queryFn: () => api.getAwardFilmDossier(tmdbId!, ceremonyYear),
+    queryKey: ['awards', 'film', awardBody, mediaType ?? 'default', tmdbId, ceremonyYear ?? 'latest'],
+    queryFn: () => api.getAwardFilmDossier(tmdbId!, ceremonyYear, awardBody, mediaType),
     enabled: open,
     staleTime: 60_000,
   });
@@ -488,7 +595,7 @@ export function OscarFilmDossierDrawer({
     </div>
   ) : dossierQuery.isError || !dossierQuery.data ? (
     <div className="flex min-h-[320px] flex-col items-center justify-center gap-3 p-8 text-center text-sm text-zinc-400">
-      <p>{lang === 'zh' ? '未能加载该影片的奥斯卡档案' : 'Unable to load Oscars dossier'}</p>
+      <p>{lang === 'zh' ? `未能加载该作品的${awardMeta.nameZh}档案` : `Unable to load ${awardMeta.nameEn} dossier`}</p>
       <button
         type="button"
         onClick={onClose}
@@ -513,14 +620,15 @@ export function OscarFilmDossierDrawer({
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-[59] bg-black/75 backdrop-blur-sm" />
           <Drawer.Content
-            aria-label={lang === 'zh' ? '奥斯卡影片档案' : 'Oscar Film Dossier'}
+            data-award-theme={awardBody}
+            aria-label={lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
             className="awards-typography fixed inset-x-0 bottom-0 z-[60] flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl border-t border-white/12 bg-[#0E1015] outline-none"
           >
             <div className="flex shrink-0 justify-center pt-2.5 pb-1">
               <div className="h-1 w-10 rounded-full bg-white/25" />
             </div>
             <Drawer.Title className="sr-only">
-              {lang === 'zh' ? '奥斯卡影片档案' : 'Oscar Film Dossier'}
+              {lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
             </Drawer.Title>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {innerContent}
@@ -546,9 +654,10 @@ export function OscarFilmDossierDrawer({
           onClick={onClose}
         >
           <motion.aside
+            data-award-theme={awardBody}
             role="dialog"
             aria-modal="true"
-            aria-label={lang === 'zh' ? '奥斯卡影片档案' : 'Oscar Film Dossier'}
+            aria-label={lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -564,3 +673,5 @@ export function OscarFilmDossierDrawer({
     document.body
   );
 }
+
+export { OscarFilmDossierDrawer as AwardDossierDrawer };

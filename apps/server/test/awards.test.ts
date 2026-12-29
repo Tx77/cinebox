@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createCineboxApp } from '../src/app.js';
-import { buildAwardDedupeKey, importOscarsSeed, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
+import { runMigrations } from '../src/db/migrations.js';
+import { buildAwardDedupeKey, importAwardSeed, importOscarsSeed, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
 import { getTodayUtc } from '../src/services/quota.js';
 
 describe('Oscars 30-Year Archive & Sync Integration', () => {
@@ -267,6 +269,645 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       writer?.db.close();
       reader?.db.close();
       fs.rmSync(roDir, { recursive: true, force: true });
+    }
+  });
+
+  it('migrates legacy CHECK(oscars|emmys) DBs losslessly to support golden_globes and new media_awards columns', () => {
+    const legDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-legacy-'));
+    const dbPath = path.join(legDir, 'cinebox.db');
+    let rawDb: DatabaseSync | undefined;
+    try {
+      rawDb = new DatabaseSync(dbPath);
+      rawDb.exec(`
+        CREATE TABLE award_ceremonies (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+          ceremony_number INTEGER NOT NULL,
+          ceremony_year INTEGER NOT NULL,
+          ceremony_date TEXT,
+          status TEXT NOT NULL DEFAULT 'finalized',
+          editorial_tagline TEXT,
+          highlights_json TEXT,
+          synced_at TEXT NOT NULL,
+          UNIQUE(award_body, ceremony_year)
+        );
+        CREATE TABLE media_awards (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+          ceremony_year INTEGER NOT NULL,
+          ceremony_number INTEGER NOT NULL,
+          category_key TEXT NOT NULL,
+          category_name_zh TEXT NOT NULL,
+          category_group TEXT NOT NULL,
+          is_winner INTEGER NOT NULL DEFAULT 0,
+          tmdb_id INTEGER,
+          media_type TEXT NOT NULL DEFAULT 'movie',
+          imdb_id TEXT,
+          film_title_zh TEXT,
+          film_title_en TEXT,
+          person_tmdb_id INTEGER,
+          recipient_name TEXT,
+          character_or_note TEXT,
+          dedupe_key TEXT NOT NULL,
+          source TEXT DEFAULT 'seed',
+          created_at TEXT NOT NULL,
+          UNIQUE(award_body, ceremony_year, category_key, dedupe_key)
+        );
+        CREATE TABLE award_film_notes (
+          award_body TEXT NOT NULL CHECK (award_body IN ('oscars', 'emmys')),
+          ceremony_year INTEGER NOT NULL,
+          tmdb_id INTEGER NOT NULL,
+          media_type TEXT NOT NULL DEFAULT 'movie',
+          citation_zh TEXT,
+          llm_model TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (award_body, ceremony_year, tmdb_id, media_type)
+        );
+        INSERT INTO award_ceremonies (award_body, ceremony_number, ceremony_year, status, synced_at)
+        VALUES ('oscars', 97, 2025, 'finalized', '2026-01-01');
+        INSERT INTO media_awards (
+          award_body, ceremony_year, ceremony_number, category_key, category_name_zh, category_group,
+          is_winner, tmdb_id, media_type, film_title_en, dedupe_key, created_at
+        ) VALUES ('oscars', 2025, 97, 'best_picture', '最佳影片', 'top', 1, 1064213, 'movie', 'Anora', 'tmdb:1064213', '2026-01-01');
+        INSERT INTO award_film_notes (award_body, ceremony_year, tmdb_id, media_type, citation_zh, updated_at)
+        VALUES ('oscars', 2025, 1064213, 'movie', 'legacy note', '2026-01-01');
+      `);
+
+      // Running migrations upgrades CHECK constraints & adds track/network/season_number losslessly
+      runMigrations(rawDb);
+      // Re-running is strictly idempotent
+      runMigrations(rawDb);
+
+      const preserved = rawDb.prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'oscars'`).get() as { cnt: number };
+      assert.equal(preserved.cnt, 1);
+      const preservedNote = rawDb.prepare(`SELECT citation_zh FROM award_film_notes WHERE award_body = 'oscars'`).get() as { citation_zh: string };
+      assert.equal(preservedNote.citation_zh, 'legacy note');
+
+      // New CHECK constraint accepts golden_globes and new optional columns
+      rawDb
+        .prepare(
+          `INSERT INTO award_ceremonies (award_body, ceremony_number, ceremony_year, status, synced_at)
+           VALUES ('golden_globes', 82, 2025, 'finalized', '2026-01-02')`
+        )
+        .run();
+      rawDb
+        .prepare(
+          `INSERT INTO media_awards (
+             award_body, ceremony_year, ceremony_number, category_key, category_name_zh, category_group,
+             is_winner, tmdb_id, media_type, film_title_en, track, network, season_number, dedupe_key, created_at
+           ) VALUES ('golden_globes', 2025, 82, 'best_tv_drama', '剧情类最佳剧集', 'top', 1, 126308, 'tv', 'Shōgun', 'drama', 'FX', 1, 'tmdb-tv:126308', '2026-01-02')`
+        )
+        .run();
+    } finally {
+      rawDb?.close();
+      fs.rmSync(legDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports Emmys (TV, track, network, season_number, multi-director/writer) and mixed Golden Globes without collisions', async () => {
+    // Insert a TV series sharing tmdb_id=496243 with movie Parasite (496243) to verify composite (tmdb_id, media_type) isolation!
+    ctx.db
+      .prepare(
+        `INSERT INTO media_items (
+           tmdb_id, media_type, imdb_id, title_zh, title_original, release_year,
+           original_language, studios_json, popularity, vote_count
+         ) VALUES
+         (126308, 'tv', 'tt2788316', '幕府将军', 'Shōgun', 2024, 'ja', '["FX","Hulu"]', 140, 2200),
+         (496243, 'tv', 'tt9999999', '同名测试剧集', 'Same ID Test Series', 2024, 'en', '["HBO"]', 50, 300)`
+      )
+      .run();
+
+    // Verify Emmy dedupe keys include person/episode for directing/writing & distinguish movie vs tv IDs
+    const kDir1 = buildAwardDedupeKey({
+      awardBody: 'emmys',
+      mediaType: 'tv',
+      tmdbId: 126308,
+      categoryKey: 'best_drama_directing',
+      categoryGroup: 'acting_directing',
+      personTmdbId: 1001,
+      recipientName: 'Director A',
+      characterOrNote: 'Ep 1',
+    });
+    const kDir2 = buildAwardDedupeKey({
+      awardBody: 'emmys',
+      mediaType: 'tv',
+      tmdbId: 126308,
+      categoryKey: 'best_drama_directing',
+      categoryGroup: 'acting_directing',
+      personTmdbId: 1002,
+      recipientName: 'Director B',
+      characterOrNote: 'Ep 9',
+    });
+    assert.notEqual(kDir1, kDir2);
+    assert.ok(kDir1.startsWith('tmdb-tv:126308:'));
+
+    const movieKey = buildAwardDedupeKey({
+      awardBody: 'golden_globes',
+      mediaType: 'movie',
+      tmdbId: 496243,
+      categoryKey: 'best_motion_picture_drama',
+      categoryGroup: 'top',
+    });
+    const tvKey = buildAwardDedupeKey({
+      awardBody: 'golden_globes',
+      mediaType: 'tv',
+      tmdbId: 496243,
+      categoryKey: 'best_tv_drama',
+      categoryGroup: 'top',
+    });
+    assert.notEqual(movieKey, tvKey);
+
+    // Seed synthetic Emmys 2024 (76th) reusing Adrien Brody (3490) to confirm multi-award person summary
+    upsertCeremonyAndAwards(
+      ctx.db,
+      [{ awardBody: 'emmys', ceremonyNumber: 76, ceremonyYear: 2024, ceremonyDate: '2024-09-15', status: 'finalized' }],
+      [
+        {
+          ceremonyYear: 2024,
+          ceremonyNumber: 76,
+          categoryKey: 'best_drama_series',
+          categoryNameZh: '剧情类最佳剧集',
+          categoryGroup: 'top',
+          isWinner: true,
+          tmdbId: 126308,
+          mediaType: 'tv',
+          imdbId: 'tt2788316',
+          filmTitleZh: '幕府将军',
+          filmTitleEn: 'Shōgun',
+          personTmdbId: null,
+          recipientName: null,
+          characterOrNote: null,
+          track: 'drama',
+          network: 'FX',
+          seasonNumber: 1,
+        },
+        {
+          ceremonyYear: 2024,
+          ceremonyNumber: 76,
+          categoryKey: 'best_drama_directing',
+          categoryNameZh: '剧情类最佳导演',
+          categoryGroup: 'acting_directing',
+          isWinner: true,
+          tmdbId: 126308,
+          mediaType: 'tv',
+          imdbId: 'tt2788316',
+          filmTitleZh: '幕府将军',
+          filmTitleEn: 'Shōgun',
+          personTmdbId: 1001,
+          recipientName: 'Frederick E.O. Toye',
+          characterOrNote: 'Crimson Sky',
+          track: 'drama',
+          network: 'FX',
+          seasonNumber: 1,
+        },
+        {
+          ceremonyYear: 2024,
+          ceremonyNumber: 76,
+          categoryKey: 'best_drama_directing',
+          categoryNameZh: '剧情类最佳导演',
+          categoryGroup: 'acting_directing',
+          isWinner: false,
+          tmdbId: 126308,
+          mediaType: 'tv',
+          imdbId: 'tt2788316',
+          filmTitleZh: '幕府将军',
+          filmTitleEn: 'Shōgun',
+          personTmdbId: 1002,
+          recipientName: 'Jonathan van Tulleken',
+          characterOrNote: 'Anjin',
+          track: 'drama',
+          network: 'FX',
+          seasonNumber: 1,
+        },
+        {
+          ceremonyYear: 2024,
+          ceremonyNumber: 76,
+          categoryKey: 'best_drama_actor',
+          categoryNameZh: '剧情类最佳男主角',
+          categoryGroup: 'acting_directing',
+          isWinner: true,
+          tmdbId: 126308,
+          mediaType: 'tv',
+          imdbId: 'tt2788316',
+          filmTitleZh: '幕府将军',
+          filmTitleEn: 'Shōgun',
+          personTmdbId: 3490,
+          recipientName: 'Adrien Brody',
+          characterOrNote: null,
+          track: 'drama',
+          network: 'FX',
+          seasonNumber: 1,
+        },
+      ],
+      { awardBody: 'emmys' }
+    );
+
+    // Seed mixed Golden Globes (movie + tv sharing tmdb_id=496243)
+    upsertCeremonyAndAwards(
+      ctx.db,
+      [{ awardBody: 'golden_globes', ceremonyNumber: 82, ceremonyYear: 2025, ceremonyDate: '2025-01-05', status: 'finalized' }],
+      [
+        {
+          ceremonyYear: 2025,
+          ceremonyNumber: 82,
+          categoryKey: 'best_motion_picture_drama',
+          categoryNameZh: '剧情片最佳影片',
+          categoryGroup: 'top',
+          isWinner: true,
+          tmdbId: 496243,
+          mediaType: 'movie',
+          imdbId: 'tt6751668',
+          filmTitleZh: '寄生虫',
+          filmTitleEn: 'Parasite',
+          personTmdbId: null,
+          recipientName: null,
+          characterOrNote: null,
+        },
+        {
+          ceremonyYear: 2025,
+          ceremonyNumber: 82,
+          categoryKey: 'best_tv_drama',
+          categoryNameZh: '剧情类最佳剧集',
+          categoryGroup: 'top',
+          isWinner: true,
+          tmdbId: 496243,
+          mediaType: 'tv',
+          imdbId: 'tt9999999',
+          filmTitleZh: '同名测试剧集',
+          filmTitleEn: 'Same ID Test Series',
+          personTmdbId: null,
+          recipientName: null,
+          characterOrNote: null,
+          network: 'HBO',
+        },
+      ],
+      { awardBody: 'golden_globes' }
+    );
+
+    // Verify both directing rows persisted (no silent overwrite!)
+    const dirRows = ctx.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'emmys' AND category_key = 'best_drama_directing'`)
+      .get() as { cnt: number };
+    assert.equal(dirRows.cnt, 2);
+
+    // Verify Emmys API endpoints return 200 with TV records + network highlights + track/season_number
+    const rList = await ctx.app.request('/api/awards/ceremonies?body=emmys');
+    assert.equal(rList.status, 200);
+    const listData = (await rList.json()) as any;
+    assert.equal(listData.awardBody, 'emmys');
+    assert.equal(listData.ceremonies.length, 1);
+    assert.equal(listData.ceremonies[0].bestPicture?.tmdbId, 126308);
+    assert.deepEqual(listData.ceremonies[0].highlights?.topStudios, ['FX']);
+
+    const rDetail = await ctx.app.request('/api/awards/ceremonies/2024?body=emmys');
+    assert.equal(rDetail.status, 200);
+    const dData = (await rDetail.json()) as any;
+    assert.equal(dData.ceremony.ceremonyNumber, 76);
+    assert.equal(dData.winningFilms[0].network, 'FX');
+    assert.equal(dData.winningFilms[0].track, 'drama');
+    assert.equal(dData.actingDirectingWinners.length, 2);
+
+    const rDossier = await ctx.app.request('/api/awards/films/126308?body=emmys&year=2024');
+    assert.equal(rDossier.status, 200);
+    const dosData = (await rDossier.json()) as any;
+    assert.equal(dosData.awardBody, 'emmys');
+    assert.equal(dosData.film.mediaType, 'tv');
+    assert.equal(dosData.nominations.length, 4);
+    assert.equal(dosData.nominations[0].seasonNumber, 1);
+    assert.equal(dosData.nominations[0].track, 'drama');
+
+    const rChron = await ctx.app.request('/api/awards/chronicle?body=emmys&category=all');
+    assert.equal(rChron.status, 200);
+    const cData = (await rChron.json()) as any;
+    assert.equal(cData.totalCount, 1);
+    assert.equal(cData.items[0].tmdbId, 126308);
+
+    // Mixed Golden Globes movie/tv isolation
+    const rGg = await ctx.app.request('/api/awards/ceremonies/2025?body=golden_globes');
+    assert.equal(rGg.status, 200);
+    const ggData = (await rGg.json()) as any;
+    assert.equal(ggData.winningFilms.length, 2);
+
+    const rGgTv = await ctx.app.request('/api/awards/films/496243?body=golden_globes&mediaType=tv');
+    assert.equal(rGgTv.status, 200);
+    const ggTvData = (await rGgTv.json()) as any;
+    assert.equal(ggTvData.film.mediaType, 'tv');
+
+    // DetailPage & PersonDetailPage badges reflect Emmys & multi-award summaries
+    const shogunRow = ctx.db.prepare(`SELECT id FROM media_items WHERE tmdb_id = 126308 AND media_type = 'tv'`).get() as { id: number };
+    const mDetail = (await (await ctx.app.request(`/api/media/${shogunRow.id}`)).json()) as any;
+    assert.ok(mDetail.awards.some((b: any) => b.awardBody === 'emmys' && b.isTopWinner === true && b.mediaType === 'tv'));
+
+    const brodyRow = ctx.db.prepare(`SELECT id FROM people WHERE tmdb_person_id = 3490`).get() as { id: number };
+    const pDetail = (await (await ctx.app.request(`/api/people/${brodyRow.id}`)).json()) as any;
+    assert.ok(Array.isArray(pDetail.awardsByBody));
+    assert.deepEqual(
+      pDetail.awardsByBody.map((s: any) => s.awardBody),
+      ['oscars', 'emmys']
+    );
+  });
+
+  it('imports 1996-2026 Emmys seed idempotently and exposes trackWinners, networkBreakdown, cumulativeTotals, and seriesArc', async () => {
+    const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-emmys-seed-test-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: seedDir });
+      // Insert Succession (76331) for multi-edition dynasty arc verification
+      appCtx.db
+        .prepare(
+          `INSERT INTO media_items (tmdb_id, media_type, imdb_id, title_zh, title_original, release_year, popularity, vote_count)
+           VALUES (76331, 'tv', 'tt7660850', '继承之战', 'Succession', 2018, 90, 2000)`
+        )
+        .run();
+
+      const s1 = importAwardSeed(appCtx.db, 'emmys');
+      assert.equal(s1.ceremoniesUpserted, 31);
+      assert.ok(s1.awardsInserted >= 3000, `expected >= 3000 emmy rows, got ${s1.awardsInserted}`);
+
+      const count1 = (
+        appCtx.db.prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'emmys'`).get() as {
+          cnt: number;
+        }
+      ).cnt;
+      const s2 = importAwardSeed(appCtx.db, 'emmys');
+      const count2 = (
+        appCtx.db.prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'emmys'`).get() as {
+          cnt: number;
+        }
+      ).cnt;
+      assert.equal(s2.awardsInserted, 0);
+      assert.equal(count2, count1);
+
+      // 75th (2023) & 76th (2024) stored under season years without collision
+      const listRes = await appCtx.app.request('/api/awards/ceremonies?body=emmys');
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as any;
+      assert.equal(listJson.ceremonies.length, 31);
+      const c75 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2023);
+      const c76 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2024);
+      assert.equal(c75?.ceremonyNumber, 75);
+      assert.equal(c76?.ceremonyNumber, 76);
+
+      // 76th detail has trackWinners (drama, comedy, limited) & standardized networkBreakdown
+      const d76Res = await appCtx.app.request('/api/awards/ceremonies/2024?body=emmys');
+      assert.equal(d76Res.status, 200);
+      const d76 = (await d76Res.json()) as any;
+      assert.ok(d76.trackWinners?.drama, 'expected drama trackWinner');
+      assert.ok(d76.trackWinners?.comedy, 'expected comedy trackWinner');
+      assert.ok(d76.trackWinners?.limited, 'expected limited trackWinner');
+      assert.ok(Array.isArray(d76.networkBreakdown) && d76.networkBreakdown.length >= 3);
+      assert.ok(
+        d76.networkBreakdown.every((n: any) => n.network !== 'Max'),
+        'Max must be normalized to HBO Max'
+      );
+
+      // Multi-edition dossier for Succession: edition counts strictly separated from cumulativeTotals
+      const sucRes = await appCtx.app.request('/api/awards/films/76331?body=emmys&year=2023');
+      assert.equal(sucRes.status, 200);
+      const suc = (await sucRes.json()) as any;
+      assert.equal(suc.ceremonyYear, 2023);
+      assert.equal(suc.ceremonyNumber, 75);
+      assert.ok(suc.cumulativeTotals, 'expected cumulativeTotals');
+      assert.ok(suc.cumulativeTotals.editionsCount >= 3, 'Succession spans >= 3 Emmy editions');
+      assert.ok(suc.cumulativeTotals.winsCount > suc.film.winsCount, 'cumulative wins exceed single edition');
+      assert.ok(Array.isArray(suc.seriesArc) && suc.seriesArc.length >= 3);
+
+      // Chronicle endpoint works with Emmys categories
+      const chronRes = await appCtx.app.request('/api/awards/chronicle?body=emmys&category=best_drama_series');
+      assert.equal(chronRes.status, 200);
+      const chron = (await chronRes.json()) as any;
+      assert.ok(chron.totalCount >= 28);
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(seedDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prioritizes missing oscars -> golden_globes -> emmys before regular expand tracks', async () => {
+    const expDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-expand-test-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: expDir });
+      appCtx.configManager.update({
+        tmdbApiKey: 'mock-key-no-network',
+        limits: { maxLibraryItems: 200, expandBatchSize: 10 },
+      });
+
+      // Pre-seed 1 existing movie (should be excluded from missing award targets)
+      appCtx.db
+        .prepare(
+          `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, popularity, vote_count)
+           VALUES (1000, 'movie', '已存在电影', 'Existing Movie', 2024, 10, 100)`
+        )
+        .run();
+
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [{ awardBody: 'oscars', ceremonyNumber: 96, ceremonyYear: 2024, ceremonyDate: '2024-03-10', status: 'finalized' }],
+        [
+          {
+            ceremonyYear: 2024,
+            ceremonyNumber: 96,
+            categoryKey: 'best_picture',
+            categoryNameZh: '最佳影片',
+            categoryGroup: 'top',
+            isWinner: true,
+            tmdbId: 1000,
+            mediaType: 'movie',
+            imdbId: null,
+            filmTitleZh: '已存在电影',
+            filmTitleEn: 'Existing Movie',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+          {
+            ceremonyYear: 2024,
+            ceremonyNumber: 96,
+            categoryKey: 'best_picture',
+            categoryNameZh: '最佳影片',
+            categoryGroup: 'top',
+            isWinner: false,
+            tmdbId: 1001,
+            mediaType: 'movie',
+            imdbId: null,
+            filmTitleZh: '奥斯卡提名旧',
+            filmTitleEn: 'Oscar Nom 2024',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+          {
+            ceremonyYear: 2024,
+            ceremonyNumber: 96,
+            categoryKey: 'best_director',
+            categoryNameZh: '最佳导演',
+            categoryGroup: 'acting_directing',
+            isWinner: true,
+            tmdbId: 1002,
+            mediaType: 'movie',
+            imdbId: null,
+            filmTitleZh: '奥斯卡获奖',
+            filmTitleEn: 'Oscar Win 2024',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+        ],
+        { awardBody: 'oscars' }
+      );
+
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [{ awardBody: 'golden_globes', ceremonyNumber: 82, ceremonyYear: 2025, ceremonyDate: '2025-01-05', status: 'finalized' }],
+        [
+          {
+            ceremonyYear: 2025,
+            ceremonyNumber: 82,
+            categoryKey: 'best_motion_picture_drama',
+            categoryNameZh: '剧情片最佳影片',
+            categoryGroup: 'top',
+            isWinner: true,
+            tmdbId: 2001,
+            mediaType: 'movie',
+            imdbId: null,
+            filmTitleZh: '金球奖电影',
+            filmTitleEn: 'Globe Win 2025',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+        ],
+        { awardBody: 'golden_globes' }
+      );
+
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [{ awardBody: 'emmys', ceremonyNumber: 76, ceremonyYear: 2024, ceremonyDate: '2024-09-15', status: 'finalized' }],
+        [
+          {
+            ceremonyYear: 2024,
+            ceremonyNumber: 76,
+            categoryKey: 'best_drama_series',
+            categoryNameZh: '剧情类最佳剧集',
+            categoryGroup: 'top',
+            isWinner: true,
+            tmdbId: 3001,
+            mediaType: 'tv',
+            imdbId: null,
+            filmTitleZh: '艾美奖剧集',
+            filmTitleEn: 'Emmy Win 2024',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+        ],
+        { awardBody: 'emmys' }
+      );
+
+      // 1. Verify strict priority order: oscars (winner -> nominee) -> golden_globes -> emmys, excluding existing 1000
+      const targets = appCtx.tmdb.selectMissingAwardMediaTargets(10);
+      assert.deepEqual(
+        targets.map((t) => `${t.awardBody}:${t.mediaType}:${t.tmdbId}`),
+        ['oscars:movie:1002', 'oscars:movie:1001', 'golden_globes:movie:2001', 'emmys:tv:3001']
+      );
+
+      // 2. Stub syncMediaDetail & request (zero network calls)
+      const syncedCalls: string[] = [];
+      let genericRequestCount = 0;
+      const insertStub = appCtx.db.prepare(
+        `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, popularity, vote_count, source_tag)
+         VALUES (?, ?, ?, ?, 2025, 10, 100, ?)`
+      );
+      (appCtx.tmdb as any).syncMediaDetail = async (
+        tmdbId: number,
+        mediaType: 'movie' | 'tv',
+        sourceTag: string
+      ) => {
+        syncedCalls.push(`${sourceTag}:${mediaType}:${tmdbId}`);
+        const res = insertStub.run(tmdbId, mediaType, `Stub ${tmdbId}`, `Stub ${tmdbId}`, sourceTag);
+        return Number(res.lastInsertRowid);
+      };
+      (appCtx.tmdb as any).request = async (endpoint: string) => {
+        genericRequestCount++;
+        const isTv = endpoint.includes('/tv');
+        return { results: [{ id: isTv ? 9902 : 9901 }] };
+      };
+
+      const waitIdle = async () => {
+        for (let i = 0; i < 60; i++) {
+          if (!appCtx!.tmdb.getTaskState().running) return;
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        throw new Error('Expand task did not finish in time');
+      };
+
+      // Summary starts at awards_oscars and preserves totalTracks === 12
+      assert.equal(appCtx.tmdb.getExpandSummary().nextTrackKey, 'awards_oscars');
+      assert.equal(appCtx.tmdb.getExpandSummary().totalTracks, 12);
+
+      // Start expand (limit=10): syncs all 4 award items in exact priority order, then falls through to generic tracks
+      const start1 = appCtx.tmdb.startExpandLibrary({ limit: 10 });
+      assert.equal(start1.started, true);
+      assert.ok(start1.trackLabel?.includes('奥斯卡'));
+      await waitIdle();
+
+      assert.deepEqual(syncedCalls.slice(0, 4), [
+        'oscars:movie:1002',
+        'oscars:movie:1001',
+        'golden_globes:movie:2001',
+        'emmys:tv:3001',
+      ]);
+      assert.ok(genericRequestCount > 0, 'should fall through to generic tracks after awards finish');
+      assert.ok(!appCtx.tmdb.hasPendingAwardMedia());
+      assert.ok(!appCtx.tmdb.getExpandSummary().nextTrackKey.startsWith('awards_'));
+
+      // 3. When library >= maxLibraryItems, missing awards STILL expand while generic tracks are skipped
+      const fillerStmt = appCtx.db.prepare(
+        `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, popularity, vote_count)
+         VALUES (?, 'movie', 'Filler', 'Filler', 2020, 1, 10)`
+      );
+      for (let i = 0; i < 205; i++) fillerStmt.run(50000 + i);
+
+      upsertCeremonyAndAwards(
+        appCtx.db,
+        [{ awardBody: 'golden_globes', ceremonyNumber: 83, ceremonyYear: 2026, ceremonyDate: '2026-01-11', status: 'finalized' }],
+        [
+          {
+            ceremonyYear: 2026,
+            ceremonyNumber: 83,
+            categoryKey: 'best_motion_picture_drama',
+            categoryNameZh: '剧情片最佳影片',
+            categoryGroup: 'top',
+            isWinner: true,
+            tmdbId: 2002,
+            mediaType: 'movie',
+            imdbId: null,
+            filmTitleZh: '金球奖补充',
+            filmTitleEn: 'Globe Extra 2026',
+            personTmdbId: null,
+            recipientName: null,
+            characterOrNote: null,
+          },
+        ],
+        { awardBody: 'golden_globes' }
+      );
+
+      assert.equal(appCtx.tmdb.getExpandSummary().nextTrackKey, 'awards_golden_globes');
+      syncedCalls.length = 0;
+      genericRequestCount = 0;
+
+      const start2 = appCtx.tmdb.startExpandLibrary({ limit: 10 });
+      assert.equal(start2.started, true);
+      assert.ok(start2.trackLabel?.includes('金球奖'));
+      await waitIdle();
+
+      assert.deepEqual(syncedCalls, ['golden_globes:movie:2002']);
+      assert.equal(genericRequestCount, 0, 'must skip generic tracks when at/above maxLibraryItems');
+      assert.equal(appCtx.tmdb.startExpandLibrary({ limit: 10 }).started, false, 'should stop once awards are complete and cap reached');
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(expDir, { recursive: true, force: true });
     }
   });
 });

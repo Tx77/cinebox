@@ -1,7 +1,12 @@
 import {
+  EMMY_CATEGORIES,
+  EMMY_WIKIDATA_QID_MAP,
   OSCAR_CATEGORIES,
   OSCAR_WIKIDATA_QID_MAP,
   formatCeremonyOrdinal,
+  getAwardBodyMeta,
+  getDefaultMediaTypeForAward,
+  type AwardBody,
 } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
@@ -22,6 +27,51 @@ export const AWARDS_MEDIA_SYNC_QUOTA_RESERVE = 80;
 const AWARD_VALUES_SPARQL = OSCAR_CATEGORIES.flatMap((c) => c.wikidataQids)
   .map((q) => `wd:${q}`)
   .join(' ');
+
+const EMMY_AWARD_VALUES_SPARQL = EMMY_CATEGORIES.flatMap((c) => c.wikidataQids)
+  .map((q) => `wd:${q}`)
+  .join(' ');
+
+const EMMY_NETWORK_CANON = new Map<string, string>([
+  ['hbo', 'HBO'],
+  ['hbo max', 'HBO Max'],
+  ['max', 'HBO Max'],
+  ['fx', 'FX'],
+  ['fx networks', 'FX'],
+  ['fx on hulu', 'FX'],
+  ['netflix', 'Netflix'],
+  ['apple tv+', 'Apple TV+'],
+  ['apple tv', 'Apple TV+'],
+  ['hulu', 'Hulu'],
+  ['amazon', 'Prime Video'],
+  ['amazon prime video', 'Prime Video'],
+  ['prime video', 'Prime Video'],
+  ['amc', 'AMC'],
+  ['showtime', 'Showtime'],
+  ['abc', 'ABC'],
+  ['american broadcasting company', 'ABC'],
+  ['nbc', 'NBC'],
+  ['cbs', 'CBS'],
+  ['fox', 'FOX'],
+  ['fox broadcasting company', 'FOX'],
+  ['disney+', 'Disney+'],
+  ['peacock', 'Peacock'],
+  ['paramount+', 'Paramount+'],
+  ['pbs', 'PBS'],
+  ['tnt', 'TNT'],
+  ['usa network', 'USA'],
+  ['usa', 'USA'],
+  ['comedy central', 'Comedy Central'],
+  ['starz', 'Starz'],
+  ['bbc america', 'BBC America'],
+]);
+
+function normalizeEmmyNetwork(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = String(raw).trim().replace(/\s+/g, ' ');
+  const key = cleaned.toLowerCase();
+  return EMMY_NETWORK_CANON.get(key) ?? (cleaned.length <= 24 ? cleaned : null);
+}
 
 function isQidLabel(s: string | undefined): boolean {
   return !s || /^Q\d+$/.test(s);
@@ -62,26 +112,28 @@ export class AwardsSyncService {
     this.onSyncCompleted = cb;
   }
 
-  hasSyncedCeremonyToday(year: number): boolean {
+  hasSyncedCeremonyToday(year: number, body: AwardBody = 'oscars'): boolean {
+    const label = getAwardBodyMeta(body).nameZh;
     const row = this.db
       .prepare(
         `SELECT 1 FROM sync_logs
          WHERE action = 'awards_sync'
            AND status = 'ok'
            AND message LIKE ?
+           AND message LIKE ?
            AND date(created_at, 'localtime') = date('now', 'localtime')
          LIMIT 1`
       )
-      .get(`%${year}%`);
+      .get(`%${label}%`, `%${year}%`);
     return Boolean(row);
   }
 
-  isCeremonyFinalized(year: number): boolean {
+  isCeremonyFinalized(year: number, body: AwardBody = 'oscars'): boolean {
     const row = this.db
       .prepare(
-        `SELECT status FROM award_ceremonies WHERE award_body = 'oscars' AND ceremony_year = ? LIMIT 1`
+        `SELECT status FROM award_ceremonies WHERE award_body = ? AND ceremony_year = ? LIMIT 1`
       )
-      .get(year) as { status: string } | undefined;
+      .get(body, year) as { status: string } | undefined;
     return row?.status === 'finalized';
   }
 
@@ -391,62 +443,353 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
     };
   }
 
-  enqueueMissingWinningFilms(ceremonyYear: number, limit = 15): number {
+  enqueueMissingWinningFilms(ceremonyYear: number, limit = 15, body: AwardBody = 'oscars'): number {
     if (!this.configManager.get().tmdbApiKey) return 0;
-    const missing = this.db
-      .prepare(
-        `SELECT DISTINCT ma.tmdb_id
-         FROM media_awards ma
-         LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = 'movie'
-         WHERE ma.award_body = 'oscars'
-           AND ma.ceremony_year = ?
-           AND ma.is_winner = 1
-           AND ma.tmdb_id IS NOT NULL
-           AND m.id IS NULL
-         LIMIT ?`
-      )
-      .all(ceremonyYear, limit) as { tmdb_id: number }[];
+    const defaultMediaType = getDefaultMediaTypeForAward(body);
+    const missing = (
+      defaultMediaType !== null
+        ? this.db
+            .prepare(
+              `SELECT DISTINCT ma.tmdb_id, ma.media_type
+               FROM media_awards ma
+               LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
+               WHERE ma.award_body = ?
+                 AND ma.ceremony_year = ?
+                 AND ma.is_winner = 1
+                 AND ma.media_type = ?
+                 AND ma.tmdb_id IS NOT NULL
+                 AND m.id IS NULL
+               LIMIT ?`
+            )
+            .all(body, ceremonyYear, defaultMediaType, limit)
+        : this.db
+            .prepare(
+              `SELECT DISTINCT ma.tmdb_id, ma.media_type
+               FROM media_awards ma
+               LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
+               WHERE ma.award_body = ?
+                 AND ma.ceremony_year = ?
+                 AND ma.is_winner = 1
+                 AND ma.tmdb_id IS NOT NULL
+                 AND m.id IS NULL
+               LIMIT ?`
+            )
+            .all(body, ceremonyYear, limit)
+    ) as { tmdb_id: number; media_type: 'movie' | 'tv' }[];
 
     let enqueued = 0;
     for (const row of missing) {
-      if (this.jobWorker.enqueue('awards_media_sync', { tmdbId: row.tmdb_id, mediaType: 'movie', year: ceremonyYear }, 15)) {
+      if (
+        this.jobWorker.enqueue(
+          'awards_media_sync',
+          { awardBody: body, tmdbId: row.tmdb_id, mediaType: row.media_type, year: ceremonyYear },
+          15
+        )
+      ) {
         enqueued++;
       }
     }
     return enqueued;
   }
 
-  async syncCeremony(targetYear = new Date().getFullYear(), opts: { force?: boolean } = {}): Promise<AwardsSyncResult> {
-    const edition = targetYear - 1928;
-    if (!opts.force && this.isCeremonyFinalized(targetYear)) {
-      return {
+  async fetchEmmyCeremonyFromWikidata(targetYear: number): Promise<{
+    ceremony: SeedCeremonyRecord;
+    awards: SeedAwardRecord[];
+  } | null> {
+    const targetEdition = targetYear - 1948;
+    const listRows = await this.runSparql(`
+SELECT DISTINCT ?ceremony ?edition ?date WHERE {
+  ?ceremony wdt:P31 wd:Q18640746 .
+  ?ceremony wdt:P393 ?edition .
+  OPTIONAL { ?ceremony wdt:P585 ?date . }
+  FILTER(STR(?edition) = "${targetEdition}")
+} LIMIT 5`);
+
+    const meta = listRows[0];
+    if (!meta?.ceremony?.value) return null;
+    const qid = String(meta.ceremony.value).split('/').pop()!;
+    const ceremonyDate = meta.date?.value ? String(meta.date.value).slice(0, 10) : null;
+    // Always store season year (targetYear) to prevent 2024 dual-ceremony strike collisions
+    const ceremonyYear = targetYear;
+
+    const fetchSide = async (prop: 'P166' | 'P1411') => {
+      return this.runSparql(`
+SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?workTmdb ?workImdb ?workNet ?itemTmdb ?itemImdb ?itemNet ?itemPersonTmdb ?recip ?recipEn ?recipZh ?recipTmdb WHERE {
+  VALUES ?award { ${EMMY_AWARD_VALUES_SPARQL} }
+  ?item p:${prop} ?st .
+  ?st ps:${prop} ?award ; pq:P805 wd:${qid} .
+  BIND(EXISTS { ?item wdt:P31 wd:Q5 } AS ?isHuman)
+  OPTIONAL { ?item wdt:P4983 ?itemTmdb . }
+  OPTIONAL { ?item wdt:P345 ?itemImdb . }
+  OPTIONAL { ?item wdt:P4985 ?itemPersonTmdb . }
+  OPTIONAL { ?item wdt:P449 ?itemNetNode . ?itemNetNode rdfs:label ?itemNet . FILTER(LANG(?itemNet) = "en") }
+  OPTIONAL {
+    ?st pq:P1686 ?work .
+    OPTIONAL { ?work wdt:P4983 ?workTmdb . }
+    OPTIONAL { ?work wdt:P345 ?workImdb . }
+    OPTIONAL { ?work wdt:P449 ?workNetNode . ?workNetNode rdfs:label ?workNet . FILTER(LANG(?workNet) = "en") }
+    OPTIONAL { ?work rdfs:label ?workEn . FILTER(LANG(?workEn) = "en") }
+    OPTIONAL { ?work rdfs:label ?workZh . FILTER(LANG(?workZh) = "zh-hans" || LANG(?workZh) = "zh-cn" || LANG(?workZh) = "zh") }
+  }
+  OPTIONAL {
+    ?st pq:P1346 ?recip .
+    OPTIONAL { ?recip wdt:P4985 ?recipTmdb . }
+    OPTIONAL { ?recip rdfs:label ?recipEn . FILTER(LANG(?recipEn) = "en") }
+    OPTIONAL { ?recip rdfs:label ?recipZh . FILTER(LANG(?recipZh) = "zh-hans" || LANG(?recipZh) = "zh-cn" || LANG(?recipZh) = "zh") }
+  }
+  OPTIONAL { ?item rdfs:label ?itemEn . FILTER(LANG(?itemEn) = "en") }
+  OPTIONAL { ?item rdfs:label ?itemZh . FILTER(LANG(?itemZh) = "zh-hans" || LANG(?itemZh) = "zh-cn" || LANG(?itemZh) = "zh") }
+}`);
+    };
+
+    const [winRows, nomRows] = await Promise.all([fetchSide('P166'), fetchSide('P1411')]);
+    const merged = new Map<string, SeedAwardRecord>();
+
+    const process = (rows: any[], isWinner: boolean) => {
+      for (const r of rows) {
+        const awardQid = String(r.award?.value ?? '').split('/').pop() ?? '';
+        const cat = EMMY_WIKIDATA_QID_MAP.get(awardQid);
+        if (!cat) continue;
+
+        const isHuman = r.isHuman?.value === 'true';
+        let tmdbId: number | null = null;
+        let imdbId: string | null = null;
+        let filmTitleEn: string | null = null;
+        let filmTitleZh: string | null = null;
+        let personTmdbId: number | null = null;
+        let recipientName: string | null = null;
+        let network: string | null = null;
+
+        if (isHuman) {
+          personTmdbId = r.itemPersonTmdb?.value ? Number(r.itemPersonTmdb.value) : null;
+          recipientName = (!isQidLabel(r.itemZh?.value) ? r.itemZh.value : null) || r.itemEn?.value || null;
+          tmdbId = r.workTmdb?.value ? Number(r.workTmdb.value) : null;
+          imdbId = r.workImdb?.value || null;
+          filmTitleEn = r.workEn?.value || null;
+          filmTitleZh = !isQidLabel(r.workZh?.value) ? r.workZh.value : null;
+          network = normalizeEmmyNetwork(r.workNet?.value);
+          if (!filmTitleEn && !filmTitleZh && !tmdbId && !imdbId) continue;
+        } else {
+          if (!r.itemTmdb && !r.itemImdb && (r.workTmdb || r.workImdb)) {
+            tmdbId = r.workTmdb?.value ? Number(r.workTmdb.value) : null;
+            imdbId = r.workImdb?.value || null;
+            filmTitleEn = r.workEn?.value || null;
+            filmTitleZh = !isQidLabel(r.workZh?.value) ? r.workZh.value : null;
+            network = normalizeEmmyNetwork(r.workNet?.value);
+          } else {
+            tmdbId = r.itemTmdb?.value ? Number(r.itemTmdb.value) : null;
+            imdbId = r.itemImdb?.value || null;
+            filmTitleEn = r.itemEn?.value || null;
+            filmTitleZh = !isQidLabel(r.itemZh?.value) ? r.itemZh.value : null;
+            network = normalizeEmmyNetwork(r.itemNet?.value);
+          }
+          if (r.recip) {
+            personTmdbId = r.recipTmdb?.value ? Number(r.recipTmdb.value) : null;
+            recipientName = (!isQidLabel(r.recipZh?.value) ? r.recipZh.value : null) || r.recipEn?.value || null;
+          }
+        }
+
+        if (imdbId && !/^tt\d+$/i.test(imdbId)) imdbId = null;
+        if (tmdbId && !Number.isFinite(tmdbId)) tmdbId = null;
+        if (personTmdbId && !Number.isFinite(personTmdbId)) personTmdbId = null;
+        if (!filmTitleEn && !filmTitleZh) continue;
+
+        const showKey = tmdbId
+          ? `t:tv:${tmdbId}`
+          : imdbId
+            ? `i:${imdbId.toLowerCase()}`
+            : `n:${normKey(filmTitleEn || filmTitleZh)}`;
+        const key = cat.allowMultiplePerTitle
+          ? `${cat.key}|${showKey}|${personTmdbId || normKey(recipientName)}`
+          : `${cat.key}|${showKey}`;
+
+        const prev = merged.get(key);
+        if (!prev) {
+          merged.set(key, {
+            awardBody: 'emmys',
+            ceremonyYear,
+            ceremonyNumber: targetEdition,
+            categoryKey: cat.key,
+            categoryNameZh: cat.nameZh,
+            categoryGroup: cat.group,
+            isWinner,
+            tmdbId,
+            mediaType: 'tv',
+            imdbId,
+            filmTitleZh,
+            filmTitleEn,
+            personTmdbId,
+            recipientName,
+            characterOrNote: null,
+            track: cat.track ?? null,
+            network,
+            seasonNumber: null,
+            source: 'wikidata',
+          });
+        } else {
+          prev.isWinner = prev.isWinner || isWinner;
+          prev.tmdbId = prev.tmdbId ?? tmdbId;
+          prev.imdbId = prev.imdbId ?? imdbId;
+          prev.filmTitleZh = prev.filmTitleZh ?? filmTitleZh;
+          prev.filmTitleEn = prev.filmTitleEn ?? filmTitleEn;
+          prev.personTmdbId = prev.personTmdbId ?? personTmdbId;
+          prev.recipientName = prev.recipientName ?? recipientName;
+          prev.network = prev.network ?? network;
+        }
+      }
+    };
+
+    process(winRows, true);
+    process(nomRows, false);
+    const awards = [...merged.values()];
+    const topWon = ['best_drama_series', 'best_comedy_series', 'best_limited_series'].every((k) =>
+      awards.some((a) => a.categoryKey === k && a.isWinner)
+    );
+    const winningCategories = new Set(awards.filter((a) => a.isWinner).map((a) => a.categoryKey)).size;
+    const status: SeedCeremonyRecord['status'] =
+      topWon && winningCategories >= 10 ? 'finalized' : awards.length > 0 ? 'partial' : 'upcoming';
+
+    return {
+      ceremony: {
+        awardBody: 'emmys',
+        ceremonyNumber: targetEdition,
+        ceremonyYear,
+        ceremonyDate,
+        status,
+      },
+      awards,
+    };
+  }
+
+  async fetchEmmyCeremonyFromWikipediaFallback(targetYear: number): Promise<{
+    ceremony: SeedCeremonyRecord;
+    awards: SeedAwardRecord[];
+  } | null> {
+    const cfg = this.configManager.get();
+    if (!cfg.ai.baseUrl || !cfg.ai.model || (!cfg.ai.apiKey && cfg.ai.preset !== 'ollama')) {
+      return null;
+    }
+    const edition = targetYear - 1948;
+    const title = `${formatCeremonyOrdinal(edition)}_Primetime_Emmy_Awards`;
+    const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(title)}&format=json`;
+    const res = await fetchExternal(apiUrl, {
+      proxyUrl: cfg.proxyUrl,
+      timeoutMs: 25000,
+      headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      query?: { pages?: Record<string, { extract?: string }> };
+    };
+    const pages = Object.values(data.query?.pages ?? {});
+    const extract = pages[0]?.extract ?? '';
+    if (extract.length < 400) return null;
+
+    const cleanBase = cfg.ai.baseUrl.trim().replace(/\/+$/, '');
+    const chatUrl = cleanBase.endsWith('/chat/completions')
+      ? cleanBase
+      : `${cleanBase}/chat/completions`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (cfg.ai.apiKey) headers.Authorization = `Bearer ${cfg.ai.apiKey}`;
+
+    const catKeys = EMMY_CATEGORIES.map((c) => c.key).join('|');
+    const aiRes = await fetch(chatUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.ai.model,
+        temperature: 0,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: `Extract Primetime Emmy Awards winners & key nominees from the Wikipedia text. Return strict JSON: {"ceremonyDate":"YYYY-MM-DD|null","items":[{"categoryKey":"${catKeys}","isWinner":true,"filmTitleEn":"...","recipientName":"...|null","network":"HBO|HBO Max|FX|Netflix|Apple TV+|Hulu|Prime Video|AMC|Showtime|ABC|NBC|CBS|FOX|Disney+|Peacock|null"}]}`,
+          },
+          { role: 'user', content: extract.slice(0, 14000) },
+        ],
+      }),
+    });
+    if (!aiRes.ok) return null;
+    const aiBody = (await aiRes.json()) as { choices?: { message?: { content?: string } }[] };
+    const content = aiBody.choices?.[0]?.message?.content;
+    if (!content) return null;
+    const parsed = JSON.parse(content) as {
+      ceremonyDate?: string | null;
+      items?: {
+        categoryKey: string;
+        isWinner: boolean;
+        filmTitleEn: string;
+        recipientName?: string | null;
+        network?: string | null;
+      }[];
+    };
+    const items = parsed.items ?? [];
+    if (items.length === 0) return null;
+
+    const validCatMap = new Map(EMMY_CATEGORIES.map((c) => [c.key, c]));
+    const awards: SeedAwardRecord[] = [];
+    for (const item of items) {
+      const cat = validCatMap.get(item.categoryKey);
+      if (!cat || !item.filmTitleEn) continue;
+      let tmdbId: number | null = null;
+      if (cfg.tmdbApiKey) {
+        try {
+          const sr = await this.tmdb.request<{ results?: { id: number }[] }>('/search/tv', {
+            query: item.filmTitleEn,
+            language: 'en-US',
+          });
+          if (sr.results?.[0]?.id) tmdbId = sr.results[0].id;
+        } catch {
+          // leave null on quota or lookup miss
+        }
+      }
+      awards.push({
+        awardBody: 'emmys',
         ceremonyYear: targetYear,
         ceremonyNumber: edition,
-        source: 'skipped',
-        status: 'finalized',
-        awardsCount: 0,
-        winnersCount: 0,
-        enqueuedMedia: 0,
-        message: `第 ${edition} 届（${targetYear}）奥斯卡已定稿，跳过重复抓取`,
-      };
+        categoryKey: cat.key,
+        categoryNameZh: cat.nameZh,
+        categoryGroup: cat.group,
+        isWinner: Boolean(item.isWinner),
+        tmdbId,
+        mediaType: 'tv',
+        imdbId: null,
+        filmTitleZh: null,
+        filmTitleEn: item.filmTitleEn,
+        personTmdbId: null,
+        recipientName: item.recipientName ?? null,
+        characterOrNote: null,
+        track: cat.track ?? null,
+        network: normalizeEmmyNetwork(item.network),
+        seasonNumber: null,
+        source: 'wikipedia',
+      });
     }
 
-    let source: 'wikidata' | 'wikipedia' = 'wikidata';
-    let fetched = await this.fetchCeremonyFromWikidata(targetYear).catch((err) => {
-      console.warn(`[AwardsSync] Wikidata failed for ${targetYear}:`, err instanceof Error ? err.message : err);
-      return null;
-    });
+    const hasTop = ['best_drama_series', 'best_comedy_series', 'best_limited_series'].some((k) =>
+      awards.some((a) => a.categoryKey === k && a.isWinner)
+    );
+    return {
+      ceremony: {
+        awardBody: 'emmys',
+        ceremonyNumber: edition,
+        ceremonyYear: targetYear,
+        ceremonyDate: parsed.ceremonyDate ?? null,
+        status: hasTop ? 'partial' : 'upcoming',
+      },
+      awards,
+    };
+  }
 
-    if (!fetched || fetched.awards.length === 0) {
-      const fallback = await this.fetchCeremonyFromWikipediaFallback(targetYear).catch(() => null);
-      if (fallback && fallback.awards.length > 0) {
-        fetched = fallback;
-        source = 'wikipedia';
-      }
-    }
+  async syncCeremony(
+    targetYear = new Date().getFullYear(),
+    opts: { force?: boolean; body?: AwardBody } = {}
+  ): Promise<AwardsSyncResult> {
+    const body: AwardBody = opts.body ?? 'oscars';
+    const meta = getAwardBodyMeta(body);
+    const edition = meta.estimateCeremonyNumber(targetYear);
 
-    if (!fetched || fetched.awards.length === 0) {
-      this.logSync('ok', `奥斯卡 ${targetYear} 届次暂无可入库结果（可能尚未公布）`, 0);
+    if (body !== 'oscars' && body !== 'emmys') {
       return {
         ceremonyYear: targetYear,
         ceremonyNumber: edition,
@@ -455,16 +798,66 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
         awardsCount: 0,
         winnersCount: 0,
         enqueuedMedia: 0,
-        message: `第 ${edition} 届（${targetYear}）暂无最新获奖数据`,
+        message: `${meta.nameZh} 自动同步适配器尚未接入`,
+      };
+    }
+
+    if (!opts.force && this.isCeremonyFinalized(targetYear, body)) {
+      return {
+        ceremonyYear: targetYear,
+        ceremonyNumber: edition,
+        source: 'skipped',
+        status: 'finalized',
+        awardsCount: 0,
+        winnersCount: 0,
+        enqueuedMedia: 0,
+        message: `第 ${edition} 届（${targetYear}）${meta.nameZh}已定稿，跳过重复抓取`,
+      };
+    }
+
+    let source: 'wikidata' | 'wikipedia' = 'wikidata';
+    const wdPromise =
+      body === 'emmys'
+        ? this.fetchEmmyCeremonyFromWikidata(targetYear)
+        : this.fetchCeremonyFromWikidata(targetYear);
+    let fetched = await wdPromise.catch((err) => {
+      console.warn(`[AwardsSync] Wikidata failed for ${body} ${targetYear}:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+
+    if (!fetched || fetched.awards.length === 0) {
+      const wpPromise =
+        body === 'emmys'
+          ? this.fetchEmmyCeremonyFromWikipediaFallback(targetYear)
+          : this.fetchCeremonyFromWikipediaFallback(targetYear);
+      const fallback = await wpPromise.catch(() => null);
+      if (fallback && fallback.awards.length > 0) {
+        fetched = fallback;
+        source = 'wikipedia';
+      }
+    }
+
+    if (!fetched || fetched.awards.length === 0) {
+      this.logSync('ok', `${meta.nameZh} ${targetYear} 届次暂无可入库结果（可能尚未公布）`, 0);
+      return {
+        ceremonyYear: targetYear,
+        ceremonyNumber: edition,
+        source: 'skipped',
+        status: 'upcoming',
+        awardsCount: 0,
+        winnersCount: 0,
+        enqueuedMedia: 0,
+        message: `第 ${edition} 届（${targetYear}）${meta.nameZh}暂无最新获奖数据`,
       };
     }
 
     const summary = upsertCeremonyAndAwards(this.db, [fetched.ceremony], fetched.awards, {
       defaultSource: source,
+      awardBody: body,
     });
-    const enqueuedMedia = this.enqueueMissingWinningFilms(targetYear);
+    const enqueuedMedia = this.enqueueMissingWinningFilms(targetYear, 15, body);
     const winnersCount = fetched.awards.filter((a) => a.isWinner).length;
-    const msg = `第 ${edition} 届（${targetYear}）已同步：新增 ${summary.awardsInserted} / 更新 ${summary.awardsUpdated}（来源 ${source}），排队补全 ${enqueuedMedia} 部影片`;
+    const msg = `${meta.nameZh}第 ${edition} 届（${targetYear}）已同步：新增 ${summary.awardsInserted} / 更新 ${summary.awardsUpdated}（来源 ${source}），排队补全 ${enqueuedMedia} 部作品`;
     this.logSync('ok', msg, summary.awardsInserted);
 
     if (summary.awardsInserted > 0) {
@@ -484,8 +877,18 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
   }
 }
 
-export function isInOscarWindow(date: Date = new Date()): boolean {
+export function isInAwardWindow(body: AwardBody, date: Date = new Date()): boolean {
   const month = date.getMonth() + 1; // 1..12
   const day = date.getDate();
+  if (body === 'emmys') {
+    return month === 9 && day >= 10 && day <= 30;
+  }
+  if (body === 'golden_globes') {
+    return month === 1 && day >= 1 && day <= 20;
+  }
   return (month === 2 && day >= 25) || month === 3;
+}
+
+export function isInOscarWindow(date: Date = new Date()): boolean {
+  return isInAwardWindow('oscars', date);
 }

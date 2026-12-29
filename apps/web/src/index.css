@@ -15,7 +15,88 @@
   --oscar-gold-glow: rgba(212, 180, 117, 0.16);
   --oscar-gold-border: rgba(212, 180, 117, 0.42);
   --cine-silver: #9BA7B8;
-  --emmy-platinum-primary: #94B8D8;
+
+  /* Emmys architectural warm titanium-silver palette (pairs with Oscars champagne gold) */
+  --emmy-platinum-bright: #F4F0E8;
+  --emmy-platinum-primary: #DBD6CB;
+  --emmy-platinum-muted: #9E9990;
+  --emmy-platinum-glow: rgba(244, 240, 232, 0.14);
+  --emmy-platinum-border: rgba(219, 214, 203, 0.42);
+
+  /* Golden Globes reserved rose-bronze palette */
+  --globe-bronze-bright: #E5B39B;
+  --globe-bronze-primary: #C4836B;
+  --globe-bronze-muted: #7A4E3E;
+  --globe-bronze-glow: rgba(196, 131, 107, 0.16);
+  --globe-bronze-border: rgba(196, 131, 107, 0.42);
+
+  /* Default semantic award accent tokens (Oscars champagne gold) */
+  --award-accent-bright: var(--oscar-gold-bright);
+  --award-accent-primary: var(--oscar-gold-primary);
+  --award-accent-muted: var(--oscar-gold-muted);
+  --award-accent-glow: var(--oscar-gold-glow);
+  --award-accent-glow-strong: rgba(212, 180, 117, 0.24);
+  --award-accent-border: var(--oscar-gold-border);
+  --award-accent-hairline: rgba(212, 180, 117, 0.18);
+  --award-accent-tick: rgba(212, 180, 117, 0.38);
+  --award-accent-halo: rgba(212, 180, 117, 0.22);
+  --award-accent-shadow: rgba(232, 207, 156, 0.65);
+  --award-accent-ambient: rgba(212, 180, 117, 0.14);
+  --award-accent-ambient-soft: rgba(212, 180, 117, 0.11);
+  --award-audience-color: var(--cine-silver);
+  --award-audience-shadow: rgba(155, 167, 184, 0.65);
+}
+
+[data-award-theme="oscars"] {
+  --award-accent-bright: var(--oscar-gold-bright);
+  --award-accent-primary: var(--oscar-gold-primary);
+  --award-accent-muted: var(--oscar-gold-muted);
+  --award-accent-glow: var(--oscar-gold-glow);
+  --award-accent-glow-strong: rgba(212, 180, 117, 0.24);
+  --award-accent-border: var(--oscar-gold-border);
+  --award-accent-hairline: rgba(212, 180, 117, 0.18);
+  --award-accent-tick: rgba(212, 180, 117, 0.38);
+  --award-accent-halo: rgba(212, 180, 117, 0.22);
+  --award-accent-shadow: rgba(232, 207, 156, 0.65);
+  --award-accent-ambient: rgba(212, 180, 117, 0.14);
+  --award-accent-ambient-soft: rgba(212, 180, 117, 0.11);
+  --award-audience-color: var(--cine-silver);
+  --award-audience-shadow: rgba(155, 167, 184, 0.65);
+}
+
+[data-award-theme="emmys"] {
+  --award-accent-bright: var(--emmy-platinum-bright);
+  --award-accent-primary: var(--emmy-platinum-primary);
+  --award-accent-muted: var(--emmy-platinum-muted);
+  --award-accent-glow: var(--emmy-platinum-glow);
+  --award-accent-glow-strong: rgba(240, 236, 227, 0.20);
+  --award-accent-border: var(--emmy-platinum-border);
+  --award-accent-hairline: rgba(200, 195, 184, 0.18);
+  --award-accent-tick: rgba(200, 195, 184, 0.38);
+  --award-accent-halo: rgba(240, 236, 227, 0.20);
+  --award-accent-shadow: rgba(240, 236, 227, 0.52);
+  --award-accent-ambient: rgba(200, 195, 184, 0.11);
+  --award-accent-ambient-soft: rgba(240, 236, 227, 0.08);
+  /* Cool silver-blue audience marker contrasts cleanly against warm titanium silver */
+  --award-audience-color: var(--cine-silver);
+  --award-audience-shadow: rgba(155, 167, 184, 0.60);
+}
+
+[data-award-theme="golden_globes"] {
+  --award-accent-bright: var(--globe-bronze-bright);
+  --award-accent-primary: var(--globe-bronze-primary);
+  --award-accent-muted: var(--globe-bronze-muted);
+  --award-accent-glow: var(--globe-bronze-glow);
+  --award-accent-glow-strong: rgba(196, 131, 107, 0.24);
+  --award-accent-border: var(--globe-bronze-border);
+  --award-accent-hairline: rgba(196, 131, 107, 0.18);
+  --award-accent-tick: rgba(196, 131, 107, 0.38);
+  --award-accent-halo: rgba(196, 131, 107, 0.22);
+  --award-accent-shadow: rgba(229, 179, 155, 0.65);
+  --award-accent-ambient: rgba(196, 131, 107, 0.14);
+  --award-accent-ambient-soft: rgba(196, 131, 107, 0.11);
+  --award-audience-color: var(--cine-silver);
+  --award-audience-shadow: rgba(155, 167, 184, 0.65);
 }
 
 html {

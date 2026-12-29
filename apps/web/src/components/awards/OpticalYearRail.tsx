@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { Drawer } from 'vaul';
-import { ChevronLeft, ChevronRight, Grid3x3 } from 'lucide-react';
-import { formatCeremonyOrdinal, type AwardCeremonySummary } from '@cinebox/shared';
+import { ChevronLeft, ChevronRight, Grid3x3, X } from 'lucide-react';
+import {
+  formatCeremonyOrdinal,
+  getAwardBodyMeta,
+  type AwardBody,
+  type AwardCeremonySummary,
+} from '@cinebox/shared';
+import { resolveMediaUrl } from '../../lib/api';
+import { CINEMA_EASE } from '../../lib/motion';
+import { CinemaImage } from '../CinemaImage';
+import { AwardBodyIcon } from './AwardBodyIcon';
 
 interface OpticalYearRailProps {
+  awardBody?: AwardBody;
   ceremonies: AwardCeremonySummary[];
   selectedYear: number;
   onSelectYear: (year: number) => void;
@@ -17,10 +28,11 @@ interface OpticalYearRailProps {
 
 /**
  * Optical magnetic year rail (1996–2026+) with snap-x, pointer drag, wheel horizontal scroll,
- * arrow keys, selected-year centering, hover prefetch, Radix 30-year Popover on PC,
- * and collapsed 44px bar + vaul quick-picker sheet on mobile.
+ * arrow keys, selected-year centering, hover prefetch, centered borderless 6-column editorial
+ * index modal (zero scrollbars on PC!), and collapsed 44px bar + hairline vaul picker on mobile.
  */
 export function OpticalYearRail({
+  awardBody = 'oscars',
   ceremonies,
   selectedYear,
   onSelectYear,
@@ -30,6 +42,7 @@ export function OpticalYearRail({
   mode,
   lang,
 }: OpticalYearRailProps) {
+  const meta = getAwardBodyMeta(awardBody);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragState = useRef<{ down: boolean; startX: number; startLeft: number; moved: boolean }>({
     down: false,
@@ -37,7 +50,8 @@ export function OpticalYearRail({
     startLeft: 0,
     moved: false,
   });
-  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [indexOpen, setIndexOpen] = useState(false);
+  const [previewYear, setPreviewYear] = useState<number>(selectedYear);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
 
   const ordered = [...ceremonies].sort((a, b) => b.ceremonyYear - a.ceremonyYear);
@@ -46,6 +60,23 @@ export function OpticalYearRail({
     ordered.findIndex((c) => c.ceremonyYear === selectedYear)
   );
   const activeCeremony = ordered[activeIdx];
+  const previewCeremony =
+    ordered.find((c) => c.ceremonyYear === previewYear) ?? activeCeremony;
+
+  // Reset preview to current year whenever the editorial index opens
+  useEffect(() => {
+    if (indexOpen) setPreviewYear(selectedYear);
+  }, [indexOpen, selectedYear]);
+
+  // Close editorial index modal on Escape
+  useEffect(() => {
+    if (!indexOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIndexOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [indexOpen]);
 
   // Auto-center selected year button smoothly
   useEffect(() => {
@@ -58,7 +89,6 @@ export function OpticalYearRail({
   }, [selectedYear, mode]);
 
   const stepYear = (delta: -1 | 1) => {
-    // ordered is DESC (newest left, oldest right); prev/left goes newer (+1 year), right goes older (-1 year)
     const nextIdx = Math.max(0, Math.min(ordered.length - 1, activeIdx + delta));
     const target = ordered[nextIdx];
     if (target) onSelectYear(target.ceremonyYear);
@@ -99,6 +129,227 @@ export function OpticalYearRail({
   const yearLabelText = activeCeremony
     ? `${formatCeremonyOrdinal(activeCeremony.ceremonyNumber)} · ${activeCeremony.ceremonyYear}`
     : `${selectedYear}`;
+  const earliestYear = ordered[ordered.length - 1]?.ceremonyYear;
+  const latestYear = ordered[0]?.ceremonyYear;
+  const earliestNum = ordered[ordered.length - 1]?.ceremonyNumber;
+  const latestNum = ordered[0]?.ceremonyNumber;
+  const indexHeadingZh =
+    earliestNum && latestNum
+      ? `第 ${earliestNum}–${latestNum} 届${meta.nameZh}典藏目录`
+      : `${meta.nameZh}历届目录`;
+  const indexHeadingEn =
+    earliestNum && latestNum
+      ? `${formatCeremonyOrdinal(earliestNum)}–${formatCeremonyOrdinal(latestNum)} ${meta.nameEn} Archive Index`
+      : `${meta.nameEn} Archive Index`;
+
+  // Shared centered editorial index modal (no scrollbars, 6 columns x 5-6 rows fits on one screen!)
+  const editorialIndexModal =
+    typeof document !== 'undefined'
+      ? createPortal(
+          <AnimatePresence>
+            {indexOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setIndexOpen(false)}
+                className="fixed inset-0 z-[130] flex items-center justify-center bg-black/78 px-6 py-6 backdrop-blur-md"
+              >
+                <motion.div
+                  data-award-theme={awardBody}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={lang === 'zh' ? indexHeadingZh : indexHeadingEn}
+                  initial={{ opacity: 0, y: 14, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.985 }}
+                  transition={{ duration: 0.24, ease: CINEMA_EASE }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="awards-typography relative w-full max-w-5xl overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0E1015]/96 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+                  style={{
+                    backgroundImage:
+                      'radial-gradient(ellipse 65% 45% at 50% 0%, var(--award-accent-ambient), transparent 72%)',
+                  }}
+                >
+                  {/* Top Bar */}
+                  <div className="flex items-center justify-between border-b border-white/[0.07] px-7 py-4">
+                    <div className="flex items-center gap-3">
+                      <AwardBodyIcon
+                        body={awardBody}
+                        size={18}
+                        className="text-[var(--award-accent-primary)]"
+                      />
+                      <h3 className="text-base font-semibold tracking-tight text-white">
+                        {lang === 'zh' ? indexHeadingZh : indexHeadingEn}
+                      </h3>
+                      {earliestYear && latestYear && (
+                        <span className="rounded-full bg-white/[0.05] px-2.5 py-0.5 text-[11px] tabular-nums text-zinc-400">
+                          {earliestYear} – {latestYear} · {ordered.length} {lang === 'zh' ? '届' : 'editions'}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={lang === 'zh' ? '关闭' : 'Close'}
+                      onClick={() => setIndexOpen(false)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 transition hover:bg-white/12 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Borderless Live Hover Preview Strip */}
+                  {previewCeremony && (
+                    <div className="flex items-center gap-6 border-b border-white/[0.07] px-7 py-4">
+                      <div className="relative aspect-video w-[184px] shrink-0 overflow-hidden rounded-xl bg-[#151820]">
+                        {previewCeremony.bestPicture?.backdropUrl ||
+                        previewCeremony.bestPicture?.posterUrl ? (
+                          <CinemaImage
+                            key={`idx-prev-${awardBody}-${previewCeremony.ceremonyYear}`}
+                            src={resolveMediaUrl(
+                              previewCeremony.bestPicture.backdropUrl ||
+                                previewCeremony.bestPicture.posterUrl,
+                              420
+                            )}
+                            alt={
+                              previewCeremony.bestPicture.titleZh ||
+                              previewCeremony.bestPicture.titleEn ||
+                              ''
+                            }
+                            blurhash={previewCeremony.bestPicture.blurhash}
+                            dominantColor={previewCeremony.bestPicture.dominantColor}
+                            className="h-full w-full"
+                            imgClassName="object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <AwardBodyIcon
+                              body={awardBody}
+                              size={28}
+                              className="text-[var(--award-accent-muted)]/45"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                          <span className="text-3xl font-extralight leading-none tracking-tight tabular-nums text-[var(--award-accent-bright)]">
+                            {formatCeremonyOrdinal(previewCeremony.ceremonyNumber)}
+                          </span>
+                          <span className="text-xl font-light tabular-nums text-zinc-300">
+                            {previewCeremony.ceremonyYear}
+                          </span>
+                          {previewCeremony.bestPicture?.network && (
+                            <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--award-accent-bright)]">
+                              {previewCeremony.bestPicture.network}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                          <span className="truncate text-lg font-semibold text-white">
+                            {lang === 'zh'
+                              ? previewCeremony.bestPicture?.titleZh ||
+                                previewCeremony.bestPicture?.titleEn ||
+                                '—'
+                              : previewCeremony.bestPicture?.titleEn ||
+                                previewCeremony.bestPicture?.titleZh ||
+                                '—'}
+                          </span>
+                          {lang === 'zh' &&
+                            previewCeremony.bestPicture?.titleZh &&
+                            previewCeremony.bestPicture?.titleEn &&
+                            previewCeremony.bestPicture.titleEn !==
+                              previewCeremony.bestPicture.titleZh && (
+                              <span className="truncate text-xs uppercase tracking-[0.12em] text-zinc-400">
+                                {previewCeremony.bestPicture.titleEn}
+                              </span>
+                            )}
+                        </div>
+                        <div className="mt-1 text-xs tabular-nums text-zinc-400">
+                          {lang === 'zh'
+                            ? `${previewCeremony.wonFilmsCount} 部获奖作品 · ${previewCeremony.totalNominations} 项提名记录`
+                            : `${previewCeremony.wonFilmsCount} winning titles · ${previewCeremony.totalNominations} records`}
+                          {awardBody === 'emmys' && (
+                            <span className="ml-2 text-zinc-500">
+                              {lang === 'zh' ? '（剧情类最佳剧集）' : '(Best Drama Series)'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Borderless 6-Column One-Screen Index Matrix (ZERO Scrollbars!) */}
+                  <div className="grid grid-cols-6 gap-x-5 px-7 pt-3 pb-6">
+                    {ordered.map((c) => {
+                      const active = c.ceremonyYear === selectedYear;
+                      const isPreview = c.ceremonyYear === previewYear;
+                      const title =
+                        lang === 'zh'
+                          ? c.bestPicture?.titleZh || c.bestPicture?.titleEn || '—'
+                          : c.bestPicture?.titleEn || c.bestPicture?.titleZh || '—';
+                      return (
+                        <button
+                          key={c.ceremonyYear}
+                          type="button"
+                          onMouseEnter={() => {
+                            setPreviewYear(c.ceremonyYear);
+                            onHoverYear?.(c.ceremonyYear);
+                          }}
+                          onFocus={() => setPreviewYear(c.ceremonyYear)}
+                          onClick={() => {
+                            onSelectYear(c.ceremonyYear);
+                            setIndexOpen(false);
+                          }}
+                          className={`group relative flex flex-col border-b py-2.5 pl-2.5 pr-1 text-left transition ${
+                            active
+                              ? 'border-[var(--award-accent-border)] bg-[var(--award-accent-glow)]'
+                              : isPreview
+                                ? 'border-white/25 bg-white/[0.03]'
+                                : 'border-white/[0.06] hover:border-white/20 hover:bg-white/[0.025]'
+                          }`}
+                        >
+                          {/* Architectural left hairline slit on active / hover */}
+                          <span
+                            aria-hidden="true"
+                            className={`absolute left-0 top-2 bottom-2 w-[2px] rounded-full transition-opacity ${
+                              active
+                                ? 'bg-[var(--award-accent-bright)] opacity-100'
+                                : isPreview
+                                  ? 'bg-[var(--award-accent-primary)] opacity-65'
+                                  : 'bg-white opacity-0 group-hover:opacity-30'
+                            }`}
+                          />
+                          <div className="flex items-baseline justify-between gap-1 tabular-nums">
+                            <span
+                              className={`text-[15px] font-light tracking-tight transition ${
+                                active
+                                  ? 'font-medium text-[var(--award-accent-bright)]'
+                                  : 'text-zinc-100 group-hover:text-white'
+                              }`}
+                            >
+                              {c.ceremonyYear}
+                            </span>
+                            <span className="text-[10px] tracking-wide text-zinc-500">
+                              {formatCeremonyOrdinal(c.ceremonyNumber)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-zinc-400 transition group-hover:text-zinc-200">
+                            {title}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )
+      : null;
 
   // Mobile sticky collapsed 44px capsule bar
   if (mode === 'sticky') {
@@ -120,7 +371,7 @@ export function OpticalYearRail({
             <button
               type="button"
               onClick={() => setMobileSheetOpen(true)}
-              className="flex items-center gap-1.5 rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3 py-1 text-xs font-medium tabular-nums text-[var(--oscar-gold-bright)]"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3 py-1 text-xs font-medium tabular-nums text-[var(--award-accent-bright)]"
             >
               <span>{yearLabelText}</span>
               <Grid3x3 className="h-3 w-3 opacity-80" />
@@ -146,7 +397,7 @@ export function OpticalYearRail({
                   viewMode === 'stage' ? 'bg-white font-medium text-black' : 'text-zinc-400'
                 }`}
               >
-                {lang === 'zh' ? '舞台' : 'Stage'}
+                {lang === 'zh' ? '按届' : 'Years'}
               </button>
               <button
                 type="button"
@@ -155,15 +406,15 @@ export function OpticalYearRail({
                   viewMode === 'chronicle' ? 'bg-white font-medium text-black' : 'text-zinc-400'
                 }`}
               >
-                {lang === 'zh' ? '纵览' : 'Grid'}
+                {lang === 'zh' ? '按奖项' : 'Awards'}
               </button>
             </div>
           )}
         </div>
 
-        {/* Desktop sticky optical rail with Radix Popover 30-year grid */}
+        {/* Desktop sticky optical rail with centered borderless editorial index trigger */}
         <div className="hidden h-[52px] items-center gap-4 px-10 md:flex">
-          <div className="shrink-0 rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3.5 py-1 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--oscar-gold-bright)]">
+          <div className="shrink-0 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3.5 py-1 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-accent-bright)]">
             {yearLabelText}
           </div>
 
@@ -171,7 +422,7 @@ export function OpticalYearRail({
             ref={scrollRef}
             tabIndex={0}
             role="tablist"
-            aria-label={lang === 'zh' ? '奥斯卡届次年份光轨' : 'Oscars year rail'}
+            aria-label={lang === 'zh' ? `${meta.nameZh}历届年份` : `${meta.nameEn} year rail`}
             onWheel={handleWheel}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
@@ -207,7 +458,7 @@ export function OpticalYearRail({
                   <span
                     className={`text-[13px] xl:text-sm tabular-nums transition ${
                       active
-                        ? 'font-semibold text-[var(--oscar-gold-bright)]'
+                        ? 'font-semibold text-[var(--award-accent-bright)]'
                         : 'text-zinc-500 group-hover:text-zinc-200'
                     }`}
                   >
@@ -216,7 +467,7 @@ export function OpticalYearRail({
                   <span
                     className={`mt-1 block rounded-full transition-all ${
                       active
-                        ? 'h-2.5 w-[2px] bg-[var(--oscar-gold-bright)] shadow-[0_0_8px_rgba(232,207,156,0.7)]'
+                        ? 'h-2.5 w-[2px] bg-[var(--award-accent-bright)] shadow-[0_0_8px_var(--award-accent-shadow)]'
                         : 'h-1.5 w-px bg-white/20 group-hover:bg-white/45'
                     }`}
                   />
@@ -225,87 +476,43 @@ export function OpticalYearRail({
             })}
           </div>
 
-          <Popover.Root open={popoverOpen} onOpenChange={setPopoverOpen}>
-            <Popover.Trigger asChild>
-              <button
-                type="button"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-xs xl:text-[13px] font-medium text-zinc-200 transition hover:border-[var(--oscar-gold-border)] hover:text-[var(--oscar-gold-bright)]"
-              >
-                <Grid3x3 className="h-3.5 w-3.5" />
-                {lang === 'zh' ? '30年速览' : 'All Years'}
-              </button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
-                sideOffset={10}
-                align="end"
-                className="awards-typography z-[130] w-[460px] rounded-2xl border border-white/12 bg-[#111319]/96 p-4 shadow-[0_28px_72px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
-              >
-                <div className="mb-3 flex items-center justify-between text-xs">
-                  <span className="font-medium tracking-[0.1em] text-[var(--oscar-gold-bright)] uppercase">
-                    {lang === 'zh' ? '第 68–98 届奥斯卡速览' : '68th–98th Oscars Index'}
-                  </span>
-                  <span className="tabular-nums text-zinc-400">
-                    {ordered.length} {lang === 'zh' ? '届' : 'editions'}
-                  </span>
-                </div>
-                <div className="grid max-h-[380px] grid-cols-3 gap-2 overflow-y-auto pr-1">
-                  {ordered.map((c) => {
-                    const active = c.ceremonyYear === selectedYear;
-                    return (
-                      <button
-                        key={c.ceremonyYear}
-                        type="button"
-                        onMouseEnter={() => onHoverYear?.(c.ceremonyYear)}
-                        onClick={() => {
-                          onSelectYear(c.ceremonyYear);
-                          setPopoverOpen(false);
-                        }}
-                        className={`rounded-xl border px-3 py-2 text-left transition ${
-                          active
-                            ? 'border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)]'
-                            : 'border-white/[0.06] bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <div className="flex items-baseline justify-between tabular-nums">
-                          <span
-                            className={`text-sm font-semibold ${
-                              active ? 'text-[var(--oscar-gold-bright)]' : 'text-white'
-                            }`}
-                          >
-                            {c.ceremonyYear}
-                          </span>
-                          <span className="text-[11px] text-zinc-500">
-                            {formatCeremonyOrdinal(c.ceremonyNumber)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-xs text-zinc-400">
-                          {c.bestPicture?.titleZh || c.bestPicture?.titleEn || '—'}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+          <button
+            type="button"
+            onClick={() => setIndexOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-xs xl:text-[13px] font-medium text-zinc-200 transition hover:border-[var(--award-accent-border)] hover:text-[var(--award-accent-bright)]"
+          >
+            <Grid3x3 className="h-3.5 w-3.5" />
+            {lang === 'zh' ? '历届速览' : 'All Years'}
+          </button>
         </div>
 
-        {/* Mobile vaul 30-year quick picker */}
+        {editorialIndexModal}
+
+        {/* Mobile vaul borderless hairline quick picker */}
         <Drawer.Root open={mobileSheetOpen} onOpenChange={setMobileSheetOpen}>
           <Drawer.Portal>
-            <Drawer.Overlay className="fixed inset-0 z-[59] bg-black/70 backdrop-blur-sm" />
-            <Drawer.Content className="awards-typography fixed inset-x-0 bottom-0 z-[60] max-h-[78dvh] rounded-t-3xl border-t border-white/12 bg-[#0F1117] px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 outline-none">
+            <Drawer.Overlay className="fixed inset-0 z-[59] bg-black/75 backdrop-blur-sm" />
+            <Drawer.Content
+              data-award-theme={awardBody}
+              className="awards-typography fixed inset-x-0 bottom-0 z-[60] max-h-[80dvh] rounded-t-3xl border-t border-white/12 bg-[#0E1015] px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 outline-none"
+            >
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
-              <div className="mb-3 flex items-center justify-between px-1">
-                <Drawer.Title className="text-sm font-semibold text-white">
-                  {lang === 'zh' ? '选择奥斯卡届次' : 'Select Ceremony Year'}
+              <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-3">
+                <Drawer.Title className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <AwardBodyIcon
+                    body={awardBody}
+                    size={15}
+                    className="text-[var(--award-accent-primary)]"
+                  />
+                  {lang === 'zh' ? `选择${meta.nameZh}届次` : `Select ${meta.nameEn} Edition`}
                 </Drawer.Title>
-                <span className="text-xs tabular-nums text-zinc-400">
-                  1996 – {ordered[0]?.ceremonyYear ?? 2026}
-                </span>
+                {earliestYear && latestYear && (
+                  <span className="text-xs tabular-nums text-zinc-400">
+                    {earliestYear} – {latestYear}
+                  </span>
+                )}
               </div>
-              <div className="grid max-h-[60dvh] grid-cols-3 gap-2 overflow-y-auto pb-4">
+              <div className="no-scrollbar grid max-h-[62dvh] grid-cols-3 gap-x-3 overflow-y-auto pb-4">
                 {ordered.map((c) => {
                   const active = c.ceremonyYear === selectedYear;
                   return (
@@ -316,25 +523,33 @@ export function OpticalYearRail({
                         onSelectYear(c.ceremonyYear);
                         setMobileSheetOpen(false);
                       }}
-                      className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
+                      className={`relative border-b py-2.5 pl-2 text-left transition ${
                         active
-                          ? 'border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)]'
-                          : 'border-white/[0.06] bg-white/[0.03]'
+                          ? 'border-[var(--award-accent-border)] bg-[var(--award-accent-glow)]'
+                          : 'border-white/[0.06]'
                       }`}
                     >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-[var(--award-accent-bright)]"
+                        />
+                      )}
                       <div className="flex items-baseline justify-between tabular-nums">
                         <span
-                          className={`text-[13px] font-semibold ${
-                            active ? 'text-[var(--oscar-gold-bright)]' : 'text-white'
+                          className={`text-[14px] ${
+                            active
+                              ? 'font-semibold text-[var(--award-accent-bright)]'
+                              : 'font-light text-white'
                           }`}
                         >
                           {c.ceremonyYear}
                         </span>
-                        <span className="text-[11px] text-zinc-500">
+                        <span className="text-[10px] text-zinc-500">
                           {formatCeremonyOrdinal(c.ceremonyNumber)}
                         </span>
                       </div>
-                      <div className="mt-1 truncate text-[11px] text-zinc-400">
+                      <div className="mt-0.5 truncate text-[11px] text-zinc-400">
                         {c.bestPicture?.titleZh || c.bestPicture?.titleEn || '—'}
                       </div>
                     </button>
@@ -356,7 +571,7 @@ export function OpticalYearRail({
         ref={scrollRef}
         tabIndex={0}
         role="tablist"
-        aria-label={lang === 'zh' ? '奥斯卡届次年份光轨' : 'Oscars year rail'}
+        aria-label={lang === 'zh' ? `${meta.nameZh}届次年份光轨` : `${meta.nameEn} year rail`}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -390,15 +605,14 @@ export function OpticalYearRail({
               }}
               className="group relative flex shrink-0 snap-center flex-col items-center px-3 pt-1 pb-1 md:px-4"
             >
-              {/* Optical hairline ticks */}
               <div className="flex h-9 items-center justify-center gap-2.5">
                 <span className="h-1.5 w-px bg-white/[0.12]" />
                 <span
                   className={`block rounded-full transition-all duration-200 ${
                     active
-                      ? 'h-8 w-[2px] bg-[var(--oscar-gold-bright)] shadow-[0_0_14px_rgba(232,207,156,0.85)]'
+                      ? 'h-8 w-[2px] bg-[var(--award-accent-bright)] shadow-[0_0_14px_var(--award-accent-shadow)]'
                       : isMajor
-                        ? 'h-4 w-px bg-[var(--oscar-gold-muted)] group-hover:bg-[var(--oscar-gold-primary)]'
+                        ? 'h-4 w-px bg-[var(--award-accent-muted)] group-hover:bg-[var(--award-accent-primary)]'
                         : 'h-2.5 w-px bg-white/25 group-hover:bg-white/60'
                   }`}
                 />
@@ -408,7 +622,7 @@ export function OpticalYearRail({
               <span
                 className={`mt-1.5 tabular-nums transition ${
                   active
-                    ? 'text-[14px] font-semibold tracking-wider text-[var(--oscar-gold-bright)]'
+                    ? 'text-[14px] font-semibold tracking-wider text-[var(--award-accent-bright)]'
                     : isMajor
                       ? 'text-[12px] text-zinc-300 group-hover:text-white'
                       : 'text-[11px] text-zinc-500 group-hover:text-zinc-200'

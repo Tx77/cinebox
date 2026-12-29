@@ -1,4 +1,4 @@
-import type { JobQueueStats, MediaType } from '@cinebox/shared';
+import { parseAwardBody, type AwardBody, type JobQueueStats, type MediaType } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
 import type { AiService } from './ai.js';
@@ -119,41 +119,55 @@ export class JobWorker {
     return added;
   }
 
-  enqueueAwardsCurateBatch(limit = 20, includeExisting = false): number {
+  enqueueAwardsCurateBatch(
+    limit = 20,
+    includeExisting = false,
+    awardBody: AwardBody = 'oscars'
+  ): number {
     if (!this.ai.isConfigured()) return 0;
     const safeLimit = Math.max(1, Math.min(100, Math.round(limit)));
     let added = 0;
 
     // 1. Ceremony editorial taglines first
     const cerSql = includeExisting
-      ? `SELECT ceremony_year FROM award_ceremonies WHERE award_body = 'oscars' ORDER BY ceremony_year DESC LIMIT ?`
-      : `SELECT ceremony_year FROM award_ceremonies WHERE award_body = 'oscars' AND (editorial_tagline IS NULL OR TRIM(editorial_tagline) = '') ORDER BY ceremony_year DESC LIMIT ?`;
-    const cerRows = this.db.prepare(cerSql).all(safeLimit) as { ceremony_year: number }[];
+      ? `SELECT ceremony_year FROM award_ceremonies WHERE award_body = ? ORDER BY ceremony_year DESC LIMIT ?`
+      : `SELECT ceremony_year FROM award_ceremonies WHERE award_body = ? AND (editorial_tagline IS NULL OR TRIM(editorial_tagline) = '') ORDER BY ceremony_year DESC LIMIT ?`;
+    const cerRows = this.db.prepare(cerSql).all(awardBody, safeLimit) as { ceremony_year: number }[];
     for (const r of cerRows) {
-      if (this.enqueue('awards_ai_curate', { awardBody: 'oscars', ceremonyYear: r.ceremony_year, force: includeExisting }, 25)) {
+      if (this.enqueue('awards_ai_curate', { awardBody, ceremonyYear: r.ceremony_year, force: includeExisting }, 25)) {
         added++;
       }
     }
 
-    // 2. Best Picture & multi-award winners' citations
+    // 2. Winners' citations
     const filmSql = includeExisting
-      ? `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id
+      ? `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id, ma.media_type
          FROM media_awards ma
-         WHERE ma.award_body = 'oscars' AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
+         WHERE ma.award_body = ? AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
          ORDER BY ma.ceremony_year DESC LIMIT ?`
-      : `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id
+      : `SELECT DISTINCT ma.ceremony_year, ma.tmdb_id, ma.media_type
          FROM media_awards ma
          LEFT JOIN award_film_notes n
-           ON n.award_body = ma.award_body AND n.ceremony_year = ma.ceremony_year AND n.tmdb_id = ma.tmdb_id AND n.media_type = 'movie'
-         WHERE ma.award_body = 'oscars' AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
+           ON n.award_body = ma.award_body AND n.ceremony_year = ma.ceremony_year AND n.tmdb_id = ma.tmdb_id AND n.media_type = ma.media_type
+         WHERE ma.award_body = ? AND ma.is_winner = 1 AND ma.tmdb_id IS NOT NULL
            AND (n.citation_zh IS NULL OR TRIM(n.citation_zh) = '')
          ORDER BY ma.ceremony_year DESC LIMIT ?`;
-    const filmRows = this.db.prepare(filmSql).all(safeLimit) as { ceremony_year: number; tmdb_id: number }[];
+    const filmRows = this.db.prepare(filmSql).all(awardBody, safeLimit) as {
+      ceremony_year: number;
+      tmdb_id: number;
+      media_type: MediaType;
+    }[];
     for (const f of filmRows) {
       if (
         this.enqueue(
           'awards_ai_curate',
-          { awardBody: 'oscars', ceremonyYear: f.ceremony_year, tmdbId: f.tmdb_id, force: includeExisting },
+          {
+            awardBody,
+            ceremonyYear: f.ceremony_year,
+            tmdbId: f.tmdb_id,
+            mediaType: f.media_type,
+            force: includeExisting,
+          },
           26
         )
       ) {
@@ -245,8 +259,9 @@ export class JobWorker {
       } else if (next.job_type === 'awards_media_sync') {
         const tmdbId = Number(payload.tmdbId);
         const mediaType: MediaType = payload.mediaType === 'tv' ? 'tv' : 'movie';
+        const sourceTag = parseAwardBody(payload.awardBody);
         if (Number.isFinite(tmdbId) && this.quota.getSnapshot('tmdb').remaining >= AWARDS_TMDB_QUOTA_RESERVE) {
-          const newId = await this.tmdb.syncMediaDetail(tmdbId, mediaType, 'oscars', { cacheImages: false });
+          const newId = await this.tmdb.syncMediaDetail(tmdbId, mediaType, sourceTag, { cacheImages: false });
           if (this.configManager.get().ai.enabled) {
             this.enqueue('ai_refine', { mediaId: newId }, 20);
           }
@@ -256,9 +271,10 @@ export class JobWorker {
         }
       } else if (next.job_type === 'awards_ai_curate') {
         await this.ai.curateAwardEntry({
-          awardBody: payload.awardBody === 'emmys' ? 'emmys' : 'oscars',
+          awardBody: parseAwardBody(payload.awardBody),
           ceremonyYear: Number(payload.ceremonyYear),
           tmdbId: payload.tmdbId ? Number(payload.tmdbId) : undefined,
+          mediaType: payload.mediaType === 'tv' ? 'tv' : payload.mediaType === 'movie' ? 'movie' : undefined,
           force: Boolean(payload.force),
         });
       }

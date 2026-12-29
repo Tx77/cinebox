@@ -9,7 +9,8 @@ import { useApp } from '../context/AppContext';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
-import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
+import { getAwardBodyMeta } from '@cinebox/shared';
+import { AwardBodyIcon } from '../components/awards/AwardBodyIcon';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 
 const ROLE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -176,30 +177,42 @@ export function PersonDetailPage() {
                 )}
               </div>
 
-              {/* Phase 5.8: Subtle Oscars career badge linking back to ceremony archive */}
-              {person.awards && person.awards.totalNominations > 0 && (
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {(() => {
-                    const top = person.awards.highlights[0];
-                    const targetHref = top
-                      ? `/discover/awards?view=stage&year=${top.ceremonyYear}${top.tmdbId ? `&film=${top.tmdbId}` : ''}`
-                      : '/discover/awards';
-                    return (
-                      <Link
-                        to={targetHref}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--oscar-gold-bright)] transition hover:bg-[rgba(212,180,117,0.24)]"
-                      >
-                        <OscarLaurelIcon size={13} className="text-[var(--oscar-gold-primary)]" />
-                        <span>
-                          {lang === 'zh'
-                            ? `奥斯卡 ${person.awards.totalWins} 冠 / ${person.awards.totalNominations} 提`
-                            : `Oscars ${person.awards.totalWins}W / ${person.awards.totalNominations}N`}
-                        </span>
-                      </Link>
-                    );
-                  })()}
-                </div>
-              )}
+              {/* Phase 5.8+: Multi-award career badges linking back to ceremony archives */}
+              {(() => {
+                const summaries =
+                  person.awardsByBody && person.awardsByBody.length > 0
+                    ? person.awardsByBody
+                    : person.awards
+                      ? [person.awards]
+                      : [];
+                if (summaries.length === 0) return null;
+                return (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    {summaries.map((summary) => {
+                      const meta = getAwardBodyMeta(summary.awardBody);
+                      const top = summary.highlights[0];
+                      const targetHref = top
+                        ? `/discover/awards?body=${summary.awardBody}&view=stage&year=${top.ceremonyYear}${top.tmdbId ? `&film=${top.tmdbId}` : ''}`
+                        : `/discover/awards?body=${summary.awardBody}`;
+                      return (
+                        <Link
+                          key={summary.awardBody}
+                          data-award-theme={summary.awardBody}
+                          to={targetHref}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--award-accent-bright)] transition hover:bg-[var(--award-accent-glow-strong)]"
+                        >
+                          <AwardBodyIcon body={summary.awardBody} size={13} className="text-[var(--award-accent-primary)]" />
+                          <span>
+                            {lang === 'zh'
+                              ? `${meta.nameZh} ${summary.totalWins} 奖 / ${summary.totalNominations} 提`
+                              : `${meta.nameEn} ${summary.totalWins}W / ${summary.totalNominations}N`}
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               {bio && (
                 <div className="mt-3.5 max-w-2xl">

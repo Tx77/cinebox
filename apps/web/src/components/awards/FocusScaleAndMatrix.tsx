@@ -100,13 +100,13 @@ export function computeCriticsAndAudience(
   if (criticsScore != null && audienceScore != null) {
     delta = criticsScore - audienceScore;
     if (delta >= 9) {
-      verdictZh = '影评人偏爱';
+      verdictZh = '媒体偏爱';
       verdictEn = 'Critics Lean';
     } else if (delta <= -9) {
-      verdictZh = '观众缘出众';
+      verdictZh = '观众偏爱';
       verdictEn = 'Crowd Favorite';
     } else {
-      verdictZh = '雅俗共赏';
+      verdictZh = '口碑一致';
       verdictEn = 'Broad Acclaim';
     }
   }
@@ -143,7 +143,7 @@ const FocusRulerTicksSvg = memo(function FocusRulerTicksSvg() {
   return (
     <svg viewBox="0 0 400 28" fill="none" className="h-7 w-full" preserveAspectRatio="none">
       <line x1="0" y1="14" x2="400" y2="14" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
-      <g stroke="rgba(212,180,117,0.4)" strokeWidth="1">
+      <g stroke="var(--award-accent-tick)" strokeWidth="1">
         {MAJOR_X.map((x) => (
           <line
             key={x}
@@ -198,18 +198,18 @@ export function PrecisionFocusScale({
       <div className={wrapperClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs xl:text-[13px] font-medium uppercase tracking-[0.12em] text-zinc-300">
-            {lang === 'zh' ? '学院派 vs 观众缘' : 'Critics vs Audience'}
+            {lang === 'zh' ? '媒体评分 vs 观众评分' : 'Critics vs Audience'}
           </span>
           {tmdbVal && (
             <span className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-0.5 text-xs xl:text-[13px] tabular-nums text-zinc-200">
-              TMDB <strong className="font-semibold text-[var(--oscar-gold-bright)]">{tmdbVal}</strong>
+              TMDB <strong className="font-semibold text-[var(--award-accent-bright)]">{tmdbVal}</strong>
             </span>
           )}
         </div>
         <p className="mt-2 text-xs xl:text-[13px] text-zinc-400">
           {lang === 'zh'
-            ? '暂未同步 Metacritic / Rotten Tomatoes / IMDb 多源评分（配置 OMDb 或 MDBList Key 后自动点亮双轴对焦标尺）。'
-            : 'Metacritic / RT / IMDb scores not yet synced. Configure OMDb or MDBList to activate the dual-axis scale.'}
+            ? '暂未同步 Metacritic / Rotten Tomatoes / IMDb 评分。'
+            : 'Metacritic, Rotten Tomatoes & IMDb scores not yet synced.'}
         </p>
       </div>
     );
@@ -231,7 +231,7 @@ export function PrecisionFocusScale({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-xs xl:text-[13px] font-medium tracking-[0.12em] text-zinc-300 uppercase">
-            {lang === 'zh' ? '学院派 vs 观众缘' : 'Critics vs Audience'}
+            {lang === 'zh' ? '媒体评分 vs 观众评分' : 'Critics vs Audience'}
           </span>
           {data.verdictZh && (
             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300">
@@ -241,8 +241,8 @@ export function PrecisionFocusScale({
         </div>
 
         {tightDelta && data.delta != null && (
-          <span className="rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--oscar-gold-bright)]">
-            Δ {data.delta > 0 ? `+${data.delta}` : data.delta} {lang === 'zh' ? '温差' : 'GAP'}
+          <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--award-accent-bright)]">
+            {lang === 'zh' ? '分差' : 'Gap'} {data.delta > 0 ? `+${data.delta}` : data.delta}
           </span>
         )}
       </div>
@@ -254,7 +254,7 @@ export function PrecisionFocusScale({
         {/* Subtle axis bracket linking the two markers when both exist */}
         {spanMin != null && spanMax != null && (
           <div
-            className="pointer-events-none absolute top-[calc(50%-1px)] h-[2px] rounded-full bg-gradient-to-r from-[var(--cine-silver)]/50 to-[var(--oscar-gold-bright)]/65"
+            className="pointer-events-none absolute top-[calc(50%-1px)] h-[2px] rounded-full bg-gradient-to-r from-[var(--award-audience-color)]/50 to-[var(--award-accent-bright)]/65"
             style={{
               left: `${spanMin}%`,
               width: `${Math.max(0.5, spanMax - spanMin)}%`,
@@ -268,46 +268,46 @@ export function PrecisionFocusScale({
             style={{ left: `${clampLabelPct(spanMid)}%` }}
             className="pointer-events-none absolute top-1 -translate-x-1/2 whitespace-nowrap text-[11px] tabular-nums text-zinc-400"
           >
-            {data.delta > 0 ? `+${data.delta}` : data.delta} {lang === 'zh' ? '温差' : 'Δ'}
+            {lang === 'zh' ? '分差' : 'Gap'} {data.delta > 0 ? `+${data.delta}` : data.delta}
           </span>
         )}
 
-        {/* Critics Marker (top, champagne gold) */}
+        {/* Critics Marker (top, award accent) */}
         {data.criticsScore != null && (
           <>
             <div
               style={{ left: `${data.criticsScore}%` }}
-              className="pointer-events-none absolute top-[22px] bottom-1/2 w-px -translate-x-1/2 bg-[var(--oscar-gold-bright)]/80"
+              className="pointer-events-none absolute top-[22px] bottom-1/2 w-px -translate-x-1/2 bg-[var(--award-accent-bright)]/80"
             />
             <div
               style={{ left: `${data.criticsScore}%` }}
-              className="pointer-events-none absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--oscar-gold-bright)] shadow-[0_0_8px_rgba(232,207,156,0.75)]"
+              className="pointer-events-none absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--award-accent-bright)] shadow-[0_0_8px_var(--award-accent-shadow)]"
             />
             <div
               style={{ left: `${clampLabelPct(data.criticsScore)}%` }}
-              className="pointer-events-none absolute top-0 -translate-x-1/2 whitespace-nowrap text-xs xl:text-[13px] font-medium tabular-nums text-[var(--oscar-gold-bright)]"
+              className="pointer-events-none absolute top-0 -translate-x-1/2 whitespace-nowrap text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-accent-bright)]"
             >
-              {lang === 'zh' ? '学院派' : 'Critics'} {data.criticsScore}
+              {lang === 'zh' ? '媒体' : 'Critics'} {data.criticsScore}
             </div>
           </>
         )}
 
-        {/* Audience Marker (bottom, cool silver) */}
+        {/* Audience Marker (bottom, semantic audience contrast color) */}
         {data.audienceScore != null && (
           <>
             <div
               style={{ left: `${data.audienceScore}%` }}
-              className="pointer-events-none absolute bottom-[22px] top-1/2 w-px -translate-x-1/2 bg-[var(--cine-silver)]/80"
+              className="pointer-events-none absolute bottom-[22px] top-1/2 w-px -translate-x-1/2 bg-[var(--award-audience-color)]/80"
             />
             <div
               style={{ left: `${data.audienceScore}%` }}
-              className="pointer-events-none absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--cine-silver)] shadow-[0_0_8px_rgba(155,167,184,0.65)]"
+              className="pointer-events-none absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--award-audience-color)] shadow-[0_0_8px_var(--award-audience-shadow)]"
             />
             <div
               style={{ left: `${clampLabelPct(data.audienceScore)}%` }}
-              className="pointer-events-none absolute bottom-0 -translate-x-1/2 whitespace-nowrap text-xs xl:text-[13px] font-medium tabular-nums text-[var(--cine-silver)]"
+              className="pointer-events-none absolute bottom-0 -translate-x-1/2 whitespace-nowrap text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-audience-color)]"
             >
-              {lang === 'zh' ? '观众缘' : 'Audience'} {data.audienceDisplay10}
+              {lang === 'zh' ? '观众' : 'Audience'} {data.audienceDisplay10}
             </div>
           </>
         )}
@@ -327,34 +327,34 @@ export function PrecisionFocusScale({
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-white/[0.05] pt-2.5 text-xs xl:text-[13px] tabular-nums text-zinc-400">
         {data.mc != null && (
           <span>
-            MC <strong className="font-medium text-[var(--oscar-gold-bright)]">{data.mc}</strong>
+            MC <strong className="font-medium text-[var(--award-accent-bright)]">{data.mc}</strong>
           </span>
         )}
         {data.rt != null && (
           <span>
-            RT <strong className="font-medium text-[var(--oscar-gold-bright)]">{data.rt}%</strong>
+            RT <strong className="font-medium text-[var(--award-accent-bright)]">{data.rt}%</strong>
           </span>
         )}
         {data.imdb != null && (
           <span>
-            IMDb <strong className="font-medium text-[var(--cine-silver)]">{data.imdb.toFixed(1)}</strong>
+            IMDb <strong className="font-medium text-[var(--award-audience-color)]">{data.imdb.toFixed(1)}</strong>
           </span>
         )}
         {data.douban != null && (
           <span>
             {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
-            <strong className="font-medium text-[var(--cine-silver)]">{data.douban.toFixed(1)}</strong>
+            <strong className="font-medium text-[var(--award-audience-color)]">{data.douban.toFixed(1)}</strong>
           </span>
         )}
         {data.rtAudience != null && (
           <span>
             RT {lang === 'zh' ? '观众' : 'Aud'}{' '}
-            <strong className="font-medium text-[var(--cine-silver)]">{data.rtAudience}%</strong>
+            <strong className="font-medium text-[var(--award-audience-color)]">{data.rtAudience}%</strong>
           </span>
         )}
         {data.letterboxd != null && (
           <span>
-            LB <strong className="font-medium text-[var(--cine-silver)]">{data.letterboxd.toFixed(1)}</strong>
+            LB <strong className="font-medium text-[var(--award-audience-color)]">{data.letterboxd.toFixed(1)}</strong>
           </span>
         )}
       </div>
@@ -386,7 +386,7 @@ export function TypographicScoreMatrix({
           {tmdbVal}
         </div>
         <div className="mt-1 text-xs text-zinc-400">
-          {lang === 'zh' ? '社区参考分 · 待同步多源评分' : 'Community score'}
+          {lang === 'zh' ? '社区评分' : 'Community score'}
         </div>
       </div>
     );
@@ -396,10 +396,10 @@ export function TypographicScoreMatrix({
     <div className="relative flex items-center gap-6 py-1 md:gap-9">
       {data.criticsScore != null && (
         <div className="min-w-[82px]">
-          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--oscar-gold-muted)]">
-            {lang === 'zh' ? '学院派' : 'CRITICS'}
+          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-muted)]">
+            {lang === 'zh' ? '媒体评分' : 'CRITICS'}
           </div>
-          <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--oscar-gold-bright)] md:text-[46px]">
+          <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--award-accent-bright)] md:text-[46px]">
             {data.criticsScore}
           </div>
           <div className="mt-1 text-xs text-zinc-400">
@@ -421,10 +421,10 @@ export function TypographicScoreMatrix({
 
       {data.audienceDisplay10 != null && (
         <div className="min-w-[82px]">
-          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--cine-silver)]/80">
-            {lang === 'zh' ? '观众缘' : 'AUDIENCE'}
+          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-audience-color)]/80">
+            {lang === 'zh' ? '观众评分' : 'AUDIENCE'}
           </div>
-          <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--cine-silver)] md:text-[46px]">
+          <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--award-audience-color)] md:text-[46px]">
             {data.audienceDisplay10}
           </div>
           <div className="mt-1 truncate max-w-[160px] text-xs text-zinc-400">

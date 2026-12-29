@@ -14,7 +14,7 @@
   - `apps/web/`：**React 19 + Vite 6 + Tailwind CSS v4 + React Router v7 + TanStack Query v5 + `@radix-ui/react-select` + `motion/react` + `vaul` + `embla-carousel-react` + `blurhash` + `lucide-react`**。
   - `data/`：唯一持久化目录（`cinebox.db`、`config.json`、`media/`），已被 `.gitignore` 忽略（仅保留 `.gitkeep`）。
   - `cinebox-design-refs/`：已确认的设计参考图 `01~04.jpg` 与 `README.md`。
-  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`LOCAL_GUIDE.md`、`CURATED_IDEAS.md`、`SECURITY_AND_COMPLIANCE_PLAN.md`、`ROADMAP.md`、`design-specs/oscars/`（奥斯卡 30 年典藏专题规范、参考图与 SVG 资产）。
+  - `docs/`：`DATABASE_AND_API.md`、`DESIGN_PROMPTS.md`、`LOCAL_GUIDE.md`、`CURATED_IDEAS.md`、`SECURITY_AND_COMPLIANCE_PLAN.md`、`ROADMAP.md`、`design-specs/oscars/`（奥斯卡 30 年典藏专题规范、参考图与 SVG 资产）、`design-specs/emmys/`（艾美奖专题定稿规范、新 session Prompt、参考图与原子 SVG 资产）、`design-specs/golden-globes/`（金球奖前期设计规划）。
   - `.agents/skills/`：项目级技能（`cinebox-ui-rules`、`cinebox-dev`）。
 
 ## 3. 常用命令（Windows PowerShell 5.1）
@@ -54,4 +54,7 @@ pnpm start         # 生产单端口模式：由 Hono 直接托管 apps/web/dist
 ## 5. 当前进度
 - **Phase 1 ~ Phase 5.5 已完成并上线**（全栈骨架与 SQLite 覆盖索引加固、AI 文案精修与持久化 `jobs` 优先级队列、Web PWA 与 PC 一键桌面启动、OMDb/MDBList 多源评分与全局配额防封、公网只读展示 `READ_ONLY_MODE`、第三 Tab「专题」策展中心 `/discover`、首页「今日放映大厅」升级与全站无框丝滑动效/`CinemaLoader` 打磨、正式域名 `https://cinebox.neoqiqi.com` Caddy 自动 HTTPS 上线，且 `scripts/cinebox-desktop.ps1` 默认开启 `AUTO_CLOUD_SYNC=true` 扩库后自动推云）。
 - **Phase 5.8（已完成）**：奥斯卡 30 年典藏专题（`/discover/awards`），包含 1996–2026（第 68–98 届，3,103 条去重记录）静态底库与幂等导入、每年 3 月自动追新（Wikidata SPARQL + Wikipedia/OpenAI 兜底 + `awards_media_sync` 独立队列）、香槟金暗夜光学精密组件、专属档案抽屉、影人 30 年冲奥轨迹弧线、策展标签筛选与详情/影人页月桂微标反向联动；已完成上线前性能优化（奥斯卡 `Outfit` + 裁剪版 `Noto Sans SC` 仅保留简体分片随路由懒加载、6 个二级页面 `React.lazy` 分包、Hono `compress()` gzip 响应与 SPA HTML `no-cache`、`resolveMediaUrl` 尺寸档位补全）；详见 `docs/design-specs/oscars/oscars-feature-spec.md`。
+- **多奖项底层重构（已完成，2026-12-29）**：已完成 `oscars` / `emmys` / `golden_globes` 共享注册表（`AWARD_BODY_META`）、SQLite 三表 `CHECK` 无损迁移及 `track`/`network`/`season_number` 字段、后端路由与服务去硬编码（含 TV/电影联合去重与 `awardsByBody`）、`[data-award-theme]` 语义换肤（含 5 处 Portal 透传及 `AwardBodyIcon` 统一徽标）与详情/影人页 `?body=` 回跳（`pnpm test` 31/31 通过）。
+- **Phase 5.9（已完成并上线，2026-12-29）**：艾美奖典藏专题（`/discover/awards?body=emmys`），包含 1996–2026（第 48–78 届，4,380 条去重记录）离线校验静态底库（赛季归属年规避罢工冲突、标准化 `network`、全量简体中文片名对齐）、每年 9 月窗口追新（Wikidata `P4983` + Wikipedia/OpenAI 兜底）、暖钛银主题（`#F4F0E8` / `#DBD6CB` / `#9E9990`，观众缘 `#9BA7B8`）、斜切三屏 Hero、电视网获奖比例条与自动轮播分栏展台（默认展开全部编剧/客串与工艺卡）、共用的 4 章节均衡年鉴档案抽屉、居中无边框 6 列一屏历届目录弹窗（奥斯卡共用）、自然编辑文案清理与 `DiscoverPage` 多奖项入口；同步升级每日自动扩库优先级为 **奥斯卡 → 金球奖 → 艾美奖 → 12 维度常规扩库**（缺失奖项不受 `maxLibraryItems` 阻断，常规维度仍受上限约束）；详见 `docs/design-specs/emmys/emmys-feature-spec.md`。
+- **Phase 5.10（前期规划中）**：金球奖双介质专题前期设计与品类草案已就绪，见 `docs/design-specs/golden-globes/golden-globes-feature-spec.md`。
 - **Phase 6（规划中）**：公网安全防护、Caddy 日志统计告警与法律合规加固，详见 `docs/SECURITY_AND_COMPLIANCE_PLAN.md` 与 `docs/ROADMAP.md`。

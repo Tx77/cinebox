@@ -181,7 +181,8 @@ export function getGenreLabel(key: string, lang: 'zh' | 'en'): string {
   return lang === 'zh' ? def.labelZh : def.labelEn;
 }
 
-export type AwardBody = 'oscars' | 'emmys';
+export type AwardBody = 'oscars' | 'emmys' | 'golden_globes';
+export const AWARD_BODIES: readonly AwardBody[] = ['oscars', 'emmys', 'golden_globes'] as const;
 export type AwardCategoryGroup = 'top' | 'acting_directing' | 'feature' | 'craft';
 export type AwardCuratedTagKey = 'sweep' | 'biggest_snub' | 'indie_miracle' | 'non_english';
 
@@ -193,7 +194,24 @@ export interface AwardCategoryDef {
   order: number;
   isPortraitSlot?: boolean;
   isChronicleFilter?: boolean;
+  track?: string;
+  mediaType?: 'movie' | 'tv';
+  allowMultiplePerTitle?: boolean;
   wikidataQids: string[];
+}
+
+export interface AwardBodyMeta {
+  key: AwardBody;
+  nameZh: string;
+  fullNameZh: string;
+  nameEn: string;
+  fullNameEn: string;
+  archiveTitleZh: string;
+  archiveTitleEn: string;
+  defaultMediaType: 'movie' | 'tv' | null;
+  topCategoryKeys: readonly string[];
+  estimateCeremonyNumber: (year: number) => number;
+  categories: readonly AwardCategoryDef[];
 }
 
 export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
@@ -224,6 +242,7 @@ export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
     order: 3,
     isPortraitSlot: true,
     isChronicleFilter: true,
+    allowMultiplePerTitle: true,
     wikidataQids: ['Q103916'],
   },
   {
@@ -234,6 +253,7 @@ export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
     order: 4,
     isPortraitSlot: true,
     isChronicleFilter: true,
+    allowMultiplePerTitle: true,
     wikidataQids: ['Q103618'],
   },
   {
@@ -243,6 +263,7 @@ export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
     group: 'acting_directing',
     order: 5,
     isPortraitSlot: true,
+    allowMultiplePerTitle: true,
     wikidataQids: ['Q106291'],
   },
   {
@@ -252,6 +273,7 @@ export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
     group: 'acting_directing',
     order: 6,
     isPortraitSlot: true,
+    allowMultiplePerTitle: true,
     wikidataQids: ['Q106301'],
   },
   {
@@ -389,15 +411,531 @@ for (const cat of OSCAR_CATEGORIES) {
 export const OSCAR_PORTRAIT_CATEGORIES = OSCAR_CATEGORIES.filter((c) => c.isPortraitSlot);
 export const OSCAR_CHRONICLE_CATEGORIES = OSCAR_CATEGORIES.filter((c) => c.isChronicleFilter);
 
+export type EmmyTrackKey = 'drama' | 'comedy' | 'limited';
+
+export const EMMY_TRACKS: readonly {
+  key: EmmyTrackKey;
+  labelZh: string;
+  shortZh: string;
+  labelEn: string;
+  shortEn: string;
+  topCategoryKey: string;
+  topBadgeEn: string;
+}[] = [
+  {
+    key: 'drama',
+    labelZh: '剧情类 Drama',
+    shortZh: '剧情',
+    labelEn: 'Drama',
+    shortEn: 'Drama',
+    topCategoryKey: 'best_drama_series',
+    topBadgeEn: 'BEST DRAMA',
+  },
+  {
+    key: 'comedy',
+    labelZh: '喜剧类 Comedy',
+    shortZh: '喜剧',
+    labelEn: 'Comedy',
+    shortEn: 'Comedy',
+    topCategoryKey: 'best_comedy_series',
+    topBadgeEn: 'BEST COMEDY',
+  },
+  {
+    key: 'limited',
+    labelZh: '限定剧 Limited',
+    shortZh: '限定剧',
+    labelEn: 'Limited',
+    shortEn: 'Limited',
+    topCategoryKey: 'best_limited_series',
+    topBadgeEn: 'BEST LIMITED',
+  },
+] as const;
+
+export const EMMY_CATEGORIES: AwardCategoryDef[] = [
+  // Top 3 track series honors
+  {
+    key: 'best_drama_series',
+    nameZh: '剧情类最佳剧集',
+    nameEn: 'Outstanding Drama Series',
+    group: 'top',
+    order: 1,
+    track: 'drama',
+    mediaType: 'tv',
+    isChronicleFilter: true,
+    wikidataQids: ['Q989438'],
+  },
+  {
+    key: 'best_comedy_series',
+    nameZh: '喜剧类最佳剧集',
+    nameEn: 'Outstanding Comedy Series',
+    group: 'top',
+    order: 2,
+    track: 'comedy',
+    mediaType: 'tv',
+    isChronicleFilter: true,
+    wikidataQids: ['Q2110156'],
+  },
+  {
+    key: 'best_limited_series',
+    nameZh: '最佳限定剧',
+    nameEn: 'Outstanding Limited or Anthology Series',
+    group: 'top',
+    order: 3,
+    track: 'limited',
+    mediaType: 'tv',
+    isChronicleFilter: true,
+    wikidataQids: ['Q20714679'],
+  },
+  // Drama acting & directing (Lead Actor -> Lead Actress -> Directing -> Supporting Actor -> Supporting Actress)
+  {
+    key: 'best_drama_actor',
+    nameZh: '剧情类最佳男主角',
+    nameEn: 'Lead Actor in a Drama Series',
+    group: 'acting_directing',
+    order: 4,
+    track: 'drama',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989439'],
+  },
+  {
+    key: 'best_drama_actress',
+    nameZh: '剧情类最佳女主角',
+    nameEn: 'Lead Actress in a Drama Series',
+    group: 'acting_directing',
+    order: 5,
+    track: 'drama',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989445'],
+  },
+  {
+    key: 'best_drama_directing',
+    nameZh: '剧情类最佳导演',
+    nameEn: 'Directing for a Drama Series',
+    group: 'acting_directing',
+    order: 6,
+    track: 'drama',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q583972'],
+  },
+  {
+    key: 'best_drama_supporting_actor',
+    nameZh: '剧情类最佳男配角',
+    nameEn: 'Supporting Actor in a Drama Series',
+    group: 'acting_directing',
+    order: 7,
+    track: 'drama',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q1286639'],
+  },
+  {
+    key: 'best_drama_supporting_actress',
+    nameZh: '剧情类最佳女配角',
+    nameEn: 'Supporting Actress in a Drama Series',
+    group: 'acting_directing',
+    order: 8,
+    track: 'drama',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q1285504'],
+  },
+  // Comedy acting & directing
+  {
+    key: 'best_comedy_actor',
+    nameZh: '喜剧类最佳男主角',
+    nameEn: 'Lead Actor in a Comedy Series',
+    group: 'acting_directing',
+    order: 9,
+    track: 'comedy',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989442'],
+  },
+  {
+    key: 'best_comedy_actress',
+    nameZh: '喜剧类最佳女主角',
+    nameEn: 'Lead Actress in a Comedy Series',
+    group: 'acting_directing',
+    order: 10,
+    track: 'comedy',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q1287335'],
+  },
+  {
+    key: 'best_comedy_directing',
+    nameZh: '喜剧类最佳导演',
+    nameEn: 'Directing for a Comedy Series',
+    group: 'acting_directing',
+    order: 11,
+    track: 'comedy',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q1277961'],
+  },
+  {
+    key: 'best_comedy_supporting_actor',
+    nameZh: '喜剧类最佳男配角',
+    nameEn: 'Supporting Actor in a Comedy Series',
+    group: 'acting_directing',
+    order: 12,
+    track: 'comedy',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q1285970'],
+  },
+  {
+    key: 'best_comedy_supporting_actress',
+    nameZh: '喜剧类最佳女配角',
+    nameEn: 'Supporting Actress in a Comedy Series',
+    group: 'acting_directing',
+    order: 13,
+    track: 'comedy',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989450'],
+  },
+  // Limited acting & directing
+  {
+    key: 'best_limited_actor',
+    nameZh: '限定剧最佳男主角',
+    nameEn: 'Lead Actor in a Limited Series',
+    group: 'acting_directing',
+    order: 14,
+    track: 'limited',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989453', 'Q107548735'],
+  },
+  {
+    key: 'best_limited_actress',
+    nameZh: '限定剧最佳女主角',
+    nameEn: 'Lead Actress in a Limited Series',
+    group: 'acting_directing',
+    order: 15,
+    track: 'limited',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989447', 'Q107548733'],
+  },
+  {
+    key: 'best_limited_directing',
+    nameZh: '限定剧最佳导演',
+    nameEn: 'Directing for a Limited Series',
+    group: 'acting_directing',
+    order: 16,
+    track: 'limited',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q3403229'],
+  },
+  {
+    key: 'best_limited_supporting_actor',
+    nameZh: '限定剧最佳男配角',
+    nameEn: 'Supporting Actor in a Limited Series',
+    group: 'acting_directing',
+    order: 17,
+    track: 'limited',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q945887', 'Q107548713'],
+  },
+  {
+    key: 'best_limited_supporting_actress',
+    nameZh: '限定剧最佳女配角',
+    nameEn: 'Supporting Actress in a Limited Series',
+    group: 'acting_directing',
+    order: 18,
+    track: 'limited',
+    mediaType: 'tv',
+    isPortraitSlot: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q989449', 'Q107548737'],
+  },
+  // Writing (first in the 16:9 craft row)
+  {
+    key: 'best_drama_writing',
+    nameZh: '剧情类最佳编剧',
+    nameEn: 'Writing for a Drama Series',
+    group: 'craft',
+    order: 19,
+    track: 'drama',
+    mediaType: 'tv',
+    isChronicleFilter: true,
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q3123491'],
+  },
+  {
+    key: 'best_comedy_writing',
+    nameZh: '喜剧类最佳编剧',
+    nameEn: 'Writing for a Comedy Series',
+    group: 'craft',
+    order: 20,
+    track: 'comedy',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q3045762'],
+  },
+  {
+    key: 'best_limited_writing',
+    nameZh: '限定剧最佳编剧',
+    nameEn: 'Writing for a Limited Series',
+    group: 'craft',
+    order: 21,
+    track: 'limited',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q3403230'],
+  },
+  // Guest acting (Creative Arts)
+  {
+    key: 'best_drama_guest_actor',
+    nameZh: '剧情类最佳客串男演员',
+    nameEn: 'Guest Actor in a Drama Series',
+    group: 'craft',
+    order: 22,
+    track: 'drama',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q2604800'],
+  },
+  {
+    key: 'best_drama_guest_actress',
+    nameZh: '剧情类最佳客串女演员',
+    nameEn: 'Guest Actress in a Drama Series',
+    group: 'craft',
+    order: 23,
+    track: 'drama',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q3062632'],
+  },
+  {
+    key: 'best_comedy_guest_actor',
+    nameZh: '喜剧类最佳客串男演员',
+    nameEn: 'Guest Actor in a Comedy Series',
+    group: 'craft',
+    order: 24,
+    track: 'comedy',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q530923'],
+  },
+  {
+    key: 'best_comedy_guest_actress',
+    nameZh: '喜剧类最佳客串女演员',
+    nameEn: 'Guest Actress in a Comedy Series',
+    group: 'craft',
+    order: 25,
+    track: 'comedy',
+    mediaType: 'tv',
+    allowMultiplePerTitle: true,
+    wikidataQids: ['Q2981152'],
+  },
+  // General craft (shared across tracks)
+  {
+    key: 'best_cinematography',
+    nameZh: '最佳摄影',
+    nameEn: 'Outstanding Cinematography',
+    group: 'craft',
+    order: 26,
+    mediaType: 'tv',
+    wikidataQids: [],
+  },
+  {
+    key: 'best_editing',
+    nameZh: '最佳剪辑',
+    nameEn: 'Outstanding Picture Editing',
+    group: 'craft',
+    order: 27,
+    mediaType: 'tv',
+    wikidataQids: ['Q24887148', 'Q30633707'],
+  },
+  {
+    key: 'best_music_composition',
+    nameZh: '最佳配乐',
+    nameEn: 'Outstanding Music Composition',
+    group: 'craft',
+    order: 28,
+    mediaType: 'tv',
+    wikidataQids: ['Q7243508', 'Q17009259'],
+  },
+  {
+    key: 'best_casting',
+    nameZh: '最佳选角',
+    nameEn: 'Outstanding Casting',
+    group: 'craft',
+    order: 29,
+    mediaType: 'tv',
+    wikidataQids: ['Q7243497'],
+  },
+  {
+    key: 'best_production_design',
+    nameZh: '最佳美术指导',
+    nameEn: 'Outstanding Production Design',
+    group: 'craft',
+    order: 30,
+    mediaType: 'tv',
+    wikidataQids: [],
+  },
+  {
+    key: 'best_costume_design',
+    nameZh: '最佳服装设计',
+    nameEn: 'Outstanding Costumes',
+    group: 'craft',
+    order: 31,
+    mediaType: 'tv',
+    wikidataQids: [],
+  },
+  {
+    key: 'best_visual_effects',
+    nameZh: '最佳视觉效果',
+    nameEn: 'Outstanding Visual Effects',
+    group: 'craft',
+    order: 32,
+    mediaType: 'tv',
+    wikidataQids: ['Q7243513'],
+  },
+  {
+    key: 'best_sound',
+    nameZh: '最佳音效',
+    nameEn: 'Outstanding Sound',
+    group: 'craft',
+    order: 33,
+    mediaType: 'tv',
+    wikidataQids: ['Q16254850'],
+  },
+];
+
+export const EMMY_CATEGORY_MAP = new Map(EMMY_CATEGORIES.map((c) => [c.key, c]));
+export const EMMY_WIKIDATA_QID_MAP = new Map<string, AwardCategoryDef>();
+for (const cat of EMMY_CATEGORIES) {
+  for (const qid of cat.wikidataQids) {
+    EMMY_WIKIDATA_QID_MAP.set(qid, cat);
+  }
+}
+
+export const AWARD_BODY_META: Record<AwardBody, AwardBodyMeta> = {
+  oscars: {
+    key: 'oscars',
+    nameZh: '奥斯卡',
+    fullNameZh: '奥斯卡金像奖',
+    nameEn: 'Oscars',
+    fullNameEn: 'Academy Awards',
+    archiveTitleZh: '奥斯卡金像奖 · 年度典藏',
+    archiveTitleEn: 'ACADEMY AWARDS · ARCHIVE',
+    defaultMediaType: 'movie',
+    topCategoryKeys: ['best_picture'],
+    estimateCeremonyNumber: (year) => year - 1928,
+    categories: OSCAR_CATEGORIES,
+  },
+  emmys: {
+    key: 'emmys',
+    nameZh: '艾美奖',
+    fullNameZh: '黄金时段艾美奖',
+    nameEn: 'Emmys',
+    fullNameEn: 'Primetime Emmy Awards',
+    archiveTitleZh: '艾美奖 · 年度典藏',
+    archiveTitleEn: 'PRIMETIME EMMYS · ARCHIVE',
+    defaultMediaType: 'tv',
+    topCategoryKeys: ['best_drama_series', 'best_comedy_series', 'best_limited_series'],
+    estimateCeremonyNumber: (year) => year - 1948,
+    categories: EMMY_CATEGORIES,
+  },
+  golden_globes: {
+    key: 'golden_globes',
+    nameZh: '金球奖',
+    fullNameZh: '金球奖',
+    nameEn: 'Golden Globes',
+    fullNameEn: 'Golden Globe Awards',
+    archiveTitleZh: '金球奖 · 年度典藏',
+    archiveTitleEn: 'GOLDEN GLOBE AWARDS · ARCHIVE',
+    defaultMediaType: null,
+    topCategoryKeys: [
+      'best_motion_picture_drama',
+      'best_motion_picture_musical_comedy',
+      'best_tv_drama',
+      'best_tv_comedy',
+      'best_tv_limited',
+    ],
+    estimateCeremonyNumber: (year) => year - 1943,
+    categories: [],
+  },
+};
+
+const AWARD_CATEGORY_MAPS: Record<AwardBody, Map<string, AwardCategoryDef>> = {
+  oscars: OSCAR_CATEGORY_MAP,
+  emmys: EMMY_CATEGORY_MAP,
+  golden_globes: new Map(),
+};
+
+export function parseAwardBody(raw: string | null | undefined): AwardBody {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (normalized === 'emmys') return 'emmys';
+  if (normalized === 'golden_globes' || normalized === 'golden-globes') return 'golden_globes';
+  return 'oscars';
+}
+
+export function getAwardBodyMeta(body: AwardBody): AwardBodyMeta {
+  return AWARD_BODY_META[body] ?? AWARD_BODY_META.oscars;
+}
+
+export function getAwardCategoryMap(body: AwardBody): Map<string, AwardCategoryDef> {
+  return AWARD_CATEGORY_MAPS[body] ?? OSCAR_CATEGORY_MAP;
+}
+
+export function getAwardCategoryDef(
+  body: AwardBody,
+  categoryKey: string
+): AwardCategoryDef | undefined {
+  return getAwardCategoryMap(body).get(categoryKey);
+}
+
+export function getAwardChronicleCategories(body: AwardBody): AwardCategoryDef[] {
+  return getAwardBodyMeta(body).categories.filter((c) => c.isChronicleFilter);
+}
+
+export function isTopAwardCategory(body: AwardBody, categoryKey: string): boolean {
+  return getAwardBodyMeta(body).topCategoryKeys.includes(categoryKey);
+}
+
+export function getDefaultMediaTypeForAward(body: AwardBody): 'movie' | 'tv' | null {
+  return getAwardBodyMeta(body).defaultMediaType;
+}
+
 export const AWARD_CURATED_TAGS: {
   key: AwardCuratedTagKey;
   labelZh: string;
   labelEn: string;
 }[] = [
-  { key: 'sweep', labelZh: '横扫局 ≥5奖', labelEn: 'Sweep (5+)' },
+  { key: 'sweep', labelZh: '横扫 ≥5 奖', labelEn: 'Sweep (5+)' },
   { key: 'biggest_snub', labelZh: '最大陪跑', labelEn: 'Biggest Snub' },
-  { key: 'indie_miracle', labelZh: '独立厂牌奇迹', labelEn: 'Indie Miracle' },
-  { key: 'non_english', labelZh: '非英语破局', labelEn: 'Non-English' },
+  { key: 'indie_miracle', labelZh: '独立佳作', labelEn: 'Indie Breakout' },
+  { key: 'non_english', labelZh: '非英语佳作', labelEn: 'Non-English' },
 ];
 
 export function formatCeremonyOrdinal(num: number): string {

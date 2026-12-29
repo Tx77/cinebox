@@ -32,7 +32,8 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
    - **不伪造数据**：无评分/无平台/无出品方时隐藏对应徽章；不写死虚假 `4K HDR` 或预告时长。
    - 剪贴板复制必须统一调用 `copyTextSafe()` 以兼容非 HTTPS 局域网 HTTP。
 
-6. **奥斯卡典藏专题专属规范（`/discover/awards`）**
-   - 详见 `docs/design-specs/oscars/oscars-feature-spec.md`。
-   - 仅在该专题内启用低饱和建筑香槟金 Token（`#E8CF9C` / `#D4B475` / `#8E774D`），冷银色 `#9BA7B8` 区分观众缘；严禁高饱和 `#FFD700`、圆点阵或粗黄进度条。
-   - 精密组件严守数据诚实：对焦标尺缺失任一维度仅显示存在一侧的游标（不伪造分数），不展示虚假预告时长或胶片规格；长列表卡片禁用 `backdrop-filter`，仅吸顶光轨、抽屉与 Popover 使用。
+6. **多奖项典藏专题专属规范（`/discover/awards`）**
+   - 详见 `docs/design-specs/oscars/oscars-feature-spec.md` 与 `docs/design-specs/emmys/emmys-feature-spec.md`。
+   - **语义换肤（`[data-award-theme]`）**：奥斯卡采用低饱和建筑香槟金（`#E8CF9C` / `#D4B475` / `#8E774D`），艾美奖采用暖钛银（`#F4F0E8` / `#DBD6CB` / `#9E9990`），两者的观众评分统一使用冷银灰 `#9BA7B8`；严禁高饱和 `#FFD700`、圆点阵或粗黄进度条。所有 Portal 弹层（档案抽屉 PC/Mobile、历届目录弹窗/抽屉、光丝 Tooltip）必须显式透传 `data-award-theme={awardBody}`。
+   - **共用组件与编辑文案**：奥斯卡、艾美奖及未来金球奖共用 4 章节均衡年鉴档案抽屉与居中无边框 6 列一屏历届目录弹窗（PC 端无滚动条）；界面文案保持自然、克制的影视编辑口吻，避免开发/AI 术语（如「三赛道分镜」「莱卡环刻表盘」「光轨」等）。
+   - **数据诚实与性能**：评分对比缺失任一维度仅显示存在一侧的游标（不伪造分数），不展示虚假预告时长或胶片规格；艾美奖季号仅在 `season_number != null` 时标注 `S1..S4`；长列表卡片禁用 `backdrop-filter`，仅吸顶条、抽屉与弹窗使用。

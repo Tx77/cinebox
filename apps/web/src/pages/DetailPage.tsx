@@ -39,7 +39,8 @@ import { DetailRatingsPanel } from '../components/RatingsRow';
 import { MediaCardPoster } from '../components/MediaCardPoster';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
-import { OscarLaurelIcon } from '../components/awards/OscarLaurelIcon';
+import { getAwardBodyMeta } from '@cinebox/shared';
+import { AwardBodyIcon } from '../components/awards/AwardBodyIcon';
 import { ProviderBadge } from '../components/ProviderBadge';
 import { CINEMA_EASE, fadeSlideUp, sectionRevealProps, staggerContainer, TAB_SPRING } from '../lib/motion';
 
@@ -489,33 +490,44 @@ export function DetailPage() {
               ))}
             </motion.div>
 
-            {/* Phase 5.8: Subtle champagne-gold Oscar laurel badge linking back to archive dossier */}
+            {/* Phase 5.8+: Multi-award badge linking back to corresponding archive dossier */}
             {item.awards && item.awards.length > 0 && (
               <motion.div
                 variants={fadeSlideUp(16, 0.43)}
                 className="mb-3 flex flex-wrap items-center gap-2"
               >
-                {item.awards.map((badge) => (
-                  <Link
-                    key={`${badge.awardBody}-${badge.ceremonyYear}`}
-                    to={`/discover/awards?view=stage&year=${badge.ceremonyYear}&film=${badge.tmdbId ?? ''}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--oscar-gold-border)] bg-[var(--oscar-gold-glow)] px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--oscar-gold-bright)] transition hover:bg-[rgba(212,180,117,0.24)]"
-                  >
-                    <OscarLaurelIcon size={13} className="text-[var(--oscar-gold-primary)]" />
-                    <span>
-                      {lang === 'zh'
-                        ? badge.winsCount > 0
-                          ? `第 ${badge.ceremonyNumber} 届奥斯卡 · ${badge.winsCount} 冠 / ${badge.nominationsCount} 提`
-                          : `第 ${badge.ceremonyNumber} 届奥斯卡 · ${badge.nominationsCount} 项提名`
-                        : `${badge.ceremonyNumber}th Oscars · ${badge.winsCount}W / ${badge.nominationsCount}N`}
-                    </span>
-                    {badge.isBestPictureWinner && (
-                      <span className="rounded bg-[rgba(232,207,156,0.2)] px-1.5 py-0.5 text-[9px] font-semibold">
-                        {lang === 'zh' ? '最佳影片' : 'BP'}
+                {item.awards.map((badge) => {
+                  const meta = getAwardBodyMeta(badge.awardBody);
+                  const isTop = badge.isTopWinner ?? badge.isBestPictureWinner;
+                  return (
+                    <Link
+                      key={`${badge.awardBody}-${badge.ceremonyYear}`}
+                      data-award-theme={badge.awardBody}
+                      to={`/discover/awards?body=${badge.awardBody}&view=stage&year=${badge.ceremonyYear}&film=${badge.tmdbId ?? ''}`}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--award-accent-bright)] transition hover:bg-[var(--award-accent-glow-strong)]"
+                    >
+                      <AwardBodyIcon body={badge.awardBody} size={13} className="text-[var(--award-accent-primary)]" />
+                      <span>
+                        {lang === 'zh'
+                          ? badge.winsCount > 0
+                            ? `第 ${badge.ceremonyNumber} 届${meta.nameZh} · ${badge.winsCount} 奖 / ${badge.nominationsCount} 提`
+                            : `第 ${badge.ceremonyNumber} 届${meta.nameZh} · ${badge.nominationsCount} 项提名`
+                          : `${badge.ceremonyNumber}th ${meta.nameEn} · ${badge.winsCount}W / ${badge.nominationsCount}N`}
                       </span>
-                    )}
-                  </Link>
-                ))}
+                      {isTop && (
+                        <span className="rounded bg-[var(--award-accent-glow-strong)] px-1.5 py-0.5 text-[9px] font-semibold">
+                          {badge.awardBody === 'emmys'
+                            ? lang === 'zh'
+                              ? '最佳剧集'
+                              : 'TOP'
+                            : lang === 'zh'
+                              ? '最佳影片'
+                              : 'BP'}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
               </motion.div>
             )}
 

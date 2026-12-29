@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  OSCAR_CATEGORY_MAP,
+  getAwardCategoryDef,
   type AwardBody,
   type AwardCategoryGroup,
   type AwardCuratedTagKey,
@@ -20,6 +20,7 @@ export interface SeedCeremonyRecord {
 }
 
 export interface SeedAwardRecord {
+  awardBody?: AwardBody;
   ceremonyYear: number;
   ceremonyNumber: number;
   categoryKey: string;
@@ -34,6 +35,9 @@ export interface SeedAwardRecord {
   personTmdbId: number | null;
   recipientName: string | null;
   characterOrNote: string | null;
+  track?: string | null;
+  network?: string | null;
+  seasonNumber?: number | null;
   dedupeKey?: string;
   source?: 'seed' | 'wikidata' | 'wikipedia';
 }
@@ -58,6 +62,8 @@ export function normalizeAwardText(raw: string | null | undefined): string {
  * while allowing multiple distinct acting nominations for the same film in one category.
  */
 export function buildAwardDedupeKey(input: {
+  awardBody?: AwardBody;
+  mediaType?: 'movie' | 'tv';
   tmdbId?: number | null;
   imdbId?: string | null;
   filmTitleEn?: string | null;
@@ -66,21 +72,47 @@ export function buildAwardDedupeKey(input: {
   categoryKey?: string | null;
   categoryGroup?: string | null;
   personTmdbId?: number | null;
+  characterOrNote?: string | null;
+  allowMultiplePerTitle?: boolean;
 }): string {
+  const awardBody: AwardBody = input.awardBody ?? 'oscars';
+  const isTv = input.mediaType === 'tv';
   const filmPart = input.tmdbId
-    ? `tmdb:${input.tmdbId}`
+    ? isTv
+      ? `tmdb-tv:${input.tmdbId}`
+      : `tmdb:${input.tmdbId}`
     : input.imdbId
       ? `imdb:${normalizeAwardText(input.imdbId)}`
       : `title:${normalizeAwardText(input.filmTitleEn || input.filmTitleZh || 'unknown')}`;
 
+  const catDef = input.categoryKey ? getAwardCategoryDef(awardBody, input.categoryKey) : undefined;
+  const catKeyLower = normalizeAwardText(input.categoryKey);
+  const groupLower = normalizeAwardText(input.categoryGroup);
+  const multiForNonOscars =
+    awardBody !== 'oscars' &&
+    (groupLower === 'acting_directing' ||
+      catKeyLower.includes('director') ||
+      catKeyLower.includes('directing') ||
+      catKeyLower.includes('writing') ||
+      catKeyLower.includes('writer') ||
+      catKeyLower.includes('screenplay') ||
+      catKeyLower.includes('guest'));
+
   const needsPerson =
-    input.categoryGroup === 'acting_directing' &&
-    input.categoryKey !== 'best_director';
+    input.allowMultiplePerTitle === true ||
+    catDef?.allowMultiplePerTitle === true ||
+    (input.categoryGroup === 'acting_directing' && input.categoryKey !== 'best_director') ||
+    multiForNonOscars;
+
   if (needsPerson) {
     const personPart = input.personTmdbId
       ? `p:${input.personTmdbId}`
       : `n:${normalizeAwardText(input.recipientName || '')}`;
-    return `${filmPart}:${personPart}`;
+    const notePart =
+      awardBody !== 'oscars' && input.characterOrNote
+        ? `:e:${normalizeAwardText(input.characterOrNote)}`
+        : '';
+    return `${filmPart}:${personPart}${notePart}`;
   }
   return filmPart;
 }
@@ -117,15 +149,26 @@ export function classifyAwardFilmTags(input: {
   return tags;
 }
 
-export function resolveOscarsSeedPath(): string {
-  const candidates = [
-    path.join(WORKSPACE_ROOT, 'apps', 'server', 'src', 'data', 'oscars-seed-1996-2026.json'),
-    path.join(WORKSPACE_ROOT, 'apps', 'server', 'dist', 'data', 'oscars-seed-1996-2026.json'),
+export function resolveAwardSeedPath(body: AwardBody): string {
+  const prefix = body === 'emmys' ? 'emmys-seed' : body === 'golden_globes' ? 'golden-globes-seed' : 'oscars-seed';
+  const dirs = [
+    path.join(WORKSPACE_ROOT, 'apps', 'server', 'src', 'data'),
+    path.join(WORKSPACE_ROOT, 'apps', 'server', 'dist', 'data'),
   ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+  for (const dir of dirs) {
+    if (body === 'oscars') {
+      const exact = path.join(dir, 'oscars-seed-1996-2026.json');
+      if (fs.existsSync(exact)) return exact;
+    } else if (fs.existsSync(dir)) {
+      const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.json'));
+      if (files.length > 0) return path.join(dir, files.sort().at(-1)!);
+    }
   }
-  return candidates[0];
+  return path.join(dirs[0], `${prefix}-1996-2026.json`);
+}
+
+export function resolveOscarsSeedPath(): string {
+  return resolveAwardSeedPath('oscars');
 }
 
 export function reconcileAndComputeHighlights(
@@ -136,7 +179,7 @@ export function reconcileAndComputeHighlights(
   const rows = db
     .prepare(
       `SELECT ma.tmdb_id, ma.media_type, ma.imdb_id, ma.film_title_zh, ma.film_title_en,
-              ma.is_winner, ma.category_key,
+              ma.is_winner, ma.category_key, ma.network,
               m.studios_json, m.title_zh AS m_title_zh, m.title_original AS m_title_en
        FROM media_awards ma
        LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
@@ -150,6 +193,7 @@ export function reconcileAndComputeHighlights(
     film_title_en: string | null;
     is_winner: number;
     category_key: string;
+    network: string | null;
     studios_json: string | null;
     m_title_zh: string | null;
     m_title_en: string | null;
@@ -164,12 +208,13 @@ export function reconcileAndComputeHighlights(
       wins: number;
       nominations: number;
       studios: string[];
+      networks: string[];
     }
   >();
 
   for (const r of rows) {
     const key = r.tmdb_id
-      ? `t:${r.tmdb_id}`
+      ? `t:${r.media_type}:${r.tmdb_id}`
       : r.imdb_id
         ? `i:${r.imdb_id}`
         : `n:${normalizeAwardText(r.film_title_en || r.film_title_zh)}`;
@@ -182,6 +227,7 @@ export function reconcileAndComputeHighlights(
         studios = [];
       }
     }
+    const net = r.network?.trim() || null;
     const existing = films.get(key);
     if (!existing) {
       films.set(key, {
@@ -191,6 +237,7 @@ export function reconcileAndComputeHighlights(
         wins: r.is_winner ? 1 : 0,
         nominations: 1,
         studios,
+        networks: net ? [net] : [],
       });
     } else {
       existing.wins += r.is_winner ? 1 : 0;
@@ -200,6 +247,9 @@ export function reconcileAndComputeHighlights(
       }
       if (existing.studios.length === 0 && studios.length > 0) {
         existing.studios = studios;
+      }
+      if (net && !existing.networks.includes(net)) {
+        existing.networks.push(net);
       }
     }
   }
@@ -216,9 +266,12 @@ export function reconcileAndComputeHighlights(
     .sort((a, b) => (b.nominations - b.wins) - (a.nominations - a.wins) || b.nominations - a.nominations);
   const biggestSnub = snubCandidates[0] ?? null;
 
+  const winnersOnly = winnerSorted.filter((x) => x.wins > 0);
+  const hasNetworks = winnersOnly.some((x) => x.networks.length > 0);
   const studioCount = new Map<string, number>();
-  for (const f of winnerSorted.filter((x) => x.wins > 0)) {
-    for (const st of f.studios.slice(0, 2)) {
+  for (const f of winnersOnly) {
+    const labels = hasNetworks && f.networks.length > 0 ? f.networks : f.studios.slice(0, 2);
+    for (const st of labels) {
       studioCount.set(st, (studioCount.get(st) ?? 0) + f.wins);
     }
   }
@@ -269,9 +322,10 @@ export function upsertCeremonyAndAwards(
   db: CineboxDb,
   ceremonies: SeedCeremonyRecord[],
   awards: SeedAwardRecord[],
-  opts: { defaultSource?: 'seed' | 'wikidata' | 'wikipedia' } = {}
+  opts: { defaultSource?: 'seed' | 'wikidata' | 'wikipedia'; awardBody?: AwardBody } = {}
 ): UpsertAwardsSummary {
   const defaultSource = opts.defaultSource ?? 'seed';
+  const fallbackBody: AwardBody = opts.awardBody ?? ceremonies[0]?.awardBody ?? 'oscars';
 
   // Preload media lookup maps for fast reconciliation by (tmdb_id, media_type) and imdb_id
   const mediaByTmdb = new Map<string, { tmdb_id: number; imdb_id: string | null; title_zh: string | null; title_original: string }>();
@@ -300,7 +354,7 @@ export function upsertCeremonyAndAwards(
   let awardsUpdated = 0;
   let alignedByTmdb = 0;
   let alignedByImdb = 0;
-  const touchedYears = new Set<number>();
+  const touchedKeys = new Set<string>();
 
   withTransaction(db, () => {
     const upsertCeremony = db.prepare(
@@ -328,7 +382,7 @@ export function upsertCeremonyAndAwards(
         c.editorialTagline ?? null
       );
       ceremoniesUpserted++;
-      touchedYears.add(c.ceremonyYear);
+      touchedKeys.add(`${c.awardBody}|${c.ceremonyYear}`);
     }
 
     const findExisting = db.prepare(
@@ -340,8 +394,8 @@ export function upsertCeremonyAndAwards(
       `INSERT INTO media_awards (
          award_body, ceremony_year, ceremony_number, category_key, category_name_zh, category_group,
          is_winner, tmdb_id, media_type, imdb_id, film_title_zh, film_title_en,
-         person_tmdb_id, recipient_name, character_or_note, dedupe_key, source, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         person_tmdb_id, recipient_name, character_or_note, track, network, season_number, dedupe_key, source, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(award_body, ceremony_year, category_key, dedupe_key) DO UPDATE SET
          is_winner = MAX(media_awards.is_winner, excluded.is_winner),
          tmdb_id = COALESCE(media_awards.tmdb_id, excluded.tmdb_id),
@@ -350,11 +404,15 @@ export function upsertCeremonyAndAwards(
          film_title_en = COALESCE(media_awards.film_title_en, excluded.film_title_en),
          person_tmdb_id = COALESCE(media_awards.person_tmdb_id, excluded.person_tmdb_id),
          recipient_name = COALESCE(excluded.recipient_name, media_awards.recipient_name),
-         character_or_note = COALESCE(excluded.character_or_note, media_awards.character_or_note)`
+         character_or_note = COALESCE(excluded.character_or_note, media_awards.character_or_note),
+         track = COALESCE(excluded.track, media_awards.track),
+         network = COALESCE(excluded.network, media_awards.network),
+         season_number = COALESCE(excluded.season_number, media_awards.season_number)`
     );
 
     for (const raw of awards) {
-      const catDef = OSCAR_CATEGORY_MAP.get(raw.categoryKey);
+      const awardBody: AwardBody = raw.awardBody ?? fallbackBody;
+      const catDef = getAwardCategoryDef(awardBody, raw.categoryKey);
       const categoryNameZh = raw.categoryNameZh || catDef?.nameZh || raw.categoryKey;
       const categoryGroup = raw.categoryGroup || catDef?.group || 'craft';
       const mediaType: 'movie' | 'tv' = raw.mediaType === 'tv' ? 'tv' : 'movie';
@@ -388,18 +446,29 @@ export function upsertCeremonyAndAwards(
         if (localPerson?.name_zh) recipientName = localPerson.name_zh;
       }
 
-      const dedupeKey = buildAwardDedupeKey({
-        tmdbId,
-        imdbId,
-        filmTitleEn,
-        filmTitleZh,
-        recipientName,
-        categoryKey: raw.categoryKey,
-        categoryGroup,
-        personTmdbId,
-      });
+      const track = raw.track?.trim() || catDef?.track || null;
+      const network = raw.network?.trim() || null;
+      const seasonNumber =
+        raw.seasonNumber != null && Number.isFinite(raw.seasonNumber)
+          ? Math.round(raw.seasonNumber)
+          : null;
 
-      const awardBody: AwardBody = 'oscars';
+      const dedupeKey =
+        raw.dedupeKey?.trim() ||
+        buildAwardDedupeKey({
+          awardBody,
+          mediaType,
+          tmdbId,
+          imdbId,
+          filmTitleEn,
+          filmTitleZh,
+          recipientName,
+          categoryKey: raw.categoryKey,
+          categoryGroup,
+          personTmdbId,
+          characterOrNote: raw.characterOrNote,
+          allowMultiplePerTitle: catDef?.allowMultiplePerTitle,
+        });
       const existing = findExisting.get(awardBody, raw.ceremonyYear, raw.categoryKey, dedupeKey) as
         | { id: number; is_winner: number }
         | undefined;
@@ -420,17 +489,21 @@ export function upsertCeremonyAndAwards(
         personTmdbId,
         recipientName,
         raw.characterOrNote?.trim() || null,
+        track,
+        network,
+        seasonNumber,
         dedupeKey,
         raw.source ?? defaultSource
       );
 
       if (existing) awardsUpdated++;
       else awardsInserted++;
-      touchedYears.add(raw.ceremonyYear);
+      touchedKeys.add(`${awardBody}|${raw.ceremonyYear}`);
     }
 
-    for (const year of touchedYears) {
-      reconcileAndComputeHighlights(db, 'oscars', year);
+    for (const tk of touchedKeys) {
+      const [body, yrStr] = tk.split('|');
+      reconcileAndComputeHighlights(db, body as AwardBody, Number(yrStr));
     }
   });
 
@@ -443,18 +516,33 @@ export function upsertCeremonyAndAwards(
   };
 }
 
-export function importOscarsSeed(db: CineboxDb, customSeedPath?: string): UpsertAwardsSummary {
-  const seedPath = customSeedPath ?? resolveOscarsSeedPath();
+export function importAwardSeed(
+  db: CineboxDb,
+  body: AwardBody,
+  customSeedPath?: string
+): UpsertAwardsSummary {
+  const seedPath = customSeedPath ?? resolveAwardSeedPath(body);
   if (!fs.existsSync(seedPath)) {
-    throw new Error(`Oscars seed file not found: ${seedPath}`);
+    throw new Error(`${body} seed file not found: ${seedPath}`);
   }
   const raw = JSON.parse(fs.readFileSync(seedPath, 'utf-8')) as OscarsSeedFile;
-  return upsertCeremonyAndAwards(db, raw.ceremonies, raw.awards, { defaultSource: 'seed' });
+  return upsertCeremonyAndAwards(db, raw.ceremonies, raw.awards, {
+    defaultSource: 'seed',
+    awardBody: body,
+  });
+}
+
+export function importOscarsSeed(db: CineboxDb, customSeedPath?: string): UpsertAwardsSummary {
+  return importAwardSeed(db, 'oscars', customSeedPath);
+}
+
+export function hasAwardBodySeeded(db: CineboxDb, body: AwardBody): boolean {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM award_ceremonies WHERE award_body = ?`)
+    .get(body) as { cnt: number };
+  return Number(row.cnt || 0) > 0;
 }
 
 export function hasOscarsSeeded(db: CineboxDb): boolean {
-  const row = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM award_ceremonies WHERE award_body = 'oscars'`)
-    .get() as { cnt: number };
-  return Number(row.cnt || 0) > 0;
+  return hasAwardBodySeeded(db, 'oscars');
 }

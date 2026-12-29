@@ -6,8 +6,13 @@ import cron from 'node-cron';
 import { createCineboxApp } from './app.js';
 import { WORKSPACE_ROOT } from './config.js';
 import { enforceMediaCacheCap } from './services/media-cache.js';
-import { hasOscarsSeeded, importOscarsSeed } from './services/awards-seed.js';
-import { isInOscarWindow } from './services/awards-sync.js';
+import {
+  hasAwardBodySeeded,
+  hasOscarsSeeded,
+  importAwardSeed,
+  importOscarsSeed,
+} from './services/awards-seed.js';
+import { isInAwardWindow } from './services/awards-sync.js';
 
 const { app, db, configManager, tmdb, jobWorker, quota, awardsSync } = createCineboxApp();
 const port = configManager.get().port;
@@ -84,6 +89,18 @@ if (configManager.readOnly) {
     }
   }
 
+  // Idempotent 1996-2026 Emmys static baseline seed on first writable boot
+  if (!hasAwardBodySeeded(db, 'emmys')) {
+    try {
+      const seedSummary = importAwardSeed(db, 'emmys');
+      console.log(
+        `[Cinebox] Emmys baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
+      );
+    } catch (err) {
+      console.warn('[Cinebox] Emmys baseline seed skipped:', err instanceof Error ? err.message : err);
+    }
+  }
+
   // Start persistent single-concurrency background job queue (AI refine + snowball recommendations + ratings + awards)
   jobWorker.start(2000);
 
@@ -94,21 +111,25 @@ if (configManager.readOnly) {
   const retryDelaysMs = [45_000, 180_000, 480_000];
   for (const delay of retryDelaysMs) {
     const timer = setTimeout(async () => {
-      // Oscars window / monthly catch-up (checks DB status first -> zero requests when already finalized or synced today)
+      // Awards window / monthly catch-up (checks DB status first -> zero requests when already finalized or synced today)
       if (!awardsCatchupDone) {
         const now = new Date();
         const curYear = now.getFullYear();
-        const shouldCheckOscars =
-          curYear >= 2027 &&
-          (isInOscarWindow(now) || now.getDate() === 1) &&
-          !awardsSync.isCeremonyFinalized(curYear) &&
-          !awardsSync.hasSyncedCeremonyToday(curYear);
-        if (!shouldCheckOscars) {
-          awardsCatchupDone = true;
-        } else {
-          const res = await awardsSync.syncCeremony(curYear).catch(() => null);
-          if (res && res.source !== 'skipped') awardsCatchupDone = true;
+        let attempted = false;
+        let allDone = true;
+        for (const body of ['oscars', 'emmys'] as const) {
+          const shouldCheck =
+            curYear >= 2027 &&
+            (isInAwardWindow(body, now) || now.getDate() === 1) &&
+            !awardsSync.isCeremonyFinalized(curYear, body) &&
+            !awardsSync.hasSyncedCeremonyToday(curYear, body);
+          if (shouldCheck) {
+            attempted = true;
+            const res = await awardsSync.syncCeremony(curYear, { body }).catch(() => null);
+            if (!res || res.source === 'skipped') allDone = false;
+          }
         }
+        if (!attempted || allDone) awardsCatchupDone = true;
       }
 
       if (catchupStarted) return;
@@ -117,7 +138,7 @@ if (configManager.readOnly) {
       const needExpand =
         cfg.limits.autoExpandDaily &&
         !tmdb.hasExpandedToday() &&
-        tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems;
+        (tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems || tmdb.hasPendingAwardMedia());
 
       if (!cfg.tmdbApiKey || (!needSync && !needExpand) || !quota.isAvailable('tmdb', 20)) {
         return;
@@ -138,18 +159,20 @@ if (configManager.readOnly) {
     timer.unref();
   }
 
-  // Oscars annual auto-catchup at 03:20 (staggered before 04:00 library expansion)
-  // Daily during Feb 25 – Mar 31 window; 1st of every other month for late metadata alignment.
+  // Oscars & Emmys annual auto-catchup at 03:20 (staggered before 04:00 library expansion)
+  // Oscars: Feb 25 – Mar 31 window; Emmys: Sep 10 – Sep 30 window; 1st of other months for late metadata alignment.
   cron.schedule('20 3 * * *', async () => {
     const now = new Date();
     const curYear = now.getFullYear();
     if (curYear < 2027) return;
-    if (!isInOscarWindow(now) && now.getDate() !== 1) return;
-    if (awardsSync.isCeremonyFinalized(curYear) || awardsSync.hasSyncedCeremonyToday(curYear)) return;
-    try {
-      await awardsSync.syncCeremony(curYear);
-    } catch (err) {
-      console.warn('[Cinebox] Scheduled Oscars sync failed:', err instanceof Error ? err.message : err);
+    for (const body of ['oscars', 'emmys'] as const) {
+      if (!isInAwardWindow(body, now) && now.getDate() !== 1) continue;
+      if (awardsSync.isCeremonyFinalized(curYear, body) || awardsSync.hasSyncedCeremonyToday(curYear, body)) continue;
+      try {
+        await awardsSync.syncCeremony(curYear, { body });
+      } catch (err) {
+        console.warn(`[Cinebox] Scheduled ${body} sync failed:`, err instanceof Error ? err.message : err);
+      }
     }
   });
 
@@ -164,7 +187,7 @@ if (configManager.readOnly) {
       cfg.tmdbApiKey &&
       cfg.limits.autoExpandDaily &&
       !tmdb.hasExpandedToday() &&
-      tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems
+      (tmdb.getRealMediaCount() < cfg.limits.maxLibraryItems || tmdb.hasPendingAwardMedia())
     ) {
       tmdb.startExpandLibrary({ limit: cfg.limits.expandBatchSize });
     }
