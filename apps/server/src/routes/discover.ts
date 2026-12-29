@@ -10,6 +10,7 @@ import type {
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
 import { mediaUrlFromPath, safeJsonArray } from '../db/mapper.js';
+import { buildAwardsShowcase } from '../services/awards-showcase.js';
 
 interface LiteMedia {
   id: number;
@@ -520,6 +521,8 @@ export function createDiscoverRoutes(db: CineboxDb): Hono {
       });
     }
 
+    const awardsShowcase = buildAwardsShowcase(db);
+
     const payload: DiscoverPayload = {
       spotlights,
       collections,
@@ -527,6 +530,7 @@ export function createDiscoverRoutes(db: CineboxDb): Hono {
       directors,
       actors,
       eras,
+      awardsShowcase,
       stats: {
         totalItems: allItems.length,
         totalStudios,

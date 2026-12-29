@@ -123,7 +123,7 @@ export function ApertureDial({
               </span>
             </div>
             <span
-              className={`mt-2 ${isLarge ? 'text-xs' : 'text-[11px]'} font-normal uppercase tracking-[0.2em] text-zinc-300/90`}
+              className={`mt-2 text-xs font-normal uppercase tracking-[0.18em] text-zinc-300/90`}
             >
               {lang === 'zh' ? '获奖 · 提名' : 'HONORS'}
             </span>

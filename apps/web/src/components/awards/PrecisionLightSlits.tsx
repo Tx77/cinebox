@@ -74,7 +74,7 @@ export function PrecisionLightSlits({
         );
       })}
       {overflow > 0 && (
-        <span className="ml-1 text-[10px] tabular-nums text-zinc-500">+{overflow}</span>
+        <span className="ml-1.5 text-xs tabular-nums text-zinc-400">+{overflow}</span>
       )}
 
       {interactive &&
@@ -90,14 +90,14 @@ export function PrecisionLightSlits({
             className="pointer-events-none fixed z-[160] -translate-x-1/2 -translate-y-full rounded-lg border border-white/12 bg-[#141720]/96 px-2.5 py-1.5 text-center shadow-[0_12px_32px_rgba(0,0,0,0.8)] backdrop-blur-md"
           >
             <div
-              className={`whitespace-nowrap text-[11px] font-medium ${
+              className={`whitespace-nowrap text-[13px] font-medium ${
                 tip.isWinner ? 'text-[var(--award-accent-bright)]' : 'text-zinc-200'
               }`}
             >
               {tip.label}
             </div>
             {tip.sub && (
-              <div className="mt-0.5 whitespace-nowrap text-[9px] tracking-[0.06em] text-zinc-400">
+              <div className="mt-0.5 whitespace-nowrap text-xs tracking-[0.04em] text-zinc-400">
                 {tip.sub}
               </div>
             )}

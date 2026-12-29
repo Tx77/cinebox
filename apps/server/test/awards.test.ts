@@ -1271,4 +1271,154 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       null
     );
   });
+
+  it('imports 1996-2026 Golden Globes seed idempotently with historical categories, 2023 splits, oscarOverlap & crossAwards', async () => {
+    const ggDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-globes-seed-test-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: ggDir });
+      // Import all 3 archives to verify real cross-award queries
+      importAwardSeed(appCtx.db, 'oscars');
+      importAwardSeed(appCtx.db, 'emmys');
+      const s1 = importAwardSeed(appCtx.db, 'golden_globes');
+      assert.equal(s1.ceremoniesUpserted, 31);
+      assert.ok(s1.awardsInserted >= 3900, `expected >= 3900 golden_globes rows, got ${s1.awardsInserted}`);
+
+      const count1 = (
+        appCtx.db.prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'golden_globes'`).get() as {
+          cnt: number;
+        }
+      ).cnt;
+      const s2 = importAwardSeed(appCtx.db, 'golden_globes');
+      const count2 = (
+        appCtx.db.prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'golden_globes'`).get() as {
+          cnt: number;
+        }
+      ).cnt;
+      assert.equal(s2.awardsInserted, 0);
+      assert.equal(count2, count1);
+
+      // Verify idempotent re-import refreshes category_name_zh on conflict (zero legacy shorthand)
+      appCtx.db
+        .prepare(
+          `UPDATE media_awards SET category_name_zh = '旧简称占位'
+           WHERE award_body = 'golden_globes' AND category_key = 'best_motion_picture_musical_comedy' AND ceremony_year = 2026`
+        )
+        .run();
+      importAwardSeed(appCtx.db, 'golden_globes');
+      const refreshedCat = appCtx.db
+        .prepare(
+          `SELECT DISTINCT category_name_zh FROM media_awards
+           WHERE award_body = 'golden_globes' AND category_key = 'best_motion_picture_musical_comedy' AND ceremony_year = 2026`
+        )
+        .all() as { category_name_zh: string }[];
+      assert.deepEqual(
+        refreshedCat.map((r) => r.category_name_zh),
+        ['音乐/喜剧类最佳影片']
+      );
+      const badNameCnt = (
+        appCtx.db
+          .prepare(`SELECT COUNT(*) AS cnt FROM media_awards WHERE award_body = 'golden_globes' AND category_name_zh LIKE '%音喜%'`)
+          .get() as { cnt: number }
+      ).cnt;
+      assert.equal(badNameCnt, 0);
+
+      // Ceremonies list exposes bestSeries alongside bestPicture
+      const listRes = await appCtx.app.request('/api/awards/ceremonies?body=golden_globes');
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as any;
+      assert.equal(listJson.ceremonies.length, 31);
+      const c2025 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2025);
+      assert.equal(c2025?.ceremonyNumber, 82);
+      assert.equal(c2025?.bestPicture?.tmdbId, 549509);
+      assert.equal(c2025?.bestSeries?.tmdbId, 126308);
+
+      // Historical category assertions (2006 vs 2007 animated, 2023 split supporting, 2024+ box office & stand-up)
+      const d2006 = (await (await appCtx.app.request('/api/awards/ceremonies/2006?body=golden_globes')).json()) as any;
+      assert.equal([...d2006.featureWinners, ...d2006.craftWinners].some((c: any) => c.categoryKey === 'best_animated_feature'), false);
+      assert.equal(d2006.actingDirectingWinners.some((c: any) => c.categoryKey === 'best_tv_standup_comedy'), false);
+
+      const d2007 = (await (await appCtx.app.request('/api/awards/ceremonies/2007?body=golden_globes')).json()) as any;
+      assert.equal(d2007.featureWinners.some((c: any) => c.categoryKey === 'best_animated_feature'), true);
+
+      const d2023 = (await (await appCtx.app.request('/api/awards/ceremonies/2023?body=golden_globes')).json()) as any;
+      const supMale23 = d2023.actingDirectingWinners.filter((c: any) => c.categoryKey === 'best_tv_supporting_actor');
+      const supFemale23 = d2023.actingDirectingWinners.filter((c: any) => c.categoryKey === 'best_tv_supporting_actress');
+      assert.equal(supMale23.length, 2, '2023 80th GG must preserve BOTH TV supporting actor winners');
+      assert.equal(supFemale23.length, 2, '2023 80th GG must preserve BOTH TV supporting actress winners');
+      assert.equal(d2023.featureWinners.some((c: any) => c.categoryKey === 'cinematic_box_office'), false);
+
+      const d2024 = (await (await appCtx.app.request('/api/awards/ceremonies/2024?body=golden_globes')).json()) as any;
+      assert.equal(d2024.featureWinners.some((c: any) => c.categoryKey === 'cinematic_box_office'), true);
+      assert.equal(d2024.actingDirectingWinners.some((c: any) => c.categoryKey === 'best_tv_standup_comedy'), true);
+
+      // 2025 (82nd) exposes globeTrackWinners, dualBiggestWinners, networkBreakdown (no 'Max') & oscarOverlap
+      const d2025 = (await (await appCtx.app.request('/api/awards/ceremonies/2025?body=golden_globes')).json()) as any;
+      assert.ok(d2025.globeTrackWinners?.film_drama);
+      assert.ok(d2025.globeTrackWinners?.film_comedy);
+      assert.ok(d2025.globeTrackWinners?.tv_drama);
+      assert.ok(d2025.globeTrackWinners?.tv_comedy);
+      assert.ok(d2025.globeTrackWinners?.tv_limited);
+      assert.ok(d2025.dualBiggestWinners?.movie);
+      assert.ok(d2025.dualBiggestWinners?.tv);
+      assert.ok(Array.isArray(d2025.networkBreakdown) && d2025.networkBreakdown.length >= 3);
+      assert.ok(d2025.networkBreakdown.every((n: any) => n.network !== 'Max'));
+      assert.ok(d2025.oscarOverlap?.totalOverlapCount >= 3);
+      assert.ok(d2025.oscarOverlap.items.some((i: any) => i.tmdbId === 549509));
+
+      // Cross-award bridge in dossier: movie -> same-year Oscars, TV -> Emmys (year-1, year)
+      const brutalistDos = (await (
+        await appCtx.app.request('/api/awards/films/549509?body=golden_globes&year=2025&mediaType=movie')
+      ).json()) as any;
+      assert.ok(Array.isArray(brutalistDos.crossAwards) && brutalistDos.crossAwards.length === 1);
+      assert.equal(brutalistDos.crossAwards[0].awardBody, 'oscars');
+      assert.equal(brutalistDos.crossAwards[0].ceremonyYear, 2025);
+      assert.ok(brutalistDos.crossAwards[0].winsCount >= 3);
+
+      const shogunDos = (await (
+        await appCtx.app.request('/api/awards/films/126308?body=golden_globes&year=2025&mediaType=tv')
+      ).json()) as any;
+      assert.ok(Array.isArray(shogunDos.crossAwards) && shogunDos.crossAwards.length === 1);
+      assert.equal(shogunDos.crossAwards[0].awardBody, 'emmys');
+      assert.equal(shogunDos.crossAwards[0].ceremonyYear, 2024);
+      assert.ok(shogunDos.crossAwards[0].winsCount >= 1);
+
+      // Chronicle includes mediaType
+      const chron = (await (
+        await appCtx.app.request('/api/awards/chronicle?body=golden_globes&category=best_motion_picture_drama')
+      ).json()) as any;
+      assert.equal(chron.totalCount, 31);
+      assert.ok(chron.items.every((i: any) => i.mediaType === 'movie'));
+
+      // Shared awardsShowcase aggregator wired to both /api/discover and /api/home
+      const discRes = await appCtx.app.request('/api/discover');
+      assert.equal(discRes.status, 200);
+      const discData = (await discRes.json()) as any;
+      assert.ok(Array.isArray(discData.awardsShowcase));
+      assert.deepEqual(
+        discData.awardsShowcase.map((e: any) => e.body),
+        ['oscars', 'golden_globes', 'emmys']
+      );
+      for (const entry of discData.awardsShowcase) {
+        assert.ok(entry.featuredWinners.length >= 1, `${entry.body} must have featuredWinners`);
+        assert.ok(entry.ceremonyRangeLabelZh.includes('届'), `${entry.body} must have valid range label`);
+        assert.equal(entry.headlineZh.includes('音喜'), false);
+        for (const w of entry.featuredWinners) {
+          assert.equal(w.categoryLabelZh.includes('音喜'), false);
+        }
+      }
+
+      const homeRes = await appCtx.app.request('/api/home');
+      assert.equal(homeRes.status, 200);
+      const homeData = (await homeRes.json()) as any;
+      assert.ok(Array.isArray(homeData.awardsShowcase));
+      assert.deepEqual(
+        homeData.awardsShowcase.map((e: any) => e.body),
+        ['oscars', 'golden_globes', 'emmys']
+      );
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(ggDir, { recursive: true, force: true });
+    }
+  });
 });

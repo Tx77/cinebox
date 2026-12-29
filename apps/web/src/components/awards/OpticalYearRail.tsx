@@ -252,6 +252,11 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                           )}
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                          {awardBody === 'golden_globes' && (
+                            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--award-accent-primary)]">
+                              {lang === 'zh' ? '电影 · 剧情片' : 'Film · Drama'}
+                            </span>
+                          )}
                           <span className="truncate text-lg font-semibold text-white">
                             {lang === 'zh'
                               ? previewCeremony.bestPicture?.titleZh ||
@@ -261,7 +266,25 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                                 previewCeremony.bestPicture?.titleZh ||
                                 '—'}
                           </span>
-                          {lang === 'zh' &&
+                          {awardBody === 'golden_globes' && previewCeremony.bestSeries && (
+                            <>
+                              <span className="text-zinc-600">/</span>
+                              <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#9BA7B8]">
+                                {lang === 'zh' ? '剧集 · 剧情类' : 'TV · Drama'}
+                              </span>
+                              <span className="truncate text-lg font-semibold text-zinc-100">
+                                {lang === 'zh'
+                                  ? previewCeremony.bestSeries.titleZh ||
+                                    previewCeremony.bestSeries.titleEn ||
+                                    '—'
+                                  : previewCeremony.bestSeries.titleEn ||
+                                    previewCeremony.bestSeries.titleZh ||
+                                    '—'}
+                              </span>
+                            </>
+                          )}
+                          {awardBody !== 'golden_globes' &&
+                            lang === 'zh' &&
                             previewCeremony.bestPicture?.titleZh &&
                             previewCeremony.bestPicture?.titleEn &&
                             previewCeremony.bestPicture.titleEn !==

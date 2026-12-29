@@ -1,4 +1,4 @@
-import type { AwardBody, AwardCategoryGroup, AwardCuratedTagKey, EmmyTrackKey } from './taxonomy.js';
+import type { AwardBody, AwardCategoryGroup, AwardCuratedTagKey, EmmyTrackKey, GlobeTrackKey } from './taxonomy.js';
 
 export type MediaType = 'movie' | 'tv';
 export type UserStatus = 'watching' | 'watchlist' | 'watched' | 'skipped';
@@ -215,6 +215,7 @@ export interface HomePayload {
   archaeology: HomeArchaeologySection;
   /** @deprecated 保留空对象向后兼容，后端不再执行 14 次无效查询 */
   genreCovers: Record<string, string>;
+  awardsShowcase?: AwardShowcaseEntry[];
   stats: {
     totalItems: number;
     demoItems: number;
@@ -578,6 +579,7 @@ export interface DiscoverPayload {
   directors: DiscoverDirectorCard[];
   actors: DiscoverActorCard[];
   eras: DiscoverEraCard[];
+  awardsShowcase?: AwardShowcaseEntry[];
   stats: {
     totalItems: number;
     totalStudios: number;
@@ -619,6 +621,19 @@ export interface AwardCeremonySummary {
   editorialTagline: string | null;
   highlights: AwardHighlights | null;
   bestPicture: {
+    tmdbId: number | null;
+    mediaId: number | null;
+    titleZh: string | null;
+    titleEn: string | null;
+    posterUrl: string | null;
+    backdropUrl: string | null;
+    blurhash: string | null;
+    dominantColor: string | null;
+    directorName: string | null;
+    network?: string | null;
+    ratings: RatingsBundle | null;
+  } | null;
+  bestSeries?: {
     tmdbId: number | null;
     mediaId: number | null;
     titleZh: string | null;
@@ -697,6 +712,7 @@ export interface AwardHonorCard {
   categoryNameZh: string;
   categoryNameEn: string;
   categoryGroup: AwardCategoryGroup;
+  mediaType?: MediaType;
   tmdbId: number | null;
   mediaId: number | null;
   filmTitleZh: string | null;
@@ -720,6 +736,36 @@ export interface AwardCeremonyDetail {
   craftWinners: AwardHonorCard[];
   bestPictureNominees: AwardFilmQueueItem[];
   trackWinners?: Partial<Record<EmmyTrackKey, AwardFilmQueueItem>>;
+  globeTrackWinners?: Partial<Record<GlobeTrackKey, AwardFilmQueueItem>>;
+  dualBiggestWinners?: {
+    movie: {
+      tmdbId: number | null;
+      titleZh: string | null;
+      titleEn: string | null;
+      wins: number;
+      nominations: number;
+    } | null;
+    tv: {
+      tmdbId: number | null;
+      titleZh: string | null;
+      titleEn: string | null;
+      wins: number;
+      nominations: number;
+    } | null;
+  };
+  oscarOverlap?: {
+    totalOverlapCount: number;
+    items: {
+      tmdbId: number | null;
+      mediaId: number | null;
+      titleZh: string | null;
+      titleEn: string | null;
+      oscarWins: number;
+      oscarNominations: number;
+      globeWins: number;
+      isOscarBestPicture: boolean;
+    }[];
+  };
   networkBreakdown?: { network: string; wins: number; nominations: number }[];
 }
 
@@ -773,6 +819,13 @@ export interface AwardFilmDossier {
     winsCount: number;
     nominationsCount: number;
   }[];
+  crossAwards?: {
+    awardBody: AwardBody;
+    ceremonyYear: number;
+    ceremonyNumber: number;
+    winsCount: number;
+    nominationsCount: number;
+  }[];
 }
 
 export interface AwardChronicleItem {
@@ -781,6 +834,7 @@ export interface AwardChronicleItem {
   categoryKey: string;
   categoryNameZh: string;
   categoryNameEn: string;
+  mediaType?: MediaType;
   tmdbId: number | null;
   mediaId: number | null;
   titleZh: string | null;
@@ -818,6 +872,42 @@ export interface MediaAwardBadge {
   isTopWinner?: boolean;
   mediaType?: MediaType;
   topCategoriesZh: string[];
+}
+
+export interface AwardShowcaseWinner {
+  mediaId: number | null;
+  tmdbId: number | null;
+  mediaType: MediaType;
+  titleZh: string | null;
+  titleOriginal: string;
+  posterUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  categoryKey: string;
+  categoryLabelZh: string;
+  categoryLabelEn: string;
+}
+
+export interface AwardShowcaseEntry {
+  body: AwardBody;
+  ceremonyRangeLabelZh: string;
+  ceremonyRangeLabelEn: string;
+  ceremonyCount: number;
+  minYear: number;
+  maxYear: number;
+  latestCeremonyNumber: number;
+  latestYear: number;
+  totalRecords: number;
+  topWinnerTitleZh: string | null;
+  topWinnerTitleEn: string | null;
+  secondaryTopTitleZh: string | null;
+  secondaryTopTitleEn: string | null;
+  headlineZh: string;
+  headlineEn: string;
+  heroBackdropUrl: string | null;
+  heroBlurhash: string | null;
+  heroDominantColor: string | null;
+  featuredWinners: AwardShowcaseWinner[];
 }
 
 export interface PersonAwardSummary {

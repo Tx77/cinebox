@@ -31,9 +31,9 @@ pnpm start       # 生产单端口启动（0.0.0.0:3456 托管 apps/web/dist）
    - 仅海外源（TMDB / 图片 / Wikidata SPARQL / Wikipedia）走 `fetchExternal()` 代理（访问 Wikimedia 必须附带合规 `User-Agent`），本地服务与国内 AI API 不走代理。
 5. **每日自动扩库优先级**：
    - `TmdbService` 在常规扩库前优先补齐 `media_awards` 中本地缺失的条目，顺序固定为 **奥斯卡 → 金球奖 → 艾美奖**（同奖项内获奖优先、新届优先、提名多优先）；缺失奖项补齐不受 `maxLibraryItems` 上限阻断，补齐后自动转入 12 个常规精选维度（仍受 `maxLibraryItems` 约束）。
-   - `awards-sync.ts` 的艾美奖 Wikipedia 兜底搜索统一通过 `pickBestEmmyTvCandidate()` 过滤首播晚于当届年份的未来重拍剧，并保留可选 `seasonNumber`；`/api/awards/*` 按 `tv_seasons` 与官方资格窗口（`(Y-1)-06-01 ~ Y-05-31`）计算艾美奖 `seasonNumber` / `seasonAirYear`。
+   - `awards-sync.ts` 的艾美奖 Wikipedia 兜底搜索统一通过 `pickBestEmmyTvCandidate()` 过滤首播晚于当届年份的未来重拍剧，并保留可选 `seasonNumber`；`/api/awards/*` 按 `tv_seasons` 与官方资格窗口（`(Y-1)-06-01 ~ Y-05-31`）计算艾美奖 `seasonNumber` / `seasonAirYear`；`awards-seed.ts` 的 `ON CONFLICT DO UPDATE` 会同步更新 `category_name_zh`（修正历史译名时可直接幂等重导）。
 6. **验收与云端部署流程**：
    - 先 `pnpm typecheck && pnpm build && pnpm test`（Windows 外层 PS 5.1 请经 `pwsh -NoProfile` 调用）；
-   - 再以生产单端口模式启动服务，校验 `/api/health`、首页/分类/详情/专题（含 `/discover/awards?body=oscars|emmys`、档案抽屉、6 列无边框历届目录、按奖项浏览）/片单/影人/搜索/控制台抽屉在 PC（`1440×900`）与移动（`390×844`）无报错无破图；涉及弹层/抽屉改动时必测移动端 `vaul` 档案抽屉内打开 `TrailerModal` 后点击 `X` 与背景遮罩均可正常关闭且 0 console error；涉及写保护的新路由须额外验证 `READ_ONLY_MODE=true`；
+   - 再以生产单端口模式启动服务，校验 `/api/health`、首页/分类/详情/专题（含 `/discover/awards?body=oscars|emmys|golden_globes`、档案抽屉、6 列无边框历届目录、按奖项浏览）/片单/影人/搜索/控制台抽屉在 PC（`1440×900`）与移动（`390×844`）无报错无破图；涉及弹层/抽屉改动时必测移动端 `vaul` 档案抽屉内打开 `TrailerModal` 后点击 `X` 与背景遮罩均可正常关闭且 0 console error；涉及写保护的新路由须额外验证 `READ_ONLY_MODE=true`；
    - 云端只读展示部署统一使用 `node scripts/sync-to-server.mjs --with-app`（打包 `dist`、一致性快照 `VACUUM INTO`、脱敏 `config.json`、原子切换并以 `READ_ONLY_MODE=true` 重启 PM2 `cinebox`）；
    - 验证完务必关闭临时后台测试进程。

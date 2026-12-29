@@ -60,11 +60,13 @@
 - [x] 每日自动扩库优先级升级：`oscars → golden_globes → emmys → 12 常规维度`（缺失奖项优先补齐且不受 `maxLibraryItems` 阻断，常规维度仍受上限约束）
 - [x] 典藏页性能、季号精度与交互精修（2026-12-29）：新增 `GET /api/awards/dossier` 片名兜底接口（修复 `tmdb_id IS NULL` 条目打不开档案）；补回 Tailwind v4 `button` 手型光标；`CinemaImage` 有界缓存/`20×15` BlurHash/加载后卸载模糊 `<canvas>`；全奖项卡片去边框改克制双层阴影与实色封底防白条；全站互斥切换统一 `layoutId` + `TAB_SPRING`；移动端 `vaul` 底部抽屉去单边 `border-t`、`z-[90]/z-[91]` 与 Hero `maskImage` 防 1px 亮缝；修复移动端抽屉内打开 `TrailerModal` 无法关闭（Portal `z-[130]` + `pointer-events-auto` + `vaul` 静态 `modal` 事件守卫，Toast `z-[140]`）；艾美工作台统一固定三赛道（`01 剧情 / 02 喜剧 / 03 限定剧`，工艺赢家全部在下方全展开）；基于 `tv_seasons` 与官方资格窗口精准匹配参评季号与播映年（`第 N 季 · YYYY`），同步脚本新增 `pickBestEmmyTvCandidate()` 防未来重拍剧 TMDB 错配；无损性能优化保留全部原动画（`<LayoutGroup id="pc-nav">` 隔离、悬停预载分包与查询、`staleTime: 5m / gcTime: 30m`、列表去实时 `backdrop-blur`、`InfiniteData` 缓存预填、`DiscoverPage` 微缩海报轻 `<img>` + `content-visibility: auto`、`TrailerLounge` 视口预载），`pnpm test` 37/37 通过
 
-## Phase 5.10：金球奖（Golden Globe Awards）典藏专题（前期规划中）
-> 前期设计规划见 [golden-globes-feature-spec.md](design-specs/golden-globes/golden-globes-feature-spec.md)
+## Phase 5.10：金球奖（Golden Globe Awards）典藏专题（已完成并上线，2026-12-29）
+> 详细定稿规范见 [golden-globes-feature-spec.md](design-specs/golden-globes/golden-globes-feature-spec.md)
 - [x] 底层玫瑰古铜色板、`GlobeMeridianIcon`、SQLite `CHECK`、电影/剧集混合 `tmdb_id` 隔离与 1 月追新窗口预留
-- [ ] 准备 `refs/01~04.jpg` 视觉参考图、`GOLDEN_GLOBE_CATEGORIES` 与离线静态种子
-- [ ] 解锁顶栏 `金球奖` 第三强胶囊、双介质筛选与 1 月自动追新
+- [x] 视觉参考图（`refs/01~04.jpg` + Gemini 定稿）、`GLOBE_TRACKS` / 27 类目 `GOLDEN_GLOBE_CATEGORIES` 与离线校验种子 `golden-globes-seed-1996-2026.json`（第 53–83 届，4,001 条记录，100% TMDB ID 对齐、按历史设立年份收录、`2023` 双剧集配角与 `1999` 并列赢家保留、`音乐 / 喜剧` 译名规范化、`awards-seed.ts` `ON CONFLICT` 同步刷新 `category_name_zh`）
+- [x] 解锁顶栏 `金球奖 Golden Globes`、`DiscoverPage` 三列并排入口、双介质筛选、1 月追新（Wikidata `P4947`/`P4983` + Wikipedia/OpenAI 兜底）、垂直双半球主舞台（`GlobeDualHero`）、12 列全出血展台 + 无边框 `16:9` 缩略图目录（`GlobeGalaWorkbench`）、通栏 5 阶玫瑰古铜出品/平台光条 + 按需单行同年奥斯卡重合胶囊、荣誉殿堂独立局部切换与统一 `5 列` `3:4` 肖像廊 / 剧集 3 项大奖 `16:9` 宽卡、历届目录双头奖预览与抽屉跨奖直达胶囊
+- [x] 固化全站奖项专题字体与字号红线（`Outfit` + `Noto Sans SC`、`>= 13px` 正文/关键数据），并将三大奖项 H5 首屏统一升级为 `min-h-[calc(100dvh-104px)]` 满高无字剧照全出血铺底 + 无框极简底线轨道切换条
+- [x] 三大奖项入口重构与全站视觉精修（2026-12-29）：新增共享 `buildAwardsShowcase()` 聚合接入 `/api/discover` 与 `/api/home`，上线 `/discover` 三联巨幕典藏廊（`DiscoverAwardsTriptych`）与首页颁奖季典藏预览（`HomeAwardsShowcase`，按月份自动默认当季奖项）；艾美奖 `99deg` 斜切与金球奖双半球升级轻盈 `blur(8px)` `opacity: 0.52` 羽化模糊接缝；修复金球奖右侧获奖列表标题可读性、首项截断 Bug（`relative` + `getBoundingClientRect()`）并补回艾美奖同款 `layoutId` hover 滑块；新增 `useDelayedSpotlight(500, 80)` 统一三专题 `0.5s` 延时联动；全站落地 `.cinema-scrim-mask` / `.cinema-scrim-mask-tall`、`.cinema-card-motion` GPU 裁剪隔离与无框/去 `ring-1` 防锯齿加固，根治亮底图圆角底部漏光白线（详见 [awards-entry-design-proposal.md](design-specs/awards-entry/awards-entry-design-proposal.md)）
 
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)

@@ -101,6 +101,18 @@ if (configManager.readOnly) {
     }
   }
 
+  // Idempotent 1996-2026 Golden Globes static baseline seed on first writable boot
+  if (!hasAwardBodySeeded(db, 'golden_globes')) {
+    try {
+      const seedSummary = importAwardSeed(db, 'golden_globes');
+      console.log(
+        `[Cinebox] Golden Globes baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
+      );
+    } catch (err) {
+      console.warn('[Cinebox] Golden Globes baseline seed skipped:', err instanceof Error ? err.message : err);
+    }
+  }
+
   // Start persistent single-concurrency background job queue (AI refine + snowball recommendations + ratings + awards)
   jobWorker.start(2000);
 
@@ -117,7 +129,7 @@ if (configManager.readOnly) {
         const curYear = now.getFullYear();
         let attempted = false;
         let allDone = true;
-        for (const body of ['oscars', 'emmys'] as const) {
+        for (const body of ['oscars', 'emmys', 'golden_globes'] as const) {
           const shouldCheck =
             curYear >= 2027 &&
             (isInAwardWindow(body, now) || now.getDate() === 1) &&
@@ -159,13 +171,13 @@ if (configManager.readOnly) {
     timer.unref();
   }
 
-  // Oscars & Emmys annual auto-catchup at 03:20 (staggered before 04:00 library expansion)
-  // Oscars: Feb 25 – Mar 31 window; Emmys: Sep 10 – Sep 30 window; 1st of other months for late metadata alignment.
+  // Oscars, Emmys & Golden Globes annual auto-catchup at 03:20 (staggered before 04:00 library expansion)
+  // Golden Globes: Jan 1–20; Oscars: Feb 25–Mar 31; Emmys: Sep 10–30; 1st of other months for late metadata alignment.
   cron.schedule('20 3 * * *', async () => {
     const now = new Date();
     const curYear = now.getFullYear();
     if (curYear < 2027) return;
-    for (const body of ['oscars', 'emmys'] as const) {
+    for (const body of ['oscars', 'emmys', 'golden_globes'] as const) {
       if (!isInAwardWindow(body, now) && now.getDate() !== 1) continue;
       if (awardsSync.isCeremonyFinalized(curYear, body) || awardsSync.hasSyncedCeremonyToday(curYear, body)) continue;
       try {

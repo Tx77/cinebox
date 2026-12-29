@@ -266,15 +266,17 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
               openTrailer(active.media, active.youtubeKey, active.videoTitle, active.videoType);
             }
           }}
-          className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-2xl bg-[#13151B] focus:outline-none"
+          className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-2xl bg-[#0B0C10] isolate [transform:translateZ(0)] focus:outline-none"
         >
           {activeImg && (
-            <img
-              src={activeImg}
-              alt={activeTitles.primary}
-              decoding="async"
-              className="cinema-img-motion absolute inset-0 h-full w-full object-cover group-hover:scale-[1.03]"
-            />
+            <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
+              <img
+                src={activeImg}
+                alt={activeTitles.primary}
+                decoding="async"
+                className="cinema-img-motion absolute inset-0 h-full w-full object-cover group-hover:scale-[1.03]"
+              />
+            </div>
           )}
 
           {transition && (
@@ -291,7 +293,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
             />
           )}
 
-          <div className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/25 to-[#0B0C10]/20" />
+          <div className="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/25 to-[#0B0C10]/20" />
 
           {/* Top-left real metadata badges (solid dark surface, no backdrop-filter) */}
           <div className="absolute left-3.5 top-3.5 z-[3] flex items-center gap-1.5">

@@ -40,22 +40,24 @@ export function MediaCardLandscape({
 
   return (
     <div
-      className={`cinema-card-motion group relative overflow-hidden rounded-xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.028] hover:shadow-[0_22px_48px_rgba(0,0,0,0.72)] ${className}`}
+      className={`cinema-card-motion group relative overflow-hidden rounded-xl bg-[#0B0C10] hover:z-10 hover:-translate-y-1 hover:shadow-[0_22px_48px_rgba(0,0,0,0.72)] ${className}`}
       onMouseEnter={prefetch}
     >
       <Link to={`/media/${item.id}`} className="block">
-        <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+        <div className="relative aspect-video w-full overflow-hidden bg-[#0B0C10]">
           {imgUrl && (
-            <CinemaImage
-              src={imgUrl}
-              alt={primary}
-              blurhash={item.blurhash}
-              dominantColor={item.dominantColor}
-              className="h-full w-full"
-              imgClassName="object-cover group-hover:scale-[1.05]"
-            />
+            <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
+              <CinemaImage
+                src={imgUrl}
+                alt={primary}
+                blurhash={item.blurhash}
+                dominantColor={item.dominantColor}
+                className="h-full w-full"
+                imgClassName="cinema-img-motion object-cover group-hover:scale-[1.05]"
+              />
+            </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/20 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/20 to-transparent" />
 
           {item.providers[0] && (
             <ProviderBadge
@@ -66,13 +68,13 @@ export function MediaCardLandscape({
           )}
 
           {showEpisodeBadge && item.episodeStatus ? (
-            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-[#0B0C10]/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100">
+            <span className="absolute right-2.5 top-2.5 rounded-full bg-[#0B0C10]/86 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100">
               {item.userState?.progressText
                 ? `${item.userState.progressText} · ${item.episodeStatus}`
                 : item.episodeStatus}
             </span>
           ) : upcoming && item.releaseDate ? (
-            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-[#0B0C10]/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums transition-opacity duration-200 group-hover:opacity-0">
+            <span className="absolute right-2.5 top-2.5 rounded-full bg-[#0B0C10]/86 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums transition-opacity duration-200 group-hover:opacity-0">
               {lang === 'zh' ? `待映 · ${item.releaseDate}` : `Upcoming · ${item.releaseDate}`}
             </span>
           ) : null}
@@ -123,7 +125,7 @@ export function MediaCardLandscape({
                 )}
               </div>
               {score && (
-                <span className="rounded-md border border-white/15 bg-black/55 px-2 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums">
+                <span className="rounded-md bg-[#0B0C10]/86 px-2 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums">
                   {score.label} {score.value}
                 </span>
               )}

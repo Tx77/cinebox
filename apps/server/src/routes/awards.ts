@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   AWARD_BODIES,
+  GOLDEN_GLOBE_CATEGORY_MAP,
   getAwardBodyMeta,
   getAwardCategoryMap,
   getDefaultMediaTypeForAward,
@@ -20,6 +21,7 @@ import {
   type AwardPersonArc,
   type AwardPersonArcNode,
   type EmmyTrackKey,
+  type GlobeTrackKey,
   type MediaAwardBadge,
   type MediaVideo,
   type PersonAwardSummary,
@@ -491,6 +493,7 @@ function toHonorCard(r: JoinedAwardRow): AwardHonorCard {
     categoryNameZh: r.category_name_zh,
     categoryNameEn: getCategoryNameEn(r.award_body, r.category_key),
     categoryGroup: r.category_group,
+    mediaType: r.media_type,
     tmdbId: r.tmdb_id,
     mediaId: r.media_id,
     filmTitleZh: r.m_title_zh || r.film_title_zh,
@@ -659,7 +662,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       .prepare(
         `SELECT ma.ceremony_year,
                 COUNT(*) AS total_noms,
-                COUNT(DISTINCT CASE WHEN ma.is_winner = 1 THEN COALESCE('t:' || ma.tmdb_id, 'i:' || ma.imdb_id, 'n:' || ma.film_title_en) END) AS won_films,
+                COUNT(DISTINCT CASE WHEN ma.is_winner = 1 THEN COALESCE('t:' || ma.media_type || ':' || ma.tmdb_id, 'i:' || ma.imdb_id, 'n:' || ma.film_title_en) END) AS won_films,
                 COUNT(DISTINCT m.id) AS in_lib
          FROM media_awards ma
          LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
@@ -706,14 +709,29 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       }
     }
 
+    // Golden Globes dual headline preview: also load best_tv_drama winner per year
+    const bsMap = new Map<number, JoinedAwardRow>();
+    if (body === 'golden_globes') {
+      const bsRows = db
+        .prepare(
+          `${AWARD_JOIN_SQL}
+           WHERE ma.award_body = 'golden_globes' AND ma.category_key = 'best_tv_drama' AND ma.is_winner = 1`
+        )
+        .all() as unknown as JoinedAwardRow[];
+      for (const r of bsRows) {
+        if (!bsMap.has(r.ceremony_year)) bsMap.set(r.ceremony_year, r);
+      }
+    }
+
     const dirMap = loadDirectorMap(
       db,
-      [...bpMap.values()].map((r) => r.media_id).filter((id): id is number => id !== null)
+      [...bpMap.values(), ...bsMap.values()].map((r) => r.media_id).filter((id): id is number => id !== null)
     );
 
     const items: AwardCeremonySummary[] = ceremonies.map((cer) => {
       const st = statMap.get(cer.ceremony_year);
       const bp = bpMap.get(cer.ceremony_year);
+      const bs = bsMap.get(cer.ceremony_year);
       return {
         awardBody: cer.award_body,
         ceremonyNumber: cer.ceremony_number,
@@ -737,6 +755,25 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
               ratings: buildRatings(bp),
             }
           : null,
+        ...(body === 'golden_globes'
+          ? {
+              bestSeries: bs
+                ? {
+                    tmdbId: bs.tmdb_id,
+                    mediaId: bs.media_id,
+                    titleZh: bs.m_title_zh || bs.film_title_zh,
+                    titleEn: bs.m_title_original || bs.film_title_en,
+                    posterUrl: mediaUrlFromPath(bs.poster_path),
+                    backdropUrl: mediaUrlFromPath(bs.backdrop_path),
+                    blurhash: bs.blurhash,
+                    dominantColor: bs.dominant_color,
+                    directorName: bs.media_id ? dirMap.get(bs.media_id) ?? null : null,
+                    network: bs.network ?? null,
+                    ratings: buildRatings(bs),
+                  }
+                : null,
+            }
+          : {}),
         wonFilmsCount: Number(st?.won_films ?? 0),
         totalNominations: Number(st?.total_noms ?? 0),
         inLibraryCount: Number(st?.in_lib ?? 0),
@@ -796,13 +833,18 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     );
 
     const actingDirectingWinners: AwardHonorCard[] = [];
-    const seenPortraitCat = new Set<string>();
+    const seenPortraitKey = new Set<string>();
     const actingWinRows = rows
       .filter((r) => r.is_winner === 1 && r.category_group === 'acting_directing')
       .sort((a, b) => getCategoryOrder(body, a.category_key) - getCategoryOrder(body, b.category_key));
     for (const r of actingWinRows) {
-      if (!seenPortraitCat.has(r.category_key)) {
-        seenPortraitCat.add(r.category_key);
+      // For Golden Globes, preserve ALL distinct winning people in split/tie categories (e.g. 2023 80th TV Supporting & 1999 ties)
+      const dedupePortraitKey =
+        body === 'golden_globes'
+          ? `${r.category_key}|${r.person_tmdb_id ?? normalizeAwardText(r.recipient_name)}|${filmGroupKey(r)}`
+          : r.category_key;
+      if (!seenPortraitKey.has(dedupePortraitKey)) {
+        seenPortraitKey.add(dedupePortraitKey);
         actingDirectingWinners.push(toHonorCard(r));
       }
     }
@@ -875,6 +917,160 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       }
     }
 
+    // Golden Globes-specific: 5-track winners, dual movie/TV biggest winners, unified studio/network light-bar & same-year Oscar overlap
+    let globeTrackWinners: Partial<Record<GlobeTrackKey, AwardFilmQueueItem>> | undefined;
+    let dualBiggestWinners: AwardCeremonyDetail['dualBiggestWinners'] | undefined;
+    let oscarOverlap: AwardCeremonyDetail['oscarOverlap'] | undefined;
+    if (body === 'golden_globes') {
+      const gtw: Partial<Record<GlobeTrackKey, AwardFilmQueueItem>> = {};
+      const globeCatMap: [GlobeTrackKey, string][] = [
+        ['film_drama', 'best_motion_picture_drama'],
+        ['film_comedy', 'best_motion_picture_musical_comedy'],
+        ['tv_drama', 'best_tv_drama'],
+        ['tv_comedy', 'best_tv_comedy'],
+        ['tv_limited', 'best_tv_limited'],
+      ];
+      for (const [tr, catKey] of globeCatMap) {
+        const directWinner = rows.find((r) => r.category_key === catKey && r.is_winner === 1);
+        if (directWinner) {
+          const fk = filmGroupKey(directWinner);
+          const hit = allFilms.find((f) => {
+            const key = f.tmdbId
+              ? `t:${f.mediaType}:${f.tmdbId}`
+              : f.imdbId
+                ? `i:${f.imdbId.toLowerCase()}`
+                : `n:${normalizeAwardText(f.titleOriginal)}`;
+            return key === fk;
+          });
+          if (hit) gtw[tr] = hit;
+        }
+        if (!gtw[tr]) {
+          const fallback = winningFilms.find((f) => f.track === tr);
+          if (fallback) gtw[tr] = fallback;
+        }
+      }
+      if (Object.keys(gtw).length > 0) globeTrackWinners = gtw;
+
+      // Dual movie & TV biggest winners classified by category's canonical medium (so TV films in best_tv_limited count under TV)
+      const isMovieCategory = (catKey: string, fallbackMediaType: 'movie' | 'tv') =>
+        (GOLDEN_GLOBE_CATEGORY_MAP.get(catKey)?.mediaType ?? fallbackMediaType) === 'movie';
+      const pickTopByMedium = (target: 'movie' | 'tv') => {
+        const agg = new Map<string, { tmdbId: number | null; titleZh: string | null; titleEn: string | null; wins: number; nominations: number }>();
+        for (const r of rows) {
+          const med = isMovieCategory(r.category_key, r.media_type) ? 'movie' : 'tv';
+          if (med !== target) continue;
+          const fk = filmGroupKey(r);
+          const e = agg.get(fk) ?? {
+            tmdbId: r.tmdb_id,
+            titleZh: r.m_title_zh || r.film_title_zh,
+            titleEn: r.m_title_original || r.film_title_en,
+            wins: 0,
+            nominations: 0,
+          };
+          e.nominations += 1;
+          if (r.is_winner === 1) e.wins += 1;
+          if (!e.titleZh && (r.m_title_zh || r.film_title_zh)) e.titleZh = r.m_title_zh || r.film_title_zh;
+          agg.set(fk, e);
+        }
+        const sorted = [...agg.values()].sort((a, b) => b.wins - a.wins || b.nominations - a.nominations);
+        return sorted[0] && sorted[0].wins > 0 ? sorted[0] : null;
+      };
+      dualBiggestWinners = {
+        movie: pickTopByMedium('movie'),
+        tv: pickTopByMedium('tv'),
+      };
+
+      // Unified studio/network winning distribution (prefer normalized ma.network; fallback to first local studio)
+      const netMap = new Map<string, { wins: number; nominations: number }>();
+      for (const r of rows) {
+        const rawNet = r.network?.trim() || safeJsonArray(r.studios_json)[0]?.trim() || null;
+        if (!rawNet) continue;
+        const label = rawNet === 'Max' ? 'HBO Max' : rawNet;
+        const e = netMap.get(label) ?? { wins: 0, nominations: 0 };
+        e.nominations += 1;
+        if (r.is_winner === 1) e.wins += 1;
+        netMap.set(label, e);
+      }
+      if (netMap.size > 0) {
+        networkBreakdown = [...netMap.entries()]
+          .map(([network, stats]) => ({ network, wins: stats.wins, nominations: stats.nominations }))
+          .sort((a, b) => b.wins - a.wins || b.nominations - a.nominations || a.network.localeCompare(b.network));
+      }
+
+      // Same-year Oscars Bellwether overlap (exact ceremony_year match, media_type = 'movie')
+      const oscarRows = db
+        .prepare(
+          `SELECT ma.tmdb_id, ma.film_title_zh, ma.film_title_en, ma.category_key, ma.is_winner,
+                  m.id AS media_id, m.title_zh AS m_title_zh, m.title_original AS m_title_en
+           FROM media_awards ma
+           LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = 'movie'
+           WHERE ma.award_body = 'oscars' AND ma.ceremony_year = ? AND ma.media_type = 'movie'`
+        )
+        .all(year) as {
+        tmdb_id: number | null;
+        film_title_zh: string | null;
+        film_title_en: string | null;
+        category_key: string;
+        is_winner: number;
+        media_id: number | null;
+        m_title_zh: string | null;
+        m_title_en: string | null;
+      }[];
+      if (oscarRows.length > 0) {
+        const globeMovieWinsByTmdb = new Map<number, number>();
+        const globeMovieWinsByTitle = new Map<string, number>();
+        for (const r of rows) {
+          if (r.is_winner !== 1) continue;
+          if (!isMovieCategory(r.category_key, r.media_type)) continue;
+          if (r.tmdb_id) globeMovieWinsByTmdb.set(r.tmdb_id, (globeMovieWinsByTmdb.get(r.tmdb_id) ?? 0) + 1);
+          const tk = normalizeAwardText(r.m_title_original || r.film_title_en);
+          if (tk) globeMovieWinsByTitle.set(tk, (globeMovieWinsByTitle.get(tk) ?? 0) + 1);
+        }
+        const oscarAgg = new Map<string, {
+          tmdbId: number | null;
+          mediaId: number | null;
+          titleZh: string | null;
+          titleEn: string | null;
+          oscarWins: number;
+          oscarNominations: number;
+          globeWins: number;
+          isOscarBestPicture: boolean;
+        }>();
+        for (const orw of oscarRows) {
+          const titleKey = normalizeAwardText(orw.m_title_en || orw.film_title_en);
+          const globeWins =
+            (orw.tmdb_id ? globeMovieWinsByTmdb.get(orw.tmdb_id) : undefined) ??
+            (titleKey ? globeMovieWinsByTitle.get(titleKey) : undefined) ??
+            0;
+          if (globeWins <= 0) continue;
+          const k = orw.tmdb_id ? `t:${orw.tmdb_id}` : `n:${titleKey}`;
+          const e = oscarAgg.get(k) ?? {
+            tmdbId: orw.tmdb_id,
+            mediaId: orw.media_id,
+            titleZh: orw.m_title_zh || orw.film_title_zh,
+            titleEn: orw.m_title_en || orw.film_title_en,
+            oscarWins: 0,
+            oscarNominations: 0,
+            globeWins,
+            isOscarBestPicture: false,
+          };
+          e.oscarNominations += 1;
+          if (orw.is_winner === 1) {
+            e.oscarWins += 1;
+            if (orw.category_key === 'best_picture') e.isOscarBestPicture = true;
+          }
+          oscarAgg.set(k, e);
+        }
+        const overlapItems = [...oscarAgg.values()]
+          .filter((x) => x.oscarWins > 0)
+          .sort((a, b) => Number(b.isOscarBestPicture) - Number(a.isOscarBestPicture) || b.oscarWins - a.oscarWins || b.globeWins - a.globeWins);
+        oscarOverlap = {
+          totalOverlapCount: overlapItems.length,
+          items: overlapItems,
+        };
+      }
+    }
+
     const summary: AwardCeremonySummary = {
       awardBody: cer.award_body,
       ceremonyNumber: cer.ceremony_number,
@@ -911,6 +1107,9 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       craftWinners,
       bestPictureNominees,
       ...(trackWinners ? { trackWinners } : {}),
+      ...(globeTrackWinners ? { globeTrackWinners } : {}),
+      ...(dualBiggestWinners ? { dualBiggestWinners } : {}),
+      ...(oscarOverlap ? { oscarOverlap } : {}),
       ...(networkBreakdown ? { networkBreakdown } : {}),
     };
     return c.json(payload);
@@ -1102,6 +1301,56 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       }));
     }
 
+    // Cross-award bridge links:
+    // Golden Globes movie -> same-year Oscars (ceremony_year = activeYear)
+    // Golden Globes TV/limited -> relaxed Emmys window (ceremony_year IN (activeYear - 1, activeYear))
+    const crossAwards: NonNullable<AwardFilmDossier['crossAwards']> = [];
+    if (body === 'golden_globes') {
+      const isTvAward = yearRows.some(
+        (r) => (GOLDEN_GLOBE_CATEGORY_MAP.get(r.category_key)?.mediaType ?? r.media_type) === 'tv'
+      );
+      const targetBody: AwardBody = isTvAward ? 'emmys' : 'oscars';
+      const candidateYears = isTvAward ? [activeYear - 1, activeYear] : [activeYear];
+      const yrPh = candidateYears.map(() => '?').join(',');
+      const matchRows = (
+        film.tmdbId
+          ? db
+              .prepare(
+                `SELECT ceremony_year, ceremony_number, is_winner
+                 FROM media_awards
+                 WHERE award_body = ? AND ceremony_year IN (${yrPh}) AND tmdb_id = ? AND media_type = ?`
+              )
+              .all(targetBody, ...candidateYears, film.tmdbId, film.mediaType)
+          : db
+              .prepare(
+                `SELECT ceremony_year, ceremony_number, is_winner
+                 FROM media_awards
+                 WHERE award_body = ? AND ceremony_year IN (${yrPh})
+                   AND LOWER(film_title_en) = LOWER(?)`
+              )
+              .all(targetBody, ...candidateYears, film.titleOriginal)
+      ) as { ceremony_year: number; ceremony_number: number; is_winner: number }[];
+      if (matchRows.length > 0) {
+        const byYear = new Map<number, { ceremonyNumber: number; wins: number; noms: number }>();
+        for (const mr of matchRows) {
+          const e = byYear.get(mr.ceremony_year) ?? { ceremonyNumber: mr.ceremony_number, wins: 0, noms: 0 };
+          e.noms += 1;
+          if (mr.is_winner === 1) e.wins += 1;
+          byYear.set(mr.ceremony_year, e);
+        }
+        const best = [...byYear.entries()].sort((a, b) => b[1].wins - a[1].wins || b[0] - a[0])[0];
+        if (best) {
+          crossAwards.push({
+            awardBody: targetBody,
+            ceremonyYear: best[0],
+            ceremonyNumber: best[1].ceremonyNumber,
+            winsCount: best[1].wins,
+            nominationsCount: best[1].noms,
+          });
+        }
+      }
+    }
+
     return {
       awardBody: body,
       ceremonyYear: activeYear,
@@ -1127,6 +1376,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         })),
       cumulativeTotals,
       seriesArc,
+      ...(crossAwards.length > 0 ? { crossAwards } : {}),
     };
   }
 
@@ -1353,6 +1603,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           categoryKey: bp.category_key,
           categoryNameZh: bp.category_name_zh,
           categoryNameEn: getCategoryNameEn(body, bp.category_key),
+          mediaType: bp.media_type,
           tmdbId: bp.tmdb_id,
           mediaId: bp.media_id,
           titleZh: bp.m_title_zh || bp.film_title_zh,
@@ -1388,6 +1639,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           categoryKey: rep.category_key,
           categoryNameZh: rep.category_name_zh,
           categoryNameEn: getCategoryNameEn(body, rep.category_key),
+          mediaType: rep.media_type,
           tmdbId: rep.tmdb_id,
           mediaId: rep.media_id,
           titleZh: rep.m_title_zh || rep.film_title_zh,
@@ -1426,6 +1678,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
           categoryKey: rep.category_key,
           categoryNameZh: rep.category_name_zh,
           categoryNameEn: getCategoryNameEn(body, rep.category_key),
+          mediaType: rep.media_type,
           tmdbId: rep.tmdb_id,
           mediaId: rep.media_id,
           titleZh: rep.m_title_zh || rep.film_title_zh,

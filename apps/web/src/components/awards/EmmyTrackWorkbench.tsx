@@ -10,6 +10,7 @@ import {
   type EmmyTrackKey,
 } from '@cinebox/shared';
 import { resolveMediaUrl } from '../../lib/api';
+import { useDelayedSpotlight } from '../../hooks/useDelayedSpotlight';
 import { CINEMA_EASE, TAB_SPRING } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 import { ApertureDial } from './ApertureDial';
@@ -89,36 +90,19 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
   const slideRemainingRef = useRef<number>(AUTO_SLIDE_MS);
   const slideStartedAtRef = useRef<number>(Date.now());
   const prevProgressKeyRef = useRef<string>('');
-  const hoverLeaveTimer = useRef<number | null>(null);
 
   const isDesktopLg = useIsDesktopLg();
-  const [spotlightTmdbId, setSpotlightTmdbId] = useState<number | null>(null);
+  const {
+    spotlight: spotlightTmdbId,
+    onHover: handleHoverFilm,
+    clearSpotlight,
+  } = useDelayedSpotlight<number>(500, 80);
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
   const [networkFilter, setNetworkFilter] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [inView, setInView] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
-
-  const handleHoverFilm = useCallback((tmdbId: number | null) => {
-    if (hoverLeaveTimer.current) {
-      window.clearTimeout(hoverLeaveTimer.current);
-      hoverLeaveTimer.current = null;
-    }
-    if (tmdbId === null) {
-      hoverLeaveTimer.current = window.setTimeout(() => {
-        setSpotlightTmdbId(null);
-      }, 60);
-    } else {
-      setSpotlightTmdbId(tmdbId);
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (hoverLeaveTimer.current) window.clearTimeout(hoverLeaveTimer.current);
-    };
-  }, []);
 
   // Respect prefers-reduced-motion
   useEffect(() => {
@@ -150,15 +134,17 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
     setNetworkFilter(null);
     setSelectedKey(null);
     setHoveredRowKey(null);
+    clearSpotlight();
     slideRemainingRef.current = AUTO_SLIDE_MS;
-  }, [year]);
+  }, [year, clearSpotlight]);
 
   // Reset selection & timer on track switch
   useEffect(() => {
     setSelectedKey(null);
     setHoveredRowKey(null);
+    clearSpotlight();
     slideRemainingRef.current = AUTO_SLIDE_MS;
-  }, [activeTrack]);
+  }, [activeTrack, clearSpotlight]);
 
   const networks = detail.networkBreakdown ?? [];
   const topNetworks = networks.slice(0, 5);
@@ -488,51 +474,53 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
         {featuredFilm ? (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
             {/* Left 8 cols: Featured Series Stage */}
-            <div className="relative isolate flex flex-col justify-end overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0D0F14] lg:col-span-8 lg:min-h-[500px]">
+            <div className="relative isolate flex flex-col justify-end overflow-hidden rounded-3xl bg-[#0D0F14] shadow-[0_20px_52px_-12px_rgba(0,0,0,0.82)] [transform:translateZ(0)] lg:col-span-8 lg:min-h-[500px]">
               {/* Quiet top-right counter */}
               <div className="pointer-events-none absolute right-6 top-5 z-20 text-xs font-light tracking-[0.2em] tabular-nums text-zinc-200/85 md:text-sm">
                 {idxText}
               </div>
 
               {/* Backdrop with optical film dissolve + Ken Burns */}
-              <div className="relative aspect-video w-full overflow-hidden lg:absolute lg:inset-0 lg:aspect-auto lg:h-full">
-                <AnimatePresence mode="sync" initial={false}>
-                  <motion.div
-                    key={`wb-bg-${progressKey}`}
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.055 }}
-                    animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1.01 }}
-                    exit={{ opacity: 0 }}
-                    transition={
-                      reducedMotion
-                        ? { duration: 0.2 }
-                        : {
-                            opacity: { duration: 0.78, ease: CINEMA_EASE },
-                            scale: { duration: 7.5, ease: 'linear' },
-                          }
-                    }
-                    className="absolute inset-0"
-                  >
-                    {featuredFilm.backdropUrl || featuredFilm.posterUrl ? (
-                      <CinemaImage
-                        src={resolveMediaUrl(featuredFilm.backdropUrl || featuredFilm.posterUrl, 1280)}
-                        alt={featuredTitle}
-                        blurhash={featuredFilm.blurhash}
-                        dominantColor={featuredFilm.dominantColor}
-                        priority
-                        className="h-full w-full"
-                        imgClassName="object-cover object-center"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0D0F14]">
-                        <AwardBodyIcon
-                          body="emmys"
-                          size={92}
-                          className="text-[var(--award-accent-muted)]/18"
+              <div className="relative aspect-video w-full isolate overflow-hidden bg-[#0D0F14] lg:absolute lg:inset-0 lg:aspect-auto lg:h-full">
+                <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden">
+                  <AnimatePresence mode="sync" initial={false}>
+                    <motion.div
+                      key={`wb-bg-${progressKey}`}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.055 }}
+                      animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1.01 }}
+                      exit={{ opacity: 0 }}
+                      transition={
+                        reducedMotion
+                          ? { duration: 0.2 }
+                          : {
+                              opacity: { duration: 0.78, ease: CINEMA_EASE },
+                              scale: { duration: 7.5, ease: 'linear' },
+                            }
+                      }
+                      className="absolute inset-0"
+                    >
+                      {featuredFilm.backdropUrl || featuredFilm.posterUrl ? (
+                        <CinemaImage
+                          src={resolveMediaUrl(featuredFilm.backdropUrl || featuredFilm.posterUrl, 1280)}
+                          alt={featuredTitle}
+                          blurhash={featuredFilm.blurhash}
+                          dominantColor={featuredFilm.dominantColor}
+                          priority
+                          className="h-full w-full"
+                          imgClassName="object-cover object-center"
                         />
-                      </div>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0D0F14]">
+                          <AwardBodyIcon
+                            body="emmys"
+                            size={92}
+                            className="text-[var(--award-accent-muted)]/18"
+                          />
+                        </div>
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
 
                 <div
                   aria-hidden="true"
@@ -843,7 +831,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                     }`}
                   >
                     {card.personProfileUrl ? (
-                      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                      <div className="cinema-scrim-mask-tall pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
                         <CinemaImage
                           src={resolveMediaUrl(card.personProfileUrl)}
                           alt={card.recipientName || card.categoryNameZh}
@@ -934,7 +922,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                   }`}
                 >
                   {card.filmBackdropUrl ? (
-                    <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                    <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
                       <CinemaImage
                         src={resolveMediaUrl(card.filmBackdropUrl, 680)}
                         alt={filmTitle || ''}
@@ -964,7 +952,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                     }}
                   />
 
-                  <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/76 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/45">
+                  <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/86 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)]">
                     {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                   </span>
 

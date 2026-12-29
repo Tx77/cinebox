@@ -25,23 +25,35 @@ interface EmmyTriptychHeroProps {
   lang: 'zh' | 'en';
 }
 
-const SLASH_PX = 112;
+const DIAGONAL_FEATHER_MASK_STYLE: React.CSSProperties = {
+  maskImage:
+    'linear-gradient(99deg, transparent 0%, transparent calc(50% - 18px), #000 calc(50% + 18px), #000 100%), linear-gradient(#000, #000)',
+  WebkitMaskImage:
+    'linear-gradient(99deg, transparent 0%, transparent calc(50% - 18px), #000 calc(50% + 18px), #000 100%), linear-gradient(#000, #000)',
+  maskPosition: '0 0, 178px 0',
+  WebkitMaskPosition: '0 0, 178px 0',
+  maskSize: '180px 100%, calc(100% - 178px) 100%',
+  WebkitMaskSize: '180px 100%, calc(100% - 178px) 100%',
+  maskRepeat: 'no-repeat, no-repeat',
+  WebkitMaskRepeat: 'no-repeat, no-repeat',
+};
 
-function getClipPath(idx: number): string {
-  if (idx === 0) {
-    return `polygon(0 0, 100% 0, calc(100% - ${SLASH_PX}px) 100%, 0 100%)`;
-  }
-  if (idx === 1) {
-    return `polygon(${SLASH_PX}px 0, 100% 0, calc(100% - ${SLASH_PX}px) 100%, 0 100%)`;
-  }
-  return `polygon(${SLASH_PX}px 0, 100% 0, 100% 100%, 0 100%)`;
-}
+const DIAGONAL_SEAM_BLUR_STYLE: React.CSSProperties = {
+  backdropFilter: 'blur(8px)',
+  WebkitBackdropFilter: 'blur(8px)',
+  opacity: 0.52,
+  maskImage:
+    'linear-gradient(99deg, transparent 0%, transparent calc(50% - 24px), #000 50%, transparent calc(50% + 24px), transparent 100%)',
+  WebkitMaskImage:
+    'linear-gradient(99deg, transparent 0%, transparent calc(50% - 24px), #000 50%, transparent calc(50% + 24px), transparent 100%)',
+};
 
 /**
- * Signature Emmys Screen 1: Full-bleed Diagonal-Slash 3-Panel Triptych Stage.
- * Uses solid #0B0C10 inner bevel masks along every clipped diagonal edge so Chromium's
- * clip-path anti-aliasing only blends #0B0C10 against #0B0C10 — completely eliminating
- * shimmering 0.5–1px bright seams on initial load, transitions, and hover zooms.
+ * Signature Emmys Screen 1: Full-bleed Diagonal-Slash 3-Panel Triptych Stage
+ * with slim color-aware feathered optical blur seams (no hard divider lines).
+ * IMPORTANT: Overlapping panels must NOT set isolate, contain: paint, mask-image,
+ * or opaque bg on their outer flex container, or Chromium creates a backdrop root
+ * that blocks backdrop-filter from sampling the previous panel's image.
  */
 export const EmmyTriptychHero = memo(function EmmyTriptychHero({
   ceremonyNumber,
@@ -118,39 +130,42 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                   : null;
               const seqLabel = String(idx + 1).padStart(2, '0');
 
-              // Safe horizontal padding tuned for the bold 112px diagonal seam
+              // Safe horizontal padding clear of the ~9deg diagonal feathered blur seam zones
               const activeTopPad =
                 idx === 0
-                  ? 'pl-10 pr-28 lg:pl-14 lg:pr-32'
+                  ? 'pl-10 pr-24 lg:pl-14 lg:pr-28'
                   : idx === 1
-                    ? 'pl-32 pr-28 lg:pl-36 lg:pr-32'
-                    : 'pl-32 pr-10 lg:pl-36 lg:pr-14';
+                    ? 'pl-44 pr-24 lg:pl-48 lg:pr-28'
+                    : 'pl-44 pr-10 lg:pl-48 lg:pr-14';
               const activeBottomPad =
                 idx === 0
-                  ? 'pl-10 pr-28 lg:pl-14 lg:pr-32'
+                  ? 'pl-10 pr-40 lg:pl-14 lg:pr-44'
                   : idx === 1
-                    ? 'pl-16 pr-28 lg:pl-20 lg:pr-32'
+                    ? 'pl-16 pr-40 lg:pl-20 lg:pr-44'
                     : 'pl-16 pr-10 lg:pl-20 lg:pr-14';
               const collapsedTopPad =
                 idx === 0
-                  ? 'pl-6 pr-28 lg:pl-8 lg:pr-32'
+                  ? 'pl-6 pr-16 lg:pl-8 lg:pr-20'
                   : idx === 1
-                    ? 'pl-26 pr-20 lg:pl-28 lg:pr-24'
-                    : 'pl-26 pr-6 lg:pl-28 lg:pr-8';
+                    ? 'pl-40 pr-14 lg:pl-44 lg:pr-16'
+                    : 'pl-40 pr-6 lg:pl-44 lg:pr-8';
               const collapsedBottomPad =
                 idx === 0
-                  ? 'pl-6 pr-24 lg:pl-8 lg:pr-28'
+                  ? 'pl-6 pr-36 lg:pl-8 lg:pr-40'
                   : idx === 1
-                    ? 'pl-8 pr-20 lg:pl-10 lg:pr-24'
-                    : 'pl-8 pr-6 lg:pl-10 lg:pr-8';
+                    ? 'pl-14 pr-36 lg:pl-16 lg:pr-40'
+                    : 'pl-14 pr-6 lg:pl-16 lg:pr-8';
+
+              const zLayer =
+                idx === 0
+                  ? 'z-[10] bg-[#0B0C10]'
+                  : idx === 1
+                    ? 'z-[20] -ml-[172px] bg-transparent'
+                    : 'z-[30] -ml-[172px] bg-transparent';
 
               return (
                 <div
                   key={tr.key}
-                  style={{
-                    clipPath: getClipPath(idx),
-                    WebkitClipPath: getClipPath(idx),
-                  }}
                   onClick={() => {
                     if (!isSelected) onSelectTrack(tr.key);
                   }}
@@ -162,103 +177,79 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                       onSelectTrack(tr.key);
                     }
                   }}
-                  className={`group relative h-full min-w-0 overflow-hidden bg-[#0B0C10] [contain:layout_paint_style] transition-[flex-grow] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    idx > 0 ? '-ml-[112px]' : ''
-                  } ${isSelected ? 'z-20 flex-[2.9] cursor-default' : 'z-10 flex-[1] cursor-pointer'}`}
+                  className={`group relative h-full min-w-0 overflow-hidden transition-[flex-grow] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${zLayer} ${
+                    isSelected ? 'flex-[2.9] cursor-default' : 'flex-[1] cursor-pointer'
+                  }`}
                 >
-                  {/* Full-bleed Series Still */}
-                  {show?.backdropUrl || show?.posterUrl ? (
-                    <CinemaImage
-                      src={resolveMediaUrl(show.backdropUrl || show.posterUrl, 1280)}
-                      alt={showTitle}
-                      blurhash={show.blurhash}
-                      dominantColor={show.dominantColor}
-                      priority={isSelected}
-                      kenBurns={false}
-                      className="h-full w-full"
-                      imgClassName={`object-cover object-[center_22%] transition-opacity duration-300 ${
-                        isSelected
-                          ? 'opacity-100'
-                          : 'opacity-55 group-hover:opacity-85'
-                      }`}
+                  {/* Masked inner backdrop + readability scrims (never on outer flex container) */}
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={idx > 0 ? DIAGONAL_FEATHER_MASK_STYLE : undefined}
+                  >
+                    {show?.backdropUrl || show?.posterUrl ? (
+                      <CinemaImage
+                        src={resolveMediaUrl(show.backdropUrl || show.posterUrl, 1280)}
+                        alt={showTitle}
+                        blurhash={show.blurhash}
+                        dominantColor={show.dominantColor}
+                        priority={isSelected}
+                        kenBurns={false}
+                        className="h-full w-full"
+                        imgClassName={`object-cover object-[center_22%] transition-opacity duration-300 ${
+                          isSelected
+                            ? 'opacity-100'
+                            : 'opacity-60 group-hover:opacity-88'
+                        }`}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0B0C10]">
+                        <AwardBodyIcon
+                          body="emmys"
+                          size={isSelected ? 88 : 48}
+                          className="text-[var(--award-accent-muted)]/24"
+                        />
+                      </div>
+                    )}
+
+                    {/* Readability Scrims */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background: isSelected
+                          ? 'linear-gradient(to right, rgba(11,12,16,0.86) 0%, rgba(11,12,16,0.44) 46%, rgba(11,12,16,0.10) 100%)'
+                          : 'linear-gradient(to bottom, rgba(11,12,16,0.58) 0%, rgba(11,12,16,0.22) 42%, rgba(11,12,16,0.92) 88%, #0B0C10 100%)',
+                      }}
                     />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0B0C10]">
-                      <AwardBodyIcon
-                        body="emmys"
-                        size={isSelected ? 88 : 48}
-                        className="text-[var(--award-accent-muted)]/24"
-                      />
-                    </div>
-                  )}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(to bottom, rgba(11,12,16,0.54) 0%, transparent 26%, transparent 54%, rgba(11,12,16,0.86) 84%, #0B0C10 100%)',
+                      }}
+                    />
+                  </div>
 
-                  {/* Readability Scrims */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background: isSelected
-                        ? 'linear-gradient(to right, rgba(11,12,16,0.86) 0%, rgba(11,12,16,0.44) 46%, rgba(11,12,16,0.10) 100%)'
-                        : 'linear-gradient(to bottom, rgba(11,12,16,0.58) 0%, rgba(11,12,16,0.22) 42%, rgba(11,12,16,0.92) 88%, #0B0C10 100%)',
-                    }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background:
-                        'linear-gradient(to bottom, rgba(11,12,16,0.54) 0%, transparent 26%, transparent 54%, rgba(11,12,16,0.86) 84%, #0B0C10 100%)',
-                    }}
-                  />
-
-                  {/* Solid #0B0C10 inner bevel masks along clipped diagonal edges (eliminates AA light leaks!) */}
+                  {/* Sibling slim diagonal optical blur veil across overlap seam */}
                   {idx > 0 && (
-                    <svg
+                    <div
                       aria-hidden="true"
-                      viewBox="0 0 112 100"
-                      preserveAspectRatio="none"
-                      className="pointer-events-none absolute left-0 top-0 z-20 h-full w-[112px]"
-                    >
-                      <line
-                        x1="112"
-                        y1="0"
-                        x2="0"
-                        y2="100"
-                        stroke="#0B0C10"
-                        strokeWidth="6"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
-                  )}
-                  {idx < 2 && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 112 100"
-                      preserveAspectRatio="none"
-                      className="pointer-events-none absolute right-0 top-0 z-20 h-full w-[112px]"
-                    >
-                      <line
-                        x1="112"
-                        y1="0"
-                        x2="0"
-                        y2="100"
-                        stroke="#0B0C10"
-                        strokeWidth="6"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
+                      className="pointer-events-none absolute inset-y-0 left-0 z-[5] w-[180px]"
+                      style={DIAGONAL_SEAM_BLUR_STYLE}
+                    />
                   )}
 
-                  {/* Active bottom titanium-silver hairline (safely clear of diagonal cuts) */}
+                  {/* Active bottom titanium-silver hairline (clear of diagonal feathered seams) */}
                   {isSelected && (
                     <div
                       aria-hidden="true"
                       className={`pointer-events-none absolute bottom-0 z-20 h-[1.5px] bg-gradient-to-r from-[var(--award-accent-bright)] via-[var(--award-accent-primary)]/50 to-transparent ${
                         idx === 0
-                          ? 'left-0 right-[116px]'
+                          ? 'left-0 right-[148px]'
                           : idx === 1
-                            ? 'left-2 right-[116px]'
-                            : 'left-2 right-0'
+                            ? 'left-[32px] right-[148px]'
+                            : 'left-[32px] right-0'
                       }`}
                     />
                   )}
@@ -397,63 +388,71 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
             {/* Wide-screen left & right outer edge fade transitions into #0B0C10 */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 z-20 w-20 bg-gradient-to-r from-[#0B0C10] via-[#0B0C10]/50 to-transparent lg:w-32"
+              className="pointer-events-none absolute inset-y-0 left-0 z-[35] w-20 bg-gradient-to-r from-[#0B0C10] via-[#0B0C10]/50 to-transparent lg:w-32"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 z-20 w-20 bg-gradient-to-l from-[#0B0C10] via-[#0B0C10]/50 to-transparent lg:w-32"
+              className="pointer-events-none absolute inset-y-0 right-0 z-[35] w-20 bg-gradient-to-l from-[#0B0C10] via-[#0B0C10]/50 to-transparent lg:w-32"
             />
           </div>
 
           {/* =================================================================
-              Mobile (< md): Smooth Animated Hero + Sliding 3-Column Bottom Strip
+              Mobile (< md): Full-Bleed Vertical Poster Hero + Bottom Track Strip
               ================================================================= */}
-          <div className="relative md:hidden">
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-[320px] overflow-hidden bg-[#0B0C10]">
-              <AnimatePresence mode="sync" initial={false}>
-                <motion.div
-                  key={`m-emmy-bg-${year}-${activeTrack}`}
-                  initial={{ opacity: 0, scale: 1.04 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.45, ease: CINEMA_EASE }}
-                  className="absolute inset-0"
-                >
-                  {activeFilm?.backdropUrl || activeFilm?.posterUrl ? (
-                    <CinemaImage
-                      src={resolveMediaUrl(activeFilm.backdropUrl || activeFilm.posterUrl, 1280)}
-                      alt={activeFilm.titleZh || activeFilm.titleOriginal}
-                      blurhash={activeFilm.blurhash}
-                      dominantColor={activeFilm.dominantColor}
-                      priority
-                      className="h-full w-full"
-                      imgClassName="object-cover object-[center_20%]"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0B0C10]">
-                      <AwardBodyIcon
-                        body="emmys"
-                        size={52}
-                        className="text-[var(--award-accent-muted)]/22"
+          <div className="relative flex min-h-[calc(100dvh-104px)] flex-col justify-end overflow-hidden bg-[#0B0C10] md:hidden">
+            <div className="pointer-events-none absolute inset-0 isolate overflow-hidden bg-[#0B0C10]">
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
+                style={{
+                  maskImage: 'linear-gradient(to bottom, #000 0%, #000 68%, transparent 96%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 68%, transparent 96%, transparent 100%)',
+                }}
+              >
+                <AnimatePresence mode="sync" initial={false}>
+                  <motion.div
+                    key={`m-emmy-bg-${year}-${activeTrack}`}
+                    initial={{ opacity: 0, scale: 1.04 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.45, ease: CINEMA_EASE }}
+                    className="absolute inset-0"
+                  >
+                    {activeFilm?.backdropUrl || activeFilm?.posterUrl ? (
+                      <CinemaImage
+                        src={resolveMediaUrl(activeFilm.backdropUrl || activeFilm.posterUrl, 1280)}
+                        alt={activeFilm.titleZh || activeFilm.titleOriginal}
+                        blurhash={activeFilm.blurhash}
+                        dominantColor={activeFilm.dominantColor}
+                        priority
+                        className="h-full w-full"
+                        imgClassName="object-cover object-[center_22%]"
                       />
-                    </div>
-                  )}
-                </motion.div>
-              </AnimatePresence>
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#19191B] via-[#121214] to-[#0B0C10]">
+                        <AwardBodyIcon
+                          body="emmys"
+                          size={52}
+                          className="text-[var(--award-accent-muted)]/22"
+                        />
+                      </div>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(to bottom, rgba(11,12,16,0.58) 0%, rgba(11,12,16,0.12) 32%, rgba(11,12,16,0.88) 82%, #0B0C10 100%)',
+                    'linear-gradient(to bottom, rgba(11,12,16,0.58) 0%, rgba(11,12,16,0.12) 20%, rgba(11,12,16,0.10) 44%, rgba(11,12,16,0.72) 66%, rgba(11,12,16,0.94) 84%, #0B0C10 100%)',
                 }}
               />
             </div>
 
-            <div className="relative z-10 px-4 pt-[176px] pb-4">
+            <div className="relative z-10 px-4 pt-[250px] pb-3">
               <div className="flex items-center gap-2">
                 <AwardBodyIcon body="emmys" size={16} className="text-[var(--award-accent-primary)]" />
-                <span className="text-[11px] font-medium uppercase tracking-[0.2em] text-[var(--award-accent-bright)]/90">
+                <span className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-bright)]/90">
                   {lang === 'zh' ? '艾美奖 · 年度典藏' : 'PRIMETIME EMMYS'}
                 </span>
               </div>
@@ -471,35 +470,52 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.26, ease: CINEMA_EASE }}
-                    className="mt-5"
+                    className="mt-3"
                   >
-                    <div className="text-[11px] font-medium uppercase tracking-[0.18em] text-[var(--award-accent-primary)]">
-                      {lang === 'zh'
-                        ? activeMeta.key === 'limited'
-                          ? '最佳限定剧'
-                          : `${activeMeta.shortZh}类最佳剧集`
-                        : activeMeta.topBadgeEn}
-                    </div>
-                    <h1 className="mt-1.5 text-3xl font-bold leading-tight text-white">
+                    <h1 className="text-[1.9rem] font-bold leading-tight text-white">
                       {lang === 'zh'
                         ? activeFilm.titleZh || activeFilm.titleOriginal
                         : activeFilm.titleOriginal}
                     </h1>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2 text-[13px] tabular-nums text-zinc-200">
-                      {activeFilm.network && <span>{activeFilm.network}</span>}
-                      {activeFilm.network && <span className="text-zinc-500">·</span>}
+                    {lang === 'zh' &&
+                      activeFilm.titleZh &&
+                      activeFilm.titleOriginal !== activeFilm.titleZh && (
+                        <div className="mt-0.5 truncate text-[13px] font-light uppercase tracking-[0.12em] text-zinc-300/85">
+                          {activeFilm.titleOriginal}
+                        </div>
+                      )}
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] tabular-nums text-zinc-200">
+                      {activeFilm.network && (
+                        <>
+                          <span>{activeFilm.network}</span>
+                          <span className="text-zinc-500">·</span>
+                        </>
+                      )}
                       <span className="text-[var(--award-accent-bright)]">
                         {lang === 'zh'
                           ? `${activeFilm.winsCount} 项获奖 / ${activeFilm.nominationsCount} 项提名`
                           : `${activeFilm.winsCount}W / ${activeFilm.nominationsCount}N`}
                       </span>
+                      {activeFilm.ratings?.imdb != null && activeFilm.ratings.imdb > 0 ? (
+                        <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                          IMDb <strong className="font-semibold text-white">{activeFilm.ratings.imdb.toFixed(1)}</strong>
+                        </span>
+                      ) : activeFilm.ratings?.douban != null && activeFilm.ratings.douban > 0 ? (
+                        <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                          {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
+                          <strong className="font-semibold text-white">{activeFilm.ratings.douban.toFixed(1)}</strong>
+                        </span>
+                      ) : activeFilm.ratings?.tmdb != null && activeFilm.ratings.tmdb > 0 ? (
+                        <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                          TMDB <strong className="font-semibold text-white">{activeFilm.ratings.tmdb.toFixed(1)}</strong>
+                        </span>
+                      ) : null}
                     </div>
-                    {renderRatings(activeFilm)}
-                    <div className="mt-5 flex items-center gap-2.5">
+                    <div className="mt-4 flex items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() => onOpenDossier(activeFilm.tmdbId, year, activeFilm.titleOriginal || activeFilm.titleZh)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-[#0B0C10]"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-[13px] font-semibold text-[#0B0C10]"
                       >
                         {lang === 'zh' ? '查看获奖档案' : 'View Dossier'}
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -508,7 +524,7 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                         <button
                           type="button"
                           onClick={() => onOpenTrailer(activeFilm)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/45 px-4 py-2.5 text-xs font-medium text-white"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/45 px-4 py-2.5 text-[13px] font-medium text-white"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
                           {lang === 'zh' ? '预告片' : 'Trailer'}
@@ -518,56 +534,35 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                   </motion.div>
                 </AnimatePresence>
               )}
-            </div>
 
-            <div className="relative z-10 mt-3 grid grid-cols-3 border-t border-white/[0.08]">
-              {EMMY_TRACKS.map((tr) => {
-                const show = trackWinners[tr.key];
-                const isSelected = tr.key === activeTrack;
-                return (
-                  <button
-                    key={tr.key}
-                    type="button"
-                    onClick={() => onSelectTrack(tr.key)}
-                    className="relative px-3 py-3 text-left"
-                  >
-                    {isSelected && (
-                      <>
-                        <motion.span
-                          layoutId="emmy-mobile-track-bg"
-                          transition={TAB_SPRING}
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-white/[0.06]"
-                        />
+              {/* Clean Borderless Architectural Underline Track Switcher */}
+              <div className="mt-5 grid grid-cols-3 border-b border-white/[0.12]">
+                {EMMY_TRACKS.map((tr) => {
+                  const isSelected = tr.key === activeTrack;
+                  return (
+                    <button
+                      key={tr.key}
+                      type="button"
+                      onClick={() => onSelectTrack(tr.key)}
+                      className={`relative py-2.5 text-center text-sm transition-colors ${
+                        isSelected ? 'font-semibold text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      <span className="relative z-10">
+                        {lang === 'zh' ? tr.shortZh : tr.shortEn}
+                      </span>
+                      {isSelected && (
                         <motion.span
                           layoutId="emmy-mobile-track-line"
                           transition={TAB_SPRING}
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-[var(--award-accent-bright)]"
+                          className="pointer-events-none absolute inset-x-0 -bottom-px h-[2px] bg-[var(--award-accent-bright)]"
                         />
-                      </>
-                    )}
-                    <div
-                      className={`relative z-10 text-[11px] font-medium uppercase tracking-[0.14em] transition-colors ${
-                        isSelected ? 'text-[var(--award-accent-bright)]' : 'text-zinc-400'
-                      }`}
-                    >
-                      {lang === 'zh' ? tr.shortZh : tr.shortEn}
-                    </div>
-                    <div
-                      className={`relative z-10 mt-1 truncate text-xs transition-colors ${
-                        isSelected ? 'font-semibold text-white' : 'text-zinc-300'
-                      }`}
-                    >
-                      {show
-                        ? lang === 'zh'
-                          ? show.titleZh || show.titleOriginal
-                          : show.titleOriginal
-                        : '—'}
-                    </div>
-                  </button>
-                );
-              })}
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </>

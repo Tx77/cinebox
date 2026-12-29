@@ -30,6 +30,7 @@ import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
 import { ProviderBadge } from '../components/ProviderBadge';
 import { TonightStage } from '../components/home/TonightStage';
+import { HomeAwardsShowcase } from '../components/home/HomeAwardsShowcase';
 import { TrailerLounge } from '../components/home/TrailerLounge';
 import { CINEMA_EASE, TAB_SPRING, sectionRevealProps } from '../lib/motion';
 
@@ -811,7 +812,7 @@ export function HomePage() {
                     <span className="top10-stroke-num z-0 -mr-5 text-[96px] font-black leading-none transition-all group-hover:[-webkit-text-stroke:2px_rgba(255,255,255,0.75)] md:text-[118px]">
                       {idx + 1}
                     </span>
-                    <div className="cinema-card-motion relative z-10 aspect-[2/3] w-[140px] shrink-0 overflow-hidden rounded-xl bg-[#13151B] shadow-2xl group-hover:-translate-y-1.5 group-hover:scale-[1.035] group-hover:shadow-[0_24px_52px_rgba(0,0,0,0.8)] md:w-[165px]">
+                    <div className="cinema-card-motion relative z-10 aspect-[2/3] w-[140px] shrink-0 overflow-hidden rounded-xl bg-[#0B0C10] shadow-2xl group-hover:-translate-y-1.5 group-hover:shadow-[0_24px_52px_rgba(0,0,0,0.8)] md:w-[165px]">
                       {item.posterUrl && (
                         <CinemaImage
                           src={resolveMediaUrl(item.posterUrl, 420)}
@@ -838,7 +839,12 @@ export function HomePage() {
         </motion.section>
       )}
 
-      {/* 6. Conditional Row: Recommended / Related Picks */}
+      {/* 6. Awards Season Preview Block (Plan C) */}
+      {data.awardsShowcase && data.awardsShowcase.length > 0 && (
+        <HomeAwardsShowcase entries={data.awardsShowcase} lang={lang} />
+      )}
+
+      {/* 7. Conditional Row: Recommended / Related Picks */}
       {data.recommended && data.recommended.items.length > 0 && (
         <motion.section {...sectionRevealProps} className="mx-auto max-w-[1600px] px-4 md:px-10">
           <div className="mb-3.5 flex items-center justify-between">
@@ -856,7 +862,7 @@ export function HomePage() {
                     to={`/media/${item.id}`}
                     className="group min-w-0 flex-[0_0_32%] sm:flex-[0_0_22%] lg:flex-[0_0_15.5%]"
                   >
-                    <div className="cinema-card-motion aspect-[2/3] overflow-hidden rounded-xl bg-[#13151B] group-hover:-translate-y-1.5 group-hover:scale-[1.035] group-hover:shadow-[0_22px_46px_rgba(0,0,0,0.75)]">
+                    <div className="cinema-card-motion aspect-[2/3] overflow-hidden rounded-xl bg-[#0B0C10] group-hover:-translate-y-1.5 group-hover:shadow-[0_22px_46px_rgba(0,0,0,0.75)]">
                       {item.posterUrl && (
                         <CinemaImage
                           src={resolveMediaUrl(item.posterUrl, 420)}

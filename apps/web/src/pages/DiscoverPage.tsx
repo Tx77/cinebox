@@ -8,7 +8,7 @@ import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
-import { AwardBodyIcon } from '../components/awards/AwardBodyIcon';
+import { DiscoverAwardsTriptych } from '../components/discover/DiscoverAwardsTriptych';
 import { CINEMA_EASE, sectionRevealProps, TAB_SPRING } from '../lib/motion';
 
 type SectionKey = 'all' | 'themes' | 'studios' | 'masters' | 'eras' | 'cast';
@@ -268,83 +268,13 @@ export function DiscoverPage() {
         </section>
       )}
 
-      {/* 2. Section Switcher Capsule Bar */}
-      <div className="mx-auto max-w-[1600px] space-y-5 px-4 md:px-10">
-        {/* Multi-Award Archive Signature Banner (Oscars + Emmys + Golden Globes placeholder) */}
-        <div
-          className="relative overflow-hidden rounded-3xl border border-white/[0.1] bg-[#101218] p-5 sm:px-7 sm:py-6"
-          style={{
-            backgroundImage:
-              'radial-gradient(ellipse 45% 95% at 15% 50%, rgba(212,180,117,0.12), transparent 70%), radial-gradient(ellipse 45% 95% at 85% 50%, rgba(200,195,184,0.12), transparent 70%)',
-          }}
-        >
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.2em] text-zinc-300">
-              <span>{lang === 'zh' ? '三大奖项典藏馆' : 'AWARDS ARCHIVE'}</span>
-              <span className="text-zinc-600">·</span>
-              <span className="tabular-nums text-zinc-400">1996 – 2026</span>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-zinc-400">
-              <AwardBodyIcon body="golden_globes" size={12} className="text-[#C4836B]/80" />
-              {lang === 'zh' ? '金球奖 · 筹备中' : 'Golden Globes · Soon'}
-            </span>
-          </div>
+      {/* 2. Awards Season Hall Triptych (Plan A) */}
+      {data.awardsShowcase && data.awardsShowcase.length > 0 && (
+        <DiscoverAwardsTriptych entries={data.awardsShowcase} lang={lang} />
+      )}
 
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {/* Oscars */}
-            <Link
-              to="/discover/awards?body=oscars"
-              className="cinema-card-motion group flex items-center justify-between gap-4 rounded-2xl border border-[rgba(212,180,117,0.28)] bg-[#0D0F14]/80 p-4 hover:-translate-y-0.5 hover:border-[rgba(212,180,117,0.58)] hover:shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
-            >
-              <div className="flex min-w-0 items-center gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[rgba(212,180,117,0.34)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C]">
-                  <AwardBodyIcon body="oscars" size={22} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#D4B475] tabular-nums">
-                    {lang === 'zh' ? '第 68–98 届 · 电影' : '68th–98th · Film'}
-                  </div>
-                  <h2 className="mt-0.5 truncate text-base font-semibold tracking-tight text-white md:text-lg">
-                    {lang === 'zh' ? '奥斯卡金像奖典藏' : 'Academy Awards'}
-                  </h2>
-                  <p className="mt-0.5 truncate text-xs text-zinc-400">
-                    {lang === 'zh' ? '历届最佳影片 · 媒体与观众口碑 · 30 年典藏' : 'Best Picture · Critics & audience · 30-year archive'}
-                  </p>
-                </div>
-              </div>
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(212,180,117,0.38)] bg-[rgba(212,180,117,0.1)] text-[#E8CF9C] transition group-hover:bg-[#E8CF9C] group-hover:text-[#0B0C10]">
-                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-
-            {/* Emmys */}
-            <Link
-              to="/discover/awards?body=emmys"
-              className="cinema-card-motion group flex items-center justify-between gap-4 rounded-2xl border border-[rgba(200,195,184,0.28)] bg-[#0D0F14]/80 p-4 hover:-translate-y-0.5 hover:border-[rgba(240,236,227,0.52)] hover:shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
-            >
-              <div className="flex min-w-0 items-center gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[rgba(200,195,184,0.34)] bg-[rgba(240,236,227,0.08)] text-[#F0ECE3]">
-                  <AwardBodyIcon body="emmys" size={22} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#C8C3B8] tabular-nums">
-                    {lang === 'zh' ? '第 48–78 届 · 剧集' : '48th–78th · Television'}
-                  </div>
-                  <h2 className="mt-0.5 truncate text-base font-semibold tracking-tight text-white md:text-lg">
-                    {lang === 'zh' ? '黄金时段艾美奖典藏' : 'Primetime Emmy Awards'}
-                  </h2>
-                  <p className="mt-0.5 truncate text-xs text-zinc-400">
-                    {lang === 'zh' ? '剧情 / 喜剧 / 限定剧 · 电视网分布 · 历届回顾' : 'Drama, Comedy & Limited · Networks · Multi-season archive'}
-                  </p>
-                </div>
-              </div>
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[rgba(200,195,184,0.36)] bg-[rgba(240,236,227,0.08)] text-[#F0ECE3] transition group-hover:bg-[#F0ECE3] group-hover:text-[#0B0C10]">
-                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-          </div>
-        </div>
-
+      {/* 3. Section Switcher Capsule Bar */}
+      <div className="mx-auto max-w-[1600px] px-4 md:px-10">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
             {SECTION_PILLS.map((pill) => {
@@ -400,21 +330,23 @@ export function DiscoverPage() {
               <Link
                 key={col.id}
                 to={col.targetUrl}
-                className="cinema-card-motion group relative aspect-video overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.02] hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
+                className="cinema-card-motion group relative aspect-video overflow-hidden rounded-2xl bg-[#0B0C10] hover:z-10 hover:-translate-y-1 hover:shadow-[0_22px_50px_rgba(0,0,0,0.72)]"
               >
                 {col.backdropUrl && (
-                  <CinemaImage
-                    src={resolveMediaUrl(col.backdropUrl, 680)}
-                    alt={col.titleZh}
-                    blurhash={col.blurhash}
-                    dominantColor={col.dominantColor}
-                    className="h-full w-full"
-                    imgClassName="object-cover transition-transform duration-700 group-hover:scale-105"
-                  />
+                  <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                    <CinemaImage
+                      src={resolveMediaUrl(col.backdropUrl, 680)}
+                      alt={col.titleZh}
+                      blurhash={col.blurhash}
+                      dominantColor={col.dominantColor}
+                      className="h-full w-full"
+                      imgClassName="cinema-img-motion object-cover group-hover:scale-105"
+                    />
+                  </div>
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/45 to-[#0B0C10]/15" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/45 to-[#0B0C10]/15" />
 
-                <div className="absolute left-4 top-3.5 rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-medium tracking-wider text-zinc-200 ring-1 ring-white/15">
+                <div className="absolute left-4 top-3.5 rounded-full bg-[#0B0C10]/82 px-2.5 py-0.5 text-[10px] font-medium tracking-wider text-zinc-200">
                   {lang === 'zh' ? col.kickerZh : col.kickerEn}
                 </div>
 
@@ -441,7 +373,7 @@ export function DiscoverPage() {
                     {col.previewPosters.slice(0, 2).map((pUrl, idx) => (
                       <div
                         key={pUrl}
-                        className={`aspect-[2/3] w-9 overflow-hidden rounded-md border border-white/20 bg-zinc-900 shadow-lg ${
+                        className={`aspect-[2/3] w-9 overflow-hidden rounded-md bg-zinc-900 shadow-lg ${
                           idx === 0 ? '-mr-3 opacity-80' : 'z-10'
                         }`}
                       >
@@ -479,7 +411,7 @@ export function DiscoverPage() {
               <Link
                 key={st.name}
                 to={`/catalog?studio=${encodeURIComponent(st.name)}&sort=rating`}
-                className="cinema-card-motion group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl bg-[#13151B] p-4 hover:z-10 hover:-translate-y-1 hover:scale-[1.018] hover:shadow-[0_20px_44px_rgba(0,0,0,0.65)]"
+                className="cinema-card-motion group relative flex min-h-[148px] flex-col justify-between overflow-hidden rounded-2xl bg-[#13151B] p-4 hover:z-10 hover:-translate-y-1 hover:shadow-[0_20px_44px_rgba(0,0,0,0.65)]"
               >
                 {st.backdropUrl && (
                   <div className="absolute inset-0">
@@ -522,7 +454,7 @@ export function DiscoverPage() {
 
                   <div className="flex shrink-0 items-center gap-1">
                     {st.previewPosters.slice(0, 3).map((pUrl) => (
-                      <div key={pUrl} className="aspect-[2/3] w-8 overflow-hidden rounded-md border border-white/15 bg-zinc-900">
+                      <div key={pUrl} className="aspect-[2/3] w-8 overflow-hidden rounded-md bg-zinc-900">
                         <img
                           src={resolveMediaUrl(pUrl, 320) || undefined}
                           alt=""
@@ -557,7 +489,7 @@ export function DiscoverPage() {
               <Link
                 key={dir.id}
                 to={`/people/${dir.id}`}
-                className="cinema-card-motion group relative flex min-h-[168px] overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.016] hover:shadow-[0_22px_48px_rgba(0,0,0,0.68)]"
+                className="cinema-card-motion group relative flex min-h-[168px] overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:shadow-[0_22px_48px_rgba(0,0,0,0.68)]"
               >
                 {dir.backdropUrl && (
                   <div className="absolute inset-0">
@@ -618,7 +550,7 @@ export function DiscoverPage() {
                     {dir.previewPosters.length > 0 && (
                       <div className="mt-2.5 flex items-center gap-1.5">
                         {dir.previewPosters.slice(0, 3).map((pUrl) => (
-                          <div key={pUrl} className="aspect-[2/3] w-7 overflow-hidden rounded border border-white/15 bg-zinc-900">
+                          <div key={pUrl} className="aspect-[2/3] w-7 overflow-hidden rounded bg-zinc-900">
                             <img
                               src={resolveMediaUrl(pUrl, 320) || undefined}
                               alt=""
@@ -655,19 +587,21 @@ export function DiscoverPage() {
               <Link
                 key={era.key}
                 to={`/catalog?yearStop=${encodeURIComponent(era.key)}&sort=rating`}
-                className="cinema-card-motion group relative aspect-[16/10] overflow-hidden rounded-2xl bg-[#13151B] hover:z-10 hover:-translate-y-1 hover:scale-[1.022] hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]"
+                className="cinema-card-motion group relative aspect-[16/10] overflow-hidden rounded-2xl bg-[#0B0C10] hover:z-10 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]"
               >
                 {era.backdropUrl && (
-                  <CinemaImage
-                    src={resolveMediaUrl(era.backdropUrl, 680)}
-                    alt={era.labelZh}
-                    blurhash={era.blurhash}
-                    dominantColor={era.dominantColor}
-                    className="h-full w-full"
-                    imgClassName="object-cover opacity-55 transition duration-700 group-hover:scale-105 group-hover:opacity-75"
-                  />
+                  <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                    <CinemaImage
+                      src={resolveMediaUrl(era.backdropUrl, 680)}
+                      alt={era.labelZh}
+                      blurhash={era.blurhash}
+                      dominantColor={era.dominantColor}
+                      className="h-full w-full"
+                      imgClassName="cinema-img-motion object-cover opacity-55 group-hover:scale-105 group-hover:opacity-75"
+                    />
+                  </div>
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/45 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/45 to-transparent" />
                 <div className="absolute inset-x-3.5 bottom-3">
                   <div className="text-lg font-bold tracking-tight text-white tabular-nums">
                     {lang === 'zh' ? era.labelZh : era.labelEn}
@@ -720,20 +654,22 @@ export function DiscoverPage() {
                   to={`/people/${actor.id}`}
                   className="group min-w-0 flex-[0_0_38%] sm:flex-[0_0_22%] lg:flex-[0_0_13.2%]"
                 >
-                  <div className="cinema-card-motion relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#13151B] group-hover:-translate-y-1 group-hover:scale-[1.025] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
+                  <div className="cinema-card-motion relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#0B0C10] group-hover:-translate-y-1 group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
                     {actor.profileUrl ? (
-                      <CinemaImage
-                        src={resolveMediaUrl(actor.profileUrl)}
-                        alt={actor.nameZh || actor.nameOriginal}
-                        className="h-full w-full"
-                        imgClassName="object-cover object-top transition duration-500 group-hover:scale-105"
-                      />
+                      <div className="cinema-scrim-mask-tall pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                        <CinemaImage
+                          src={resolveMediaUrl(actor.profileUrl)}
+                          alt={actor.nameZh || actor.nameOriginal}
+                          className="h-full w-full"
+                          imgClassName="cinema-img-motion object-cover object-top group-hover:scale-105"
+                        />
+                      </div>
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-zinc-600">
                         <User className="h-8 w-8" />
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/15 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/15 to-transparent" />
                     <div className="absolute inset-x-3 bottom-2.5">
                       <div className="truncate text-[13px] font-semibold text-white">
                         {actor.nameZh || actor.nameOriginal}

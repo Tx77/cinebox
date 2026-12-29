@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import '@fontsource/outfit/200.css';
 import '@fontsource/outfit/300.css';
@@ -17,13 +17,17 @@ import {
   getAwardBodyMeta,
   getAwardChronicleCategories,
   parseAwardBody,
+  type AwardBody,
   type AwardCuratedTagKey,
   type AwardFilmQueueItem,
   type AwardHonorCard,
   type EmmyTrackKey,
+  type GlobeTrackKey,
+  type MediaType,
 } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
+import { useDelayedSpotlight } from '../hooks/useDelayedSpotlight';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 import { CinemaImage } from '../components/CinemaImage';
 import { CinemaLoader } from '../components/CinemaLoader';
@@ -33,6 +37,8 @@ import { OscarFilmDossierDrawer } from '../components/awards/OscarFilmDossierDra
 import { WinningFilmsShowcase } from '../components/awards/WinningFilmsShowcase';
 import { EmmyTriptychHero } from '../components/awards/EmmyTriptychHero';
 import { EmmyTrackWorkbench } from '../components/awards/EmmyTrackWorkbench';
+import { GlobeDualHero } from '../components/awards/GlobeDualHero';
+import { GlobeGalaWorkbench } from '../components/awards/GlobeGalaWorkbench';
 
 const DECADE_OPTIONS: { key: string | null; labelZh: string; labelEn: string }[] = [
   { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
@@ -66,6 +72,7 @@ export function AwardsPage() {
   const rawBody = searchParams.get('body');
   const awardBody = parseAwardBody(rawBody);
   const isEmmy = awardBody === 'emmys';
+  const isGlobe = awardBody === 'golden_globes';
   const awardMeta = getAwardBodyMeta(awardBody);
   const chronicleCategories = getAwardChronicleCategories(awardBody);
 
@@ -75,11 +82,32 @@ export function AwardsPage() {
   const rawFilmParam = searchParams.get('film') || searchParams.get('title');
   const urlFilm = rawFilmParam ? Number(rawFilmParam) : null;
   const urlFilmTitle = searchParams.get('filmTitle') || null;
+  const rawMediaTypeParam = searchParams.get('mediaType');
+  const urlMediaType: MediaType | undefined =
+    rawMediaTypeParam === 'movie' || rawMediaTypeParam === 'tv'
+      ? rawMediaTypeParam
+      : isEmmy
+        ? 'tv'
+        : isGlobe
+          ? undefined
+          : 'movie';
+  const rawMediumParam = searchParams.get('medium');
+  const activeGlobeMedium: MediaType = rawMediumParam === 'tv' ? 'tv' : 'movie';
   const urlCategory = searchParams.get('category') || 'all';
   const urlDecade = searchParams.get('decade') || null;
   const rawTrackParam = searchParams.get('track');
   const activeHeroTrack: EmmyTrackKey =
     rawTrackParam === 'comedy' || rawTrackParam === 'limited' ? rawTrackParam : 'drama';
+  const activeGlobeTrack: GlobeTrackKey =
+    rawTrackParam === 'film_drama' ||
+    rawTrackParam === 'film_comedy' ||
+    rawTrackParam === 'tv_drama' ||
+    rawTrackParam === 'tv_comedy' ||
+    rawTrackParam === 'tv_limited'
+      ? rawTrackParam
+      : activeGlobeMedium === 'tv'
+        ? 'tv_drama'
+        : 'film_drama';
   const rawTag = searchParams.get('tag');
   const urlTag: AwardCuratedTagKey | null =
     rawTag === 'sweep' || rawTag === 'biggest_snub' || rawTag === 'indie_miracle' || rawTag === 'non_english'
@@ -87,8 +115,11 @@ export function AwardsPage() {
       : null;
 
   const [selectedFilmKey, setSelectedFilmKey] = useState<string | null>(null);
-  const [hoveredFilmTmdbId, setHoveredFilmTmdbId] = useState<number | null>(null);
-  const hoverLeaveTimer = useRef<number | null>(null);
+  const {
+    spotlight: spotlightTmdbId,
+    onHover: handleHoverFilm,
+    clearSpotlight,
+  } = useDelayedSpotlight<number>(500, 80);
 
   const ceremoniesQuery = useQuery({
     queryKey: ['awards', 'ceremonies', awardBody],
@@ -127,7 +158,7 @@ export function AwardsPage() {
 
   // Default selected film when ceremony changes (Oscars showcase only)
   useEffect(() => {
-    if (isEmmy || winningFilms.length === 0) return;
+    if (isEmmy || isGlobe || winningFilms.length === 0) return;
     const exists =
       selectedFilmKey &&
       winningFilms.some((f) => filmKeyOf(f.tmdbId, f.titleOriginal) === selectedFilmKey);
@@ -135,7 +166,7 @@ export function AwardsPage() {
       const bp = winningFilms.find((f) => f.isBestPictureWinner) ?? winningFilms[0];
       setSelectedFilmKey(filmKeyOf(bp.tmdbId, bp.titleOriginal));
     }
-  }, [isEmmy, activeYear, winningFilms, selectedFilmKey]);
+  }, [isEmmy, isGlobe, activeYear, winningFilms, selectedFilmKey]);
 
   const activeFilm: AwardFilmQueueItem | null = useMemo(() => {
     if (winningFilms.length === 0) return null;
@@ -155,27 +186,14 @@ export function AwardsPage() {
     return out;
   }, [isEmmy, detail]);
 
-  const spotlightTmdbId = hoveredFilmTmdbId;
-
-  const handleHoverFilm = useCallback((tmdbId: number | null) => {
-    if (hoverLeaveTimer.current) {
-      window.clearTimeout(hoverLeaveTimer.current);
-      hoverLeaveTimer.current = null;
+  const globeTrackWinners = useMemo<Partial<Record<GlobeTrackKey, AwardFilmQueueItem>>>(() => {
+    if (!isGlobe || !detail) return {};
+    const out: Partial<Record<GlobeTrackKey, AwardFilmQueueItem>> = {};
+    for (const tr of ['film_drama', 'film_comedy', 'tv_drama', 'tv_comedy', 'tv_limited'] as const) {
+      out[tr] = detail.globeTrackWinners?.[tr] ?? detail.winningFilms.find((f) => f.track === tr);
     }
-    if (tmdbId === null) {
-      hoverLeaveTimer.current = window.setTimeout(() => {
-        setHoveredFilmTmdbId(null);
-      }, 60);
-    } else {
-      setHoveredFilmTmdbId(tmdbId);
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (hoverLeaveTimer.current) window.clearTimeout(hoverLeaveTimer.current);
-    };
-  }, []);
+    return out;
+  }, [isGlobe, detail]);
 
   const updateParams = useCallback(
     (patch: Record<string, string | number | null | undefined>, replace = false) => {
@@ -197,13 +215,13 @@ export function AwardsPage() {
   const handleSelectYear = useCallback(
     (year: number) => {
       setSelectedFilmKey(null);
-      setHoveredFilmTmdbId(null);
+      clearSpotlight();
       startTransition(() => {
         updateParams({ view: 'stage', year, film: null, filmTitle: null });
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [updateParams]
+    [clearSpotlight, updateParams]
   );
 
   const handleHoverYear = useCallback(
@@ -218,7 +236,7 @@ export function AwardsPage() {
   );
 
   const handlePrefetchBody = useCallback(
-    (targetBody: 'oscars' | 'emmys') => {
+    (targetBody: AwardBody) => {
       if (targetBody === awardBody) return;
       void qc
         .fetchQuery({
@@ -263,31 +281,83 @@ export function AwardsPage() {
   );
 
   const openDossier = useCallback(
-    (tmdbId: number | null, year?: number, title?: string | null) => {
+    (tmdbId: number | null, year?: number, title?: string | null, mediaType?: MediaType) => {
+      const explicitMt = mediaType ?? (isEmmy ? 'tv' : isGlobe ? undefined : 'movie');
       if (tmdbId && tmdbId > 0) {
-        updateParams({ film: tmdbId, filmTitle: null, year: year ?? activeYear });
+        updateParams({
+          film: tmdbId,
+          filmTitle: null,
+          year: year ?? activeYear,
+          mediaType: explicitMt ?? null,
+        });
         return;
       }
       const cleanTitle = (title ?? '').trim();
       if (!cleanTitle) return;
-      updateParams({ film: null, filmTitle: cleanTitle, year: year ?? activeYear });
+      updateParams({
+        film: null,
+        filmTitle: cleanTitle,
+        year: year ?? activeYear,
+        mediaType: explicitMt ?? null,
+      });
     },
-    [updateParams, activeYear]
+    [updateParams, activeYear, isEmmy, isGlobe]
   );
 
   const closeDossier = useCallback(() => {
-    updateParams({ film: null, filmTitle: null });
+    updateParams({ film: null, filmTitle: null, mediaType: null });
   }, [updateParams]);
 
   const handleJumpFromDossier = useCallback(
-    (year: number, tmdbId: number | null, title?: string | null) => {
+    (year: number, tmdbId: number | null, title?: string | null, mediaType?: MediaType) => {
       setSelectedFilmKey(null);
       if (tmdbId && tmdbId > 0) {
-        updateParams({ view: 'stage', year, film: tmdbId, filmTitle: null });
+        updateParams({
+          view: 'stage',
+          year,
+          film: tmdbId,
+          filmTitle: null,
+          mediaType: mediaType ?? null,
+        });
         return;
       }
       const cleanTitle = (title ?? '').trim();
-      updateParams({ view: 'stage', year, film: null, filmTitle: cleanTitle || null });
+      updateParams({
+        view: 'stage',
+        year,
+        film: null,
+        filmTitle: cleanTitle || null,
+        mediaType: mediaType ?? null,
+      });
+    },
+    [updateParams]
+  );
+
+  const handleJumpToCrossAward = useCallback(
+    (
+      targetBody: AwardBody,
+      year: number,
+      tmdbId: number | null,
+      title: string | null,
+      mediaType: MediaType
+    ) => {
+      setSelectedFilmKey(null);
+      clearSpotlight();
+      startTransition(() => {
+        updateParams({
+          body: targetBody,
+          view: 'stage',
+          year,
+          film: tmdbId && tmdbId > 0 ? tmdbId : null,
+          filmTitle: tmdbId && tmdbId > 0 ? null : title || null,
+          mediaType,
+          category: null,
+          track: null,
+          medium: null,
+          tag: null,
+          decade: null,
+        });
+      });
     },
     [updateParams]
   );
@@ -362,6 +432,28 @@ export function AwardsPage() {
     [updateParams]
   );
 
+  const handleSelectGlobeMedium = useCallback(
+    (med: MediaType) => {
+      startTransition(() => {
+        updateParams(
+          { medium: med, track: med === 'tv' ? 'tv_drama' : 'film_drama' },
+          true
+        );
+      });
+    },
+    [updateParams]
+  );
+
+  const handleSelectGlobeTrack = useCallback(
+    (tr: GlobeTrackKey) => {
+      const med: MediaType = tr.startsWith('tv_') ? 'tv' : 'movie';
+      startTransition(() => {
+        updateParams({ medium: med, track: tr }, true);
+      });
+    },
+    [updateParams]
+  );
+
   const handleViewModeChange = useCallback(
     (m: 'stage' | 'chronicle') => {
       startTransition(() => {
@@ -380,7 +472,7 @@ export function AwardsPage() {
 
   const subHeaderPills = (
     <>
-      {/* Left: Three-body awards capsule (Golden Globes remains disabled placeholder) */}
+      {/* Left: Three-body awards capsule (Oscars / Emmys / Golden Globes — all live) */}
       <div
         className={`inline-flex shrink-0 items-center rounded-full border p-0.5 sm:p-1 ${
           viewMode === 'stage'
@@ -388,81 +480,56 @@ export function AwardsPage() {
             : 'border-white/[0.09] bg-[#111319]/80'
         }`}
       >
-        {(
-          [
-            { key: 'oscars', enabled: true },
-            { key: 'emmys', enabled: true },
-            { key: 'golden_globes', enabled: false },
-          ] as const
-        ).map((slot) => {
-          const slotMeta = getAwardBodyMeta(slot.key);
-          const isActive = awardBody === slot.key && slot.enabled;
-          if (slot.enabled) {
-            return (
-              <button
-                key={slot.key}
-                type="button"
-                onMouseEnter={() => handlePrefetchBody(slot.key)}
-                onFocus={() => handlePrefetchBody(slot.key)}
-                onClick={() => {
-                  if (slot.key === awardBody) return;
-                  setSelectedFilmKey(null);
-                  setHoveredFilmTmdbId(null);
-                  startTransition(() => {
-                    updateParams({
-                      body: slot.key,
-                      year: null,
-                      category: null,
-                      film: null,
-                      filmTitle: null,
-                      title: null,
-                      track: null,
-                      tag: null,
-                      decade: null,
-                    });
-                  });
-                }}
-                className={`relative inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-xs md:text-[13px] ${
-                  isActive
-                    ? 'text-[#0B0C10]'
-                    : 'text-zinc-200/85 hover:text-white'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="awards-body-pill"
-                    transition={TAB_SPRING}
-                    className="absolute inset-0 rounded-full bg-white shadow-sm"
-                  />
-                )}
-                <AwardBodyIcon
-                  body={slot.key}
-                  size={12}
-                  className={isActive ? 'relative z-10 shrink-0 text-[var(--award-accent-muted)]' : 'relative z-10 shrink-0 opacity-80'}
-                />
-                <span className="relative z-10 sm:hidden">{lang === 'zh' ? slotMeta.nameZh : slotMeta.nameEn}</span>
-                <span className="relative z-10 hidden sm:inline">
-                  {lang === 'zh' ? `${slotMeta.nameZh} ${slotMeta.nameEn}` : slotMeta.nameEn}
-                </span>
-              </button>
-            );
-          }
+        {(['oscars', 'emmys', 'golden_globes'] as const).map((slotKey) => {
+          const slotMeta = getAwardBodyMeta(slotKey);
+          const isActive = awardBody === slotKey;
           return (
             <button
-              key={slot.key}
+              key={slotKey}
               type="button"
-              disabled
-              aria-disabled="true"
-              title={lang === 'zh' ? `${slotMeta.nameZh}专题筹备中` : `${slotMeta.nameEn} coming soon`}
-              className="inline-flex cursor-not-allowed items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] text-zinc-400/80 sm:gap-1.5 sm:px-3.5 sm:text-xs md:text-[13px]"
+              onMouseEnter={() => handlePrefetchBody(slotKey)}
+              onFocus={() => handlePrefetchBody(slotKey)}
+              onClick={() => {
+                if (slotKey === awardBody) return;
+                setSelectedFilmKey(null);
+                clearSpotlight();
+                startTransition(() => {
+                  updateParams({
+                    body: slotKey,
+                    year: null,
+                    category: null,
+                    film: null,
+                    filmTitle: null,
+                    title: null,
+                    track: null,
+                    medium: null,
+                    mediaType: null,
+                    tag: null,
+                    decade: null,
+                  });
+                });
+              }}
+              className={`relative inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-xs md:text-[13px] ${
+                isActive
+                  ? 'text-[#0B0C10]'
+                  : 'text-zinc-200/85 hover:text-white'
+              }`}
             >
-              <AwardBodyIcon body={slot.key} size={12} className="hidden shrink-0 opacity-60 sm:block" />
-              <span className="sm:hidden">{lang === 'zh' ? slotMeta.nameZh : slotMeta.nameEn}</span>
-              <span className="hidden sm:inline">
+              {isActive && (
+                <motion.span
+                  layoutId="awards-body-pill"
+                  transition={TAB_SPRING}
+                  className="absolute inset-0 rounded-full bg-white shadow-sm"
+                />
+              )}
+              <AwardBodyIcon
+                body={slotKey}
+                size={12}
+                className={isActive ? 'relative z-10 shrink-0 text-[var(--award-accent-muted)]' : 'relative z-10 shrink-0 opacity-80'}
+              />
+              <span className="relative z-10 sm:hidden">{lang === 'zh' ? slotMeta.nameZh : slotMeta.nameEn}</span>
+              <span className="relative z-10 hidden sm:inline">
                 {lang === 'zh' ? `${slotMeta.nameZh} ${slotMeta.nameEn}` : slotMeta.nameEn}
-              </span>
-              <span className="hidden rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-zinc-400/80 lg:inline">
-                {lang === 'zh' ? '筹备中' : 'Soon'}
               </span>
             </button>
           );
@@ -558,7 +625,57 @@ export function AwardsPage() {
           </div>
         </div>
       ) : viewMode === 'stage' ? (
-        isEmmy ? (
+        isGlobe ? (
+          <>
+            {/* =================================================================
+                GOLDEN GLOBES SCREEN 1 · Vertical Dual-Hemisphere Stage (Film | TV)
+                ================================================================= */}
+            <GlobeDualHero
+              ceremonyNumber={heroEdition}
+              year={activeYear}
+              trackWinners={globeTrackWinners}
+              activeMedium={activeGlobeMedium}
+              activeTrack={activeGlobeTrack}
+              onSelectMedium={handleSelectGlobeMedium}
+              onSelectTrack={handleSelectGlobeTrack}
+              onOpenDossier={openDossier}
+              onOpenTrailer={openFilmTrailer}
+              isLoading={ceremonyQuery.isLoading}
+              lang={lang}
+            />
+
+            {/* Single Unified Sticky Optical Year Rail (dual headline preview inside index modal) */}
+            <div className="sticky top-16 z-40 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+              <div className="mx-auto max-w-[1600px]">
+                <OpticalYearRail
+                  awardBody={awardBody}
+                  ceremonies={ceremonies}
+                  selectedYear={activeYear}
+                  onSelectYear={handleSelectYear}
+                  onHoverYear={handleHoverYear}
+                  viewMode={viewMode}
+                  onViewModeChange={handleViewModeChange}
+                  mode="sticky"
+                  lang={lang}
+                />
+              </div>
+            </div>
+
+            {/* GOLDEN GLOBES SCREEN 2 & 3 · Bellwether Workbench + Dual Honors Hall */}
+            {detail && (
+              <GlobeGalaWorkbench
+                year={activeYear}
+                ceremonyNumber={detail.ceremony.ceremonyNumber}
+                detail={detail}
+                activeMedium={activeGlobeMedium}
+                onSelectMedium={handleSelectGlobeMedium}
+                onOpenDossier={openDossier}
+                pauseExternally={Boolean(urlFilm || urlFilmTitle) || searchOpen || settingsOpen || Boolean(trailerItem)}
+                lang={lang}
+              />
+            )}
+          </>
+        ) : isEmmy ? (
           <>
             {/* =================================================================
                 EMMYS SCREEN 1 · Unequal 3-Panel Triptych Split Stage
@@ -612,18 +729,18 @@ export function AwardsPage() {
               OSCARS SCREEN 1 · Full-bleed edge-to-edge Best Picture Hero
               (Zero boxed border — matches HomePage & DetailPage immersion)
               ================================================================= */}
-          <section className="relative isolate w-full overflow-hidden bg-[#0B0C10] md:h-[70vh] md:min-h-[540px] md:max-h-[780px]">
-            {/* Mobile upper cinematic frame (avoids 2.5x portrait over-zoom); full-bleed on md+ */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-[330px] isolate overflow-hidden sm:h-[400px] md:inset-0 md:h-full">
+          <section className="relative isolate flex min-h-[calc(100dvh-104px)] w-full flex-col justify-end overflow-hidden bg-[#0B0C10] md:block md:h-[70vh] md:min-h-[540px] md:max-h-[780px]">
+            {/* Full-bleed vertical poster artwork on mobile (< md); widescreen backdrop on md+ */}
+            <div className="pointer-events-none absolute inset-0 h-full isolate overflow-hidden">
               <div
                 className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
                 style={{
-                  maskImage: 'linear-gradient(to bottom, #000 0%, #000 56%, transparent 93%, transparent 100%)',
-                  WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 56%, transparent 93%, transparent 100%)',
+                  maskImage: 'linear-gradient(to bottom, #000 0%, #000 68%, transparent 96%, transparent 100%)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 68%, transparent 96%, transparent 100%)',
                 }}
               >
                 <AnimatePresence mode="sync" initial={false}>
-                  {heroBp?.backdropUrl && (
+                  {(heroBp?.backdropUrl || heroBp?.posterUrl) && (
                     <motion.div
                       key={`hero-bg-${activeYear}-${heroBp.tmdbId}`}
                       initial={{ opacity: 0, scale: 1.04 }}
@@ -633,7 +750,7 @@ export function AwardsPage() {
                       className="absolute inset-0"
                     >
                       <CinemaImage
-                        src={resolveMediaUrl(heroBp.backdropUrl, 1600)}
+                        src={resolveMediaUrl(heroBp.backdropUrl || heroBp.posterUrl, 1600)}
                         alt={heroTitle}
                         blurhash={heroBp.blurhash}
                         dominantColor={heroBp.dominantColor}
@@ -647,12 +764,21 @@ export function AwardsPage() {
                 </AnimatePresence>
               </div>
 
-              {/* Left-only readability gradient on md+ (mobile stays bright & centered) */}
+              {/* Left-only readability gradient on md+ */}
               <div className="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-[#0B0C10]/86 via-[#0B0C10]/36 via-42% to-transparent md:block" />
-              {/* Vertical fade into solid #0B0C10 */}
+              {/* Mobile full-height poster readability fade into solid #0B0C10 */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
+                className="pointer-events-none absolute inset-0 md:hidden"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, rgba(11,12,16,0.58) 0%, rgba(11,12,16,0.12) 20%, rgba(11,12,16,0.10) 44%, rgba(11,12,16,0.70) 66%, rgba(11,12,16,0.94) 84%, #0B0C10 100%)',
+                }}
+              />
+              {/* Desktop vertical fade into solid #0B0C10 */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 hidden md:block"
                 style={{
                   background:
                     'linear-gradient(to bottom, rgba(11,12,16,0.52) 0%, rgba(11,12,16,0.10) 22%, rgba(11,12,16,0.24) 48%, rgba(11,12,16,0.84) 78%, #0B0C10 95%, #0B0C10 100%)',
@@ -660,15 +786,15 @@ export function AwardsPage() {
               />
             </div>
 
-            {/* Spacer matching the persistent floating sub-header height */}
-            <div aria-hidden="true" className="h-[116px] md:h-[124px]" />
+            {/* Spacer matching the persistent floating sub-header height on md+ */}
+            <div aria-hidden="true" className="hidden md:block md:h-[124px]" />
 
             {ceremonyQuery.isLoading ? (
               <div className="relative z-10 flex min-h-[260px] items-center justify-center md:h-[calc(100%-96px)]">
                 <CinemaLoader />
               </div>
             ) : (
-              <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col justify-between gap-6 px-4 pt-[170px] pb-8 sm:pt-[220px] md:h-[calc(100%-96px)] md:gap-0 md:px-10 md:pt-10 md:pb-14">
+              <div className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col justify-end gap-5 px-4 pt-[250px] pb-6 sm:pt-[300px] md:h-[calc(100%-96px)] md:justify-between md:gap-0 md:px-10 md:pt-10 md:pb-14">
                 {/* Hero edition numeral */}
                 <div className="max-w-xl">
                   <div className="flex items-center gap-2.5">
@@ -723,6 +849,23 @@ export function AwardsPage() {
                               ? `${heroBp.winsCount} 项获奖 / ${heroBp.nominationsCount} 项提名`
                               : `${heroBp.winsCount} wins / ${heroBp.nominationsCount} noms`}
                           </span>
+                          {/* Mobile single inline rating badge (matches Emmys & Golden Globes H5) */}
+                          <span className="md:hidden">
+                            {heroBp.ratings?.imdb != null && heroBp.ratings.imdb > 0 ? (
+                              <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                                IMDb <strong className="font-semibold text-white">{heroBp.ratings.imdb.toFixed(1)}</strong>
+                              </span>
+                            ) : heroBp.ratings?.douban != null && heroBp.ratings.douban > 0 ? (
+                              <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                                {lang === 'zh' ? '豆瓣' : 'Douban'}{' '}
+                                <strong className="font-semibold text-white">{heroBp.ratings.douban.toFixed(1)}</strong>
+                              </span>
+                            ) : heroBp.ratings?.tmdb != null && heroBp.ratings.tmdb > 0 ? (
+                              <span className="rounded bg-white/[0.12] px-1.5 py-0.5 text-xs text-zinc-100">
+                                TMDB <strong className="font-semibold text-white">{heroBp.ratings.tmdb.toFixed(1)}</strong>
+                              </span>
+                            ) : null}
+                          </span>
                         </div>
 
                         {(heroBp.ratings?.imdb ||
@@ -730,7 +873,7 @@ export function AwardsPage() {
                           heroBp.ratings?.mc ||
                           heroBp.ratings?.douban ||
                           heroBp.ratings?.tmdb) && (
-                          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums">
+                          <div className="mt-4 hidden flex-wrap items-center gap-2 text-xs xl:text-[13px] tabular-nums md:flex">
                             {heroBp.ratings.imdb != null && heroBp.ratings.imdb > 0 && (
                               <span className="rounded-full border border-white/15 bg-black/58 px-3 py-1 text-zinc-100">
                                 IMDb <strong className="font-semibold text-white">{heroBp.ratings.imdb.toFixed(1)}</strong>
@@ -928,7 +1071,7 @@ export function AwardsPage() {
                           }`}
                         >
                           {card.personProfileUrl ? (
-                            <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                            <div className="cinema-scrim-mask-tall pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
                               <CinemaImage
                                 src={resolveMediaUrl(card.personProfileUrl)}
                                 alt={card.recipientName || card.categoryNameZh}
@@ -1022,7 +1165,7 @@ export function AwardsPage() {
                           }`}
                         >
                           {card.filmBackdropUrl ? (
-                            <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                            <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
                               <CinemaImage
                                 src={resolveMediaUrl(card.filmBackdropUrl, 680)}
                                 alt={filmTitle || ''}
@@ -1049,7 +1192,7 @@ export function AwardsPage() {
                           />
 
                           {/* Top-left crisp category pill */}
-                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/50">
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/86 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)]">
                             {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                           </span>
 
@@ -1126,7 +1269,7 @@ export function AwardsPage() {
                           }`}
                         >
                           {card.filmBackdropUrl ? (
-                            <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
+                            <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden">
                               <CinemaImage
                                 src={resolveMediaUrl(card.filmBackdropUrl, 680)}
                                 alt={filmTitle || ''}
@@ -1153,7 +1296,7 @@ export function AwardsPage() {
                           />
 
                           {/* Top-left crisp category pill */}
-                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)] ring-1 ring-[var(--award-accent-border)]/45">
+                          <span className="absolute left-3.5 top-3.5 rounded-full bg-[#0B0C10]/86 px-3 py-1 text-xs font-medium text-[var(--award-accent-bright)]">
                             {lang === 'zh' ? card.categoryNameZh : card.categoryNameEn}
                           </span>
 
@@ -1379,8 +1522,8 @@ export function AwardsPage() {
                     {/* 2:3 Poster */}
                     <button
                       type="button"
-                      onClick={() => openDossier(item.tmdbId, item.ceremonyYear, item.titleOriginal || item.titleZh)}
-                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] text-left group-hover:-translate-y-1 group-hover:scale-[1.02] group-hover:shadow-[0_18px_40px_-4px_rgba(0,0,0,0.82),0_0_26px_1px_var(--award-accent-glow-strong)]"
+                      onClick={() => openDossier(item.tmdbId, item.ceremonyYear, item.titleOriginal || item.titleZh, item.mediaType)}
+                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] text-left group-hover:-translate-y-1 group-hover:shadow-[0_18px_40px_-4px_rgba(0,0,0,0.82),0_0_26px_1px_var(--award-accent-glow-strong)]"
                     >
                       {item.posterUrl ? (
                         <CinemaImage
@@ -1441,12 +1584,13 @@ export function AwardsPage() {
       {/* Film-Exclusive Dossier Drawer (PC Portal Right Slide / Mobile vaul Sheet) */}
       <OscarFilmDossierDrawer
         awardBody={awardBody}
-        mediaType={isEmmy ? 'tv' : 'movie'}
+        mediaType={urlMediaType}
         tmdbId={urlFilm && Number.isFinite(urlFilm) ? urlFilm : null}
         filmTitle={urlFilm ? null : urlFilmTitle}
         ceremonyYear={urlYear ?? activeYear}
         onClose={closeDossier}
         onJumpToFilm={handleJumpFromDossier}
+        onJumpToCrossAward={handleJumpToCrossAward}
       />
     </div>
   );

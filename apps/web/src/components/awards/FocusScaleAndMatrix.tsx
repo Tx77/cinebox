@@ -234,14 +234,14 @@ export function PrecisionFocusScale({
             {lang === 'zh' ? '媒体评分 vs 观众评分' : 'Critics vs Audience'}
           </span>
           {data.verdictZh && (
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300">
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs text-zinc-300">
               {lang === 'zh' ? data.verdictZh : data.verdictEn}
             </span>
           )}
         </div>
 
         {tightDelta && data.delta != null && (
-          <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--award-accent-bright)]">
+          <span className="rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)] px-2.5 py-0.5 text-xs tabular-nums text-[var(--award-accent-bright)]">
             {lang === 'zh' ? '分差' : 'Gap'} {data.delta > 0 ? `+${data.delta}` : data.delta}
           </span>
         )}
@@ -266,7 +266,7 @@ export function PrecisionFocusScale({
         {!tightDelta && data.delta != null && (
           <span
             style={{ left: `${clampLabelPct(spanMid)}%` }}
-            className="pointer-events-none absolute top-1 -translate-x-1/2 whitespace-nowrap text-[11px] tabular-nums text-zinc-400"
+            className="pointer-events-none absolute top-1 -translate-x-1/2 whitespace-nowrap text-xs tabular-nums text-zinc-400"
           >
             {lang === 'zh' ? '分差' : 'Gap'} {data.delta > 0 ? `+${data.delta}` : data.delta}
           </span>
@@ -314,7 +314,7 @@ export function PrecisionFocusScale({
       </div>
 
       {/* Numeric scale ticks */}
-      <div className="mt-0.5 flex justify-between text-[11px] tabular-nums text-zinc-500">
+      <div className="mt-0.5 flex justify-between text-xs tabular-nums text-zinc-500">
         <span>0</span>
         <span>20</span>
         <span>40</span>
@@ -379,13 +379,13 @@ export function TypographicScoreMatrix({
     if (!tmdbVal) return null;
     return (
       <div className="py-1">
-        <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-zinc-400">
+        <div className="text-xs font-medium uppercase tracking-[0.18em] text-zinc-400">
           TMDB
         </div>
         <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-zinc-100 md:text-[46px]">
           {tmdbVal}
         </div>
-        <div className="mt-1 text-xs text-zinc-400">
+        <div className="mt-1 text-[13px] text-zinc-400">
           {lang === 'zh' ? '社区评分' : 'Community score'}
         </div>
       </div>
@@ -396,13 +396,13 @@ export function TypographicScoreMatrix({
     <div className="relative flex items-center gap-6 py-1 md:gap-9">
       {data.criticsScore != null && (
         <div className="min-w-[82px]">
-          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-muted)]">
+          <div className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--award-accent-muted)]">
             {lang === 'zh' ? '媒体评分' : 'CRITICS'}
           </div>
           <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--award-accent-bright)] md:text-[46px]">
             {data.criticsScore}
           </div>
-          <div className="mt-1 text-xs text-zinc-400">
+          <div className="mt-1 text-[13px] text-zinc-400">
             {data.criticsSource === 'Metacritic' ? 'Metacritic' : 'Rotten Tomatoes'}
           </div>
         </div>
@@ -412,7 +412,7 @@ export function TypographicScoreMatrix({
         <div className="relative flex h-14 flex-col items-center justify-center">
           <div className="h-full w-px bg-white/[0.12]" />
           {data.verdictZh && (
-            <span className="absolute whitespace-nowrap rounded-full border border-white/10 bg-[#111319] px-2.5 py-0.5 text-[11px] tracking-[0.04em] text-zinc-300">
+            <span className="absolute whitespace-nowrap rounded-full border border-white/10 bg-[#111319] px-2.5 py-0.5 text-xs tracking-[0.04em] text-zinc-300">
               {lang === 'zh' ? data.verdictZh : data.verdictEn}
             </span>
           )}
@@ -421,13 +421,13 @@ export function TypographicScoreMatrix({
 
       {data.audienceDisplay10 != null && (
         <div className="min-w-[82px]">
-          <div className="text-[11px] xl:text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-audience-color)]/80">
+          <div className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--award-audience-color)]/80">
             {lang === 'zh' ? '观众评分' : 'AUDIENCE'}
           </div>
           <div className="mt-1 text-[38px] font-extralight leading-none tracking-tight tabular-nums text-[var(--award-audience-color)] md:text-[46px]">
             {data.audienceDisplay10}
           </div>
-          <div className="mt-1 truncate max-w-[160px] text-xs text-zinc-400">
+          <div className="mt-1 max-w-[160px] truncate text-[13px] text-zinc-400">
             {data.audienceSources.slice(0, 2).join(' · ')}
           </div>
         </div>

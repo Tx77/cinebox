@@ -303,13 +303,7 @@ export const WinningFilmsShowcase = memo(function WinningFilmsShowcase({
 
         {/* Backdrop image layer (stacked 16:9 on mobile, absolute full-bleed on md+) */}
         <div className="relative aspect-video w-full isolate overflow-hidden bg-[#0D0F14] md:absolute md:inset-0 md:aspect-auto md:h-full">
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 bottom-1 overflow-hidden md:bottom-2"
-            style={{
-              maskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 93%, transparent 100%)',
-              WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 58%, transparent 93%, transparent 100%)',
-            }}
-          >
+          <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-1 overflow-hidden md:bottom-2">
             <AnimatePresence mode="sync" initial={false}>
               <motion.div
                 key={`backdrop-${progressKey}`}

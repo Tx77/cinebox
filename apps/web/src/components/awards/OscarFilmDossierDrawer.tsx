@@ -7,6 +7,7 @@ import { Drawer } from 'vaul';
 import { ArrowUpRight, Play, X } from 'lucide-react';
 import {
   EMMY_TRACKS,
+  GLOBE_TRACKS,
   formatCeremonyOrdinal,
   getAwardBodyMeta,
   type AwardBody,
@@ -45,7 +46,14 @@ interface OscarFilmDossierDrawerProps {
   filmTitle?: string | null;
   ceremonyYear?: number;
   onClose: () => void;
-  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null) => void;
+  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null, mediaType?: MediaType) => void;
+  onJumpToCrossAward?: (
+    targetBody: AwardBody,
+    year: number,
+    tmdbId: number | null,
+    filmTitle: string | null,
+    mediaType: MediaType
+  ) => void;
 }
 
 function DossierBody({
@@ -53,11 +61,19 @@ function DossierBody({
   lang,
   onClose,
   onJumpToFilm,
+  onJumpToCrossAward,
 }: {
   dossier: AwardFilmDossier;
   lang: 'zh' | 'en';
   onClose: () => void;
-  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null) => void;
+  onJumpToFilm: (year: number, tmdbId: number | null, filmTitle?: string | null, mediaType?: MediaType) => void;
+  onJumpToCrossAward?: (
+    targetBody: AwardBody,
+    year: number,
+    tmdbId: number | null,
+    filmTitle: string | null,
+    mediaType: MediaType
+  ) => void;
 }) {
   const { openTrailer } = useApp();
   const { film, nominations, personArcs, stills } = dossier;
@@ -69,10 +85,13 @@ function DossierBody({
   const wins = nominations.filter((n) => n.isWinner);
   const snubs = nominations.filter((n) => !n.isWinner);
   const isEmmy = awardBody === 'emmys';
+  const isTvMedia = film.mediaType === 'tv';
   const hasMultiEdition = dossier.otherYears.length > 0;
-  const trackMeta = film.track ? EMMY_TRACKS.find((t) => t.key === film.track) : null;
-  const studioLabel = isEmmy ? film.network || film.studios[0] || null : film.studios[0] || null;
-  const showSeriesArc = isEmmy && Array.isArray(dossier.seriesArc) && dossier.seriesArc.length > 1;
+  const trackMeta = film.track
+    ? (EMMY_TRACKS.find((t) => t.key === film.track) ?? GLOBE_TRACKS.find((t) => t.key === film.track) ?? null)
+    : null;
+  const studioLabel = isTvMedia || awardBody === 'golden_globes' ? film.network || film.studios[0] || null : film.studios[0] || null;
+  const showSeriesArc = isTvMedia && Array.isArray(dossier.seriesArc) && dossier.seriesArc.length > 1;
   const allEditionsSorted = [
     {
       ceremonyYear: dossier.ceremonyYear,
@@ -121,14 +140,62 @@ function DossierBody({
 
         {/* Top actions */}
         <div className="absolute inset-x-4 top-6 z-10 flex items-center justify-between gap-2 sm:inset-x-8 sm:top-5 lg:inset-x-12 lg:top-6">
-          <button
-            type="button"
-            onClick={() => onJumpToFilm(dossier.ceremonyYear, null)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-accent-bright)] backdrop-blur-md transition hover:bg-[var(--award-accent-glow)]"
-          >
-            <AwardBodyIcon body={awardBody} size={14} className="text-[var(--award-accent-primary)]" />
-            {formatCeremonyOrdinal(dossier.ceremonyNumber)} · {dossier.ceremonyYear}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onJumpToFilm(dossier.ceremonyYear, null, null, film.mediaType)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--award-accent-border)] bg-black/48 px-3.5 py-1.5 text-xs xl:text-[13px] font-medium tabular-nums text-[var(--award-accent-bright)] backdrop-blur-md transition hover:bg-[var(--award-accent-glow)]"
+            >
+              <AwardBodyIcon body={awardBody} size={14} className="text-[var(--award-accent-primary)]" />
+              {formatCeremonyOrdinal(dossier.ceremonyNumber)} · {dossier.ceremonyYear}
+            </button>
+
+            {dossier.crossAwards?.map((ca) => {
+              const caMeta = getAwardBodyMeta(ca.awardBody);
+              const isOscarCa = ca.awardBody === 'oscars';
+              const caStyle = isOscarCa
+                ? 'border-[rgba(212,180,117,0.45)] bg-[rgba(212,180,117,0.16)] text-[#E8CF9C] hover:bg-[rgba(212,180,117,0.26)]'
+                : ca.awardBody === 'emmys'
+                  ? 'border-[rgba(219,214,203,0.42)] bg-[rgba(244,240,232,0.12)] text-[#F4F0E8] hover:bg-[rgba(244,240,232,0.22)]'
+                  : 'border-[rgba(196,131,107,0.42)] bg-[rgba(196,131,107,0.16)] text-[#E5B39B] hover:bg-[rgba(196,131,107,0.26)]';
+              const sameYrLabel =
+                ca.ceremonyYear === dossier.ceremonyYear
+                  ? lang === 'zh'
+                    ? `同年${caMeta.nameZh}`
+                    : `${caMeta.nameEn}`
+                  : lang === 'zh'
+                    ? `${ca.ceremonyYear} ${caMeta.nameZh}`
+                    : `${ca.ceremonyYear} ${caMeta.nameEn}`;
+              return (
+                <button
+                  key={`${ca.awardBody}-${ca.ceremonyYear}`}
+                  type="button"
+                  onClick={() =>
+                    onJumpToCrossAward?.(
+                      ca.awardBody,
+                      ca.ceremonyYear,
+                      film.tmdbId,
+                      film.titleOriginal || film.titleZh,
+                      film.mediaType
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium tabular-nums backdrop-blur-md transition ${caStyle}`}
+                >
+                  <AwardBodyIcon body={ca.awardBody} size={13} />
+                  <span>
+                    {ca.winsCount > 0
+                      ? lang === 'zh'
+                        ? `${sameYrLabel} ${ca.winsCount} 奖`
+                        : `${sameYrLabel} ${ca.winsCount}W`
+                      : lang === 'zh'
+                        ? `${sameYrLabel} ${ca.nominationsCount} 提`
+                        : `${sameYrLabel} ${ca.nominationsCount}N`}
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 opacity-85" />
+                </button>
+              );
+            })}
+          </div>
 
           <div className="flex items-center gap-2">
             {/* Only show library exit when this title exists in Cinebox media_items */}
@@ -177,7 +244,7 @@ function DossierBody({
                   </span>
                 </>
               )}
-              {!isEmmy && film.directorName && (
+              {!isTvMedia && film.directorName && (
                 <>
                   {(studioLabel || trackMeta) && <span className="text-zinc-600">·</span>}
                   <span>{lang === 'zh' ? `导演：${film.directorName}` : `Dir. ${film.directorName}`}</span>
@@ -254,7 +321,7 @@ function DossierBody({
               <button
                 key={oy.ceremonyYear}
                 type="button"
-                onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId, film.titleOriginal || film.titleZh)}
+                onClick={() => onJumpToFilm(oy.ceremonyYear, film.tmdbId, film.titleOriginal || film.titleZh, film.mediaType)}
                 className={`relative shrink-0 rounded-full border px-3.5 py-1 text-xs tabular-nums transition ${
                   oy.isCurrent
                     ? 'border-transparent font-semibold text-[#0B0C10]'
@@ -472,7 +539,7 @@ function DossierBody({
                       cumulativeTotals={dossier.cumulativeTotals}
                       activeYear={dossier.ceremonyYear}
                       lang={lang}
-                      onJumpToYear={(yr) => onJumpToFilm(yr, film.tmdbId, film.titleOriginal || film.titleZh)}
+                      onJumpToYear={(yr) => onJumpToFilm(yr, film.tmdbId, film.titleOriginal || film.titleZh, film.mediaType)}
                     />
                   ) : (
                     <div>
@@ -607,6 +674,7 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   ceremonyYear,
   onClose,
   onJumpToFilm,
+  onJumpToCrossAward,
 }: OscarFilmDossierDrawerProps) {
   const { lang, trailerItem } = useApp();
   const isMobile = useIsMobile();
@@ -663,6 +731,7 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
       lang={lang}
       onClose={onClose}
       onJumpToFilm={onJumpToFilm}
+      onJumpToCrossAward={onJumpToCrossAward}
     />
   );
 

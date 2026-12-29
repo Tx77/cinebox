@@ -1,6 +1,8 @@
 import {
   EMMY_CATEGORIES,
   EMMY_WIKIDATA_QID_MAP,
+  GOLDEN_GLOBE_CATEGORIES,
+  GOLDEN_GLOBE_WIKIDATA_QID_MAP,
   OSCAR_CATEGORIES,
   OSCAR_WIKIDATA_QID_MAP,
   formatCeremonyOrdinal,
@@ -73,6 +75,10 @@ const AWARD_VALUES_SPARQL = OSCAR_CATEGORIES.flatMap((c) => c.wikidataQids)
   .join(' ');
 
 const EMMY_AWARD_VALUES_SPARQL = EMMY_CATEGORIES.flatMap((c) => c.wikidataQids)
+  .map((q) => `wd:${q}`)
+  .join(' ');
+
+const GLOBE_AWARD_VALUES_SPARQL = GOLDEN_GLOBE_CATEGORIES.flatMap((c) => c.wikidataQids)
   .map((q) => `wd:${q}`)
   .join(' ');
 
@@ -832,6 +838,328 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
     };
   }
 
+  async fetchGoldenGlobesCeremonyFromWikidata(targetYear: number): Promise<{
+    ceremony: SeedCeremonyRecord;
+    awards: SeedAwardRecord[];
+  } | null> {
+    const targetEdition = targetYear - 1943;
+    const listRows = await this.runSparql(`
+SELECT DISTINCT ?ceremony ?edition ?date WHERE {
+  ?ceremony wdt:P31 wd:Q1011547 .
+  ?ceremony wdt:P393 ?edition .
+  OPTIONAL { ?ceremony wdt:P585 ?date . }
+  FILTER(STR(?edition) = "${targetEdition}")
+} LIMIT 5`);
+
+    const meta = listRows[0];
+    if (!meta?.ceremony?.value) return null;
+    const qid = String(meta.ceremony.value).split('/').pop()!;
+    const ceremonyDate = meta.date?.value ? String(meta.date.value).slice(0, 10) : null;
+    const ceremonyYear = targetYear;
+
+    const fetchSide = async (prop: 'P166' | 'P1411') => {
+      return this.runSparql(`
+SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?workTmdbMovie ?workTmdbTv ?workImdb ?workNet ?itemTmdbMovie ?itemTmdbTv ?itemImdb ?itemNet ?itemPersonTmdb ?recip ?recipEn ?recipZh ?recipTmdb WHERE {
+  VALUES ?award { ${GLOBE_AWARD_VALUES_SPARQL} }
+  ?item p:${prop} ?st .
+  ?st ps:${prop} ?award ; pq:P805 wd:${qid} .
+  BIND(EXISTS { ?item wdt:P31 wd:Q5 } AS ?isHuman)
+  OPTIONAL { ?item wdt:P4947 ?itemTmdbMovie . }
+  OPTIONAL { ?item wdt:P4983 ?itemTmdbTv . }
+  OPTIONAL { ?item wdt:P345 ?itemImdb . }
+  OPTIONAL { ?item wdt:P4985 ?itemPersonTmdb . }
+  OPTIONAL { ?item wdt:P449 ?itemNetNode . ?itemNetNode rdfs:label ?itemNet . FILTER(LANG(?itemNet) = "en") }
+  OPTIONAL {
+    ?st pq:P1686 ?work .
+    OPTIONAL { ?work wdt:P4947 ?workTmdbMovie . }
+    OPTIONAL { ?work wdt:P4983 ?workTmdbTv . }
+    OPTIONAL { ?work wdt:P345 ?workImdb . }
+    OPTIONAL { ?work wdt:P449 ?workNetNode . ?workNetNode rdfs:label ?workNet . FILTER(LANG(?workNet) = "en") }
+    OPTIONAL { ?work rdfs:label ?workEn . FILTER(LANG(?workEn) = "en") }
+    OPTIONAL { ?work rdfs:label ?workZh . FILTER(LANG(?workZh) = "zh-hans" || LANG(?workZh) = "zh-cn" || LANG(?workZh) = "zh") }
+  }
+  OPTIONAL {
+    ?st pq:P1346 ?recip .
+    OPTIONAL { ?recip wdt:P4985 ?recipTmdb . }
+    OPTIONAL { ?recip rdfs:label ?recipEn . FILTER(LANG(?recipEn) = "en") }
+    OPTIONAL { ?recip rdfs:label ?recipZh . FILTER(LANG(?recipZh) = "zh-hans" || LANG(?recipZh) = "zh-cn" || LANG(?recipZh) = "zh") }
+  }
+  OPTIONAL { ?item rdfs:label ?itemEn . FILTER(LANG(?itemEn) = "en") }
+  OPTIONAL { ?item rdfs:label ?itemZh . FILTER(LANG(?itemZh) = "zh-hans" || LANG(?itemZh) = "zh-cn" || LANG(?itemZh) = "zh") }
+}`);
+    };
+
+    const [winRows, nomRows] = await Promise.all([fetchSide('P166'), fetchSide('P1411')]);
+    const merged = new Map<string, SeedAwardRecord>();
+
+    const process = (rows: any[], isWinner: boolean) => {
+      for (const r of rows) {
+        const awardQid = String(r.award?.value ?? '').split('/').pop() ?? '';
+        const cat = GOLDEN_GLOBE_WIKIDATA_QID_MAP.get(awardQid);
+        if (!cat) continue;
+
+        const isTvCat = cat.mediaType === 'tv';
+        const isHuman = r.isHuman?.value === 'true';
+        let tmdbId: number | null = null;
+        let resolvedMediaType: 'movie' | 'tv' = cat.mediaType ?? 'movie';
+        let imdbId: string | null = null;
+        let filmTitleEn: string | null = null;
+        let filmTitleZh: string | null = null;
+        let personTmdbId: number | null = null;
+        let recipientName: string | null = null;
+        let network: string | null = null;
+
+        const pickId = (movieVal: any, tvVal: any) => {
+          if (isTvCat) {
+            if (tvVal?.value) return { id: Number(tvVal.value), mt: 'tv' as const };
+            if (movieVal?.value && (cat.key === 'best_tv_limited' || cat.key === 'best_tv_standup_comedy')) {
+              return { id: Number(movieVal.value), mt: 'movie' as const };
+            }
+            return { id: null, mt: 'tv' as const };
+          }
+          return movieVal?.value ? { id: Number(movieVal.value), mt: 'movie' as const } : { id: null, mt: 'movie' as const };
+        };
+
+        if (isHuman) {
+          personTmdbId = r.itemPersonTmdb?.value ? Number(r.itemPersonTmdb.value) : null;
+          recipientName = (!isQidLabel(r.itemZh?.value) ? r.itemZh.value : null) || r.itemEn?.value || null;
+          const picked = pickId(r.workTmdbMovie, r.workTmdbTv);
+          tmdbId = picked.id;
+          resolvedMediaType = picked.mt;
+          imdbId = r.workImdb?.value || null;
+          filmTitleEn = r.workEn?.value || null;
+          filmTitleZh = !isQidLabel(r.workZh?.value) ? r.workZh.value : null;
+          network = normalizeEmmyNetwork(r.workNet?.value);
+          if (!filmTitleEn && !filmTitleZh && !tmdbId && !imdbId) continue;
+        } else {
+          const useWork = !r.itemTmdbMovie && !r.itemTmdbTv && !r.itemImdb && (r.workTmdbMovie || r.workTmdbTv || r.workImdb);
+          const picked = useWork ? pickId(r.workTmdbMovie, r.workTmdbTv) : pickId(r.itemTmdbMovie, r.itemTmdbTv);
+          tmdbId = picked.id;
+          resolvedMediaType = picked.mt;
+          imdbId = (useWork ? r.workImdb?.value : r.itemImdb?.value) || null;
+          filmTitleEn = (useWork ? r.workEn?.value : r.itemEn?.value) || null;
+          const rawZh = useWork ? r.workZh?.value : r.itemZh?.value;
+          filmTitleZh = !isQidLabel(rawZh) ? rawZh : null;
+          network = normalizeEmmyNetwork(useWork ? r.workNet?.value : r.itemNet?.value);
+          if (r.recip) {
+            personTmdbId = r.recipTmdb?.value ? Number(r.recipTmdb.value) : null;
+            recipientName = (!isQidLabel(r.recipZh?.value) ? r.recipZh.value : null) || r.recipEn?.value || null;
+          }
+        }
+
+        if (imdbId && !/^tt\d+$/i.test(imdbId)) imdbId = null;
+        if (tmdbId && !Number.isFinite(tmdbId)) tmdbId = null;
+        if (personTmdbId && !Number.isFinite(personTmdbId)) personTmdbId = null;
+        if (!filmTitleEn && !filmTitleZh) continue;
+
+        const workKey = tmdbId
+          ? `t:${resolvedMediaType}:${tmdbId}`
+          : imdbId
+            ? `i:${imdbId.toLowerCase()}`
+            : `n:${normKey(filmTitleEn || filmTitleZh)}`;
+        const key = cat.allowMultiplePerTitle
+          ? `${cat.key}|${workKey}|${personTmdbId || normKey(recipientName)}`
+          : `${cat.key}|${workKey}`;
+
+        const prev = merged.get(key);
+        if (!prev) {
+          merged.set(key, {
+            awardBody: 'golden_globes',
+            ceremonyYear,
+            ceremonyNumber: targetEdition,
+            categoryKey: cat.key,
+            categoryNameZh: cat.nameZh,
+            categoryGroup: cat.group,
+            isWinner,
+            tmdbId,
+            mediaType: resolvedMediaType,
+            imdbId,
+            filmTitleZh,
+            filmTitleEn,
+            personTmdbId,
+            recipientName,
+            characterOrNote: null,
+            track: cat.track ?? null,
+            network,
+            seasonNumber: null,
+            source: 'wikidata',
+          });
+        } else {
+          prev.isWinner = prev.isWinner || isWinner;
+          prev.tmdbId = prev.tmdbId ?? tmdbId;
+          prev.imdbId = prev.imdbId ?? imdbId;
+          prev.filmTitleZh = prev.filmTitleZh ?? filmTitleZh;
+          prev.filmTitleEn = prev.filmTitleEn ?? filmTitleEn;
+          prev.personTmdbId = prev.personTmdbId ?? personTmdbId;
+          prev.recipientName = prev.recipientName ?? recipientName;
+          prev.network = prev.network ?? network;
+        }
+      }
+    };
+
+    process(winRows, true);
+    process(nomRows, false);
+    const awards = [...merged.values()];
+    const topWon = getAwardBodyMeta('golden_globes').topCategoryKeys.every((k) =>
+      awards.some((a) => a.categoryKey === k && a.isWinner)
+    );
+    const winningCategories = new Set(awards.filter((a) => a.isWinner).map((a) => a.categoryKey)).size;
+    const status: SeedCeremonyRecord['status'] =
+      topWon && winningCategories >= 20 ? 'finalized' : awards.length > 0 ? 'partial' : 'upcoming';
+
+    return {
+      ceremony: {
+        awardBody: 'golden_globes',
+        ceremonyNumber: targetEdition,
+        ceremonyYear,
+        ceremonyDate,
+        status,
+      },
+      awards,
+    };
+  }
+
+  async fetchGoldenGlobesCeremonyFromWikipediaFallback(targetYear: number): Promise<{
+    ceremony: SeedCeremonyRecord;
+    awards: SeedAwardRecord[];
+  } | null> {
+    const cfg = this.configManager.get();
+    if (!cfg.ai.baseUrl || !cfg.ai.model || (!cfg.ai.apiKey && cfg.ai.preset !== 'ollama')) {
+      return null;
+    }
+    const edition = targetYear - 1943;
+    const title = `${formatCeremonyOrdinal(edition)}_Golden_Globe_Awards`;
+    const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(title)}&format=json`;
+    const res = await fetchExternal(apiUrl, {
+      proxyUrl: cfg.proxyUrl,
+      timeoutMs: 25000,
+      headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      query?: { pages?: Record<string, { extract?: string }> };
+    };
+    const pages = Object.values(data.query?.pages ?? {});
+    const extract = pages[0]?.extract ?? '';
+    if (extract.length < 400) return null;
+
+    const cleanBase = cfg.ai.baseUrl.trim().replace(/\/+$/, '');
+    const chatUrl = cleanBase.endsWith('/chat/completions')
+      ? cleanBase
+      : `${cleanBase}/chat/completions`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (cfg.ai.apiKey) headers.Authorization = `Bearer ${cfg.ai.apiKey}`;
+
+    const catKeys = GOLDEN_GLOBE_CATEGORIES.map((c) => c.key).join('|');
+    const aiRes = await fetch(chatUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.ai.model,
+        temperature: 0,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: `Extract Golden Globe Awards film & TV winners/nominees (excluding podcasting/honorary awards) from Wikipedia text. Return strict JSON: {"ceremonyDate":"YYYY-MM-DD|null","items":[{"categoryKey":"${catKeys}","isWinner":true,"filmTitleEn":"...","recipientName":"...|null","network":"A24|Searchlight|Universal|Warner Bros.|Netflix|HBO|HBO Max|FX|Apple TV+|Hulu|Prime Video|AMC|Showtime|ABC|NBC|CBS|FOX|Disney+|Peacock|null"}]}`,
+          },
+          { role: 'user', content: extract.slice(0, 14000) },
+        ],
+      }),
+    });
+    if (!aiRes.ok) return null;
+    const aiBody = (await aiRes.json()) as { choices?: { message?: { content?: string } }[] };
+    const content = aiBody.choices?.[0]?.message?.content;
+    if (!content) return null;
+    const parsed = JSON.parse(content) as {
+      ceremonyDate?: string | null;
+      items?: {
+        categoryKey: string;
+        isWinner: boolean;
+        filmTitleEn: string;
+        recipientName?: string | null;
+        network?: string | null;
+      }[];
+    };
+    const items = parsed.items ?? [];
+    if (items.length === 0) return null;
+
+    const validCatMap = new Map(GOLDEN_GLOBE_CATEGORIES.map((c) => [c.key, c]));
+    const awards: SeedAwardRecord[] = [];
+    for (const item of items) {
+      const cat = validCatMap.get(item.categoryKey);
+      if (!cat || !item.filmTitleEn) continue;
+      let tmdbId: number | null = null;
+      let mediaType: 'movie' | 'tv' = cat.mediaType ?? 'movie';
+      if (cfg.tmdbApiKey) {
+        try {
+          if (mediaType === 'tv') {
+            const sr = await this.tmdb.request<{ results?: TmdbTvSearchCandidate[] }>('/search/tv', {
+              query: item.filmTitleEn,
+              language: 'en-US',
+            });
+            tmdbId = pickBestEmmyTvCandidate(sr.results ?? [], item.filmTitleEn, targetYear);
+            if (!tmdbId && (cat.key === 'best_tv_limited' || cat.key === 'best_tv_standup_comedy')) {
+              const mr = await this.tmdb.request<{ results?: { id: number }[] }>('/search/movie', {
+                query: item.filmTitleEn,
+                year: targetYear - 1,
+                language: 'en-US',
+              });
+              if (mr.results?.[0]?.id) {
+                tmdbId = mr.results[0].id;
+                mediaType = 'movie';
+              }
+            }
+          } else {
+            const sr = await this.tmdb.request<{ results?: { id: number }[] }>('/search/movie', {
+              query: item.filmTitleEn,
+              year: targetYear - 1,
+              language: 'en-US',
+            });
+            if (sr.results?.[0]?.id) tmdbId = sr.results[0].id;
+          }
+        } catch {
+          // leave null on quota or lookup miss
+        }
+      }
+      awards.push({
+        awardBody: 'golden_globes',
+        ceremonyYear: targetYear,
+        ceremonyNumber: edition,
+        categoryKey: cat.key,
+        categoryNameZh: cat.nameZh,
+        categoryGroup: cat.group,
+        isWinner: Boolean(item.isWinner),
+        tmdbId,
+        mediaType,
+        imdbId: null,
+        filmTitleZh: null,
+        filmTitleEn: item.filmTitleEn,
+        personTmdbId: null,
+        recipientName: item.recipientName ?? null,
+        characterOrNote: null,
+        track: cat.track ?? null,
+        network: normalizeEmmyNetwork(item.network),
+        seasonNumber: null,
+        source: 'wikipedia',
+      });
+    }
+
+    const hasTop = getAwardBodyMeta('golden_globes').topCategoryKeys.some((k) =>
+      awards.some((a) => a.categoryKey === k && a.isWinner)
+    );
+    return {
+      ceremony: {
+        awardBody: 'golden_globes',
+        ceremonyNumber: edition,
+        ceremonyYear: targetYear,
+        ceremonyDate: parsed.ceremonyDate ?? null,
+        status: hasTop ? 'partial' : 'upcoming',
+      },
+      awards,
+    };
+  }
+
   async syncCeremony(
     targetYear = new Date().getFullYear(),
     opts: { force?: boolean; body?: AwardBody } = {}
@@ -839,19 +1167,6 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
     const body: AwardBody = opts.body ?? 'oscars';
     const meta = getAwardBodyMeta(body);
     const edition = meta.estimateCeremonyNumber(targetYear);
-
-    if (body !== 'oscars' && body !== 'emmys') {
-      return {
-        ceremonyYear: targetYear,
-        ceremonyNumber: edition,
-        source: 'skipped',
-        status: 'upcoming',
-        awardsCount: 0,
-        winnersCount: 0,
-        enqueuedMedia: 0,
-        message: `${meta.nameZh} 自动同步适配器尚未接入`,
-      };
-    }
 
     if (!opts.force && this.isCeremonyFinalized(targetYear, body)) {
       return {
@@ -870,7 +1185,9 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
     const wdPromise =
       body === 'emmys'
         ? this.fetchEmmyCeremonyFromWikidata(targetYear)
-        : this.fetchCeremonyFromWikidata(targetYear);
+        : body === 'golden_globes'
+          ? this.fetchGoldenGlobesCeremonyFromWikidata(targetYear)
+          : this.fetchCeremonyFromWikidata(targetYear);
     let fetched = await wdPromise.catch((err) => {
       console.warn(`[AwardsSync] Wikidata failed for ${body} ${targetYear}:`, err instanceof Error ? err.message : err);
       return null;
@@ -880,7 +1197,9 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
       const wpPromise =
         body === 'emmys'
           ? this.fetchEmmyCeremonyFromWikipediaFallback(targetYear)
-          : this.fetchCeremonyFromWikipediaFallback(targetYear);
+          : body === 'golden_globes'
+            ? this.fetchGoldenGlobesCeremonyFromWikipediaFallback(targetYear)
+            : this.fetchCeremonyFromWikipediaFallback(targetYear);
       const fallback = await wpPromise.catch(() => null);
       if (fallback && fallback.awards.length > 0) {
         fetched = fallback;

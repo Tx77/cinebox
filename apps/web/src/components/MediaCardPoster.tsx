@@ -147,18 +147,20 @@ export function MediaCardPoster({
             setLongPressed(false);
           }
         }}
-        className="cinema-card-motion relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#13151B] md:group-hover:z-20 md:group-hover:-translate-y-1.5 md:group-hover:scale-[1.035] md:group-hover:shadow-[0_24px_54px_rgba(0,0,0,0.78)]"
+        className="cinema-card-motion relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] md:group-hover:z-20 md:group-hover:-translate-y-1.5 md:group-hover:shadow-[0_24px_54px_rgba(0,0,0,0.78)]"
       >
         {posterUrl ? (
-          <CinemaImage
-            src={posterUrl}
-            alt={primary}
-            blurhash={item.blurhash}
-            dominantColor={item.dominantColor}
-            className="h-full w-full"
-            imgClassName="object-cover md:group-hover:scale-[1.03]"
-            fallbackText={primary}
-          />
+          <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
+            <CinemaImage
+              src={posterUrl}
+              alt={primary}
+              blurhash={item.blurhash}
+              dominantColor={item.dominantColor}
+              className="h-full w-full"
+              imgClassName="cinema-img-motion object-cover md:group-hover:scale-[1.04]"
+              fallbackText={primary}
+            />
+          </div>
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-zinc-900 px-3 text-center text-xs text-zinc-400">
             {primary}
@@ -171,7 +173,7 @@ export function MediaCardPoster({
             className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums transition-opacity duration-200 md:left-2 md:top-2 md:text-[11px] md:group-hover:opacity-0 ${
               rank <= 3
                 ? 'bg-amber-200/95 text-[#0B0C10] shadow-sm'
-                : 'bg-[#0B0C10]/82 text-zinc-100 ring-1 ring-white/15'
+                : 'bg-[#0B0C10]/86 text-zinc-100'
             }`}
           >
             #{rank}
@@ -188,11 +190,11 @@ export function MediaCardPoster({
 
         {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}
         {score ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/80 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums ring-1 ring-white/[0.08] md:hidden">
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums md:hidden">
             {score.value}
           </span>
         ) : upcoming ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 ring-1 ring-white/[0.08] md:hidden">
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 md:hidden">
             {lang === 'zh' ? '待映' : 'Soon'}
           </span>
         ) : null}

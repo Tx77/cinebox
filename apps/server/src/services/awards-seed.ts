@@ -397,6 +397,7 @@ export function upsertCeremonyAndAwards(
          person_tmdb_id, recipient_name, character_or_note, track, network, season_number, dedupe_key, source, created_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(award_body, ceremony_year, category_key, dedupe_key) DO UPDATE SET
+         category_name_zh = excluded.category_name_zh,
          is_winner = MAX(media_awards.is_winner, excluded.is_winner),
          tmdb_id = COALESCE(media_awards.tmdb_id, excluded.tmdb_id),
          imdb_id = COALESCE(media_awards.imdb_id, excluded.imdb_id),

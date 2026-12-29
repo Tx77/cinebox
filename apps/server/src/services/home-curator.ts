@@ -17,6 +17,7 @@ import {
   resolveCuratedDay,
 } from './tonight-picker.js';
 import { queryTop10Boards } from './top-rated.js';
+import { buildAwardsShowcase } from './awards-showcase.js';
 
 interface LiteCuratorRow {
   id: number;
@@ -916,6 +917,8 @@ export function curateHomePayload(
     items: pickCards(archPicked.map((a) => a.id)),
   };
 
+  const awardsShowcase = buildAwardsShowcase(db);
+
   return {
     curatedDay,
     seed,
@@ -936,6 +939,7 @@ export function curateHomePayload(
     trailerLounge,
     archaeology,
     genreCovers: {},
+    awardsShowcase,
     stats: {
       totalItems,
       demoItems,

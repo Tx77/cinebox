@@ -245,6 +245,9 @@ html body[data-scroll-locked] {
 
 /* Shared Tailwind v4 safe motion utilities (explicitly transitions standalone scale/translate) */
 .cinema-card-motion {
+  isolation: isolate;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   transition-property: transform, scale, translate, box-shadow, opacity, background-color;
   transition-duration: 380ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
@@ -254,6 +257,18 @@ html body[data-scroll-locked] {
   transition-property: transform, scale, opacity;
   transition-duration: 560ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Eliminates Chromium/Skia rounded-corner anti-aliased bright-image bleed under dark scrims
+   by fading image alpha to 0 above the bottom border-radius curve. */
+.cinema-scrim-mask {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 56%, transparent 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 56%, transparent 88%, transparent 100%);
+}
+
+.cinema-scrim-mask-tall {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 66%, transparent 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 66%, transparent 90%, transparent 100%);
 }
 
 .awards-chronicle-item {
