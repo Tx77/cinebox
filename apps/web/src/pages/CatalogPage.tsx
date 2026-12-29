@@ -76,7 +76,10 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
     if (sort !== 'rating') next.set('sort', sort);
     if (minRating > 0) next.set('minRating', String(minRating));
     if (hideWatched) next.set('hideWatched', 'true');
-    setSearchParams(next, { replace: true });
+    const currentQuery = window.location.search.replace(/^\?/, '');
+    if (next.toString() !== currentQuery) {
+      setSearchParams(next, { replace: true });
+    }
   }, [section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
 
   const catalogQuery = useInfiniteQuery({
@@ -401,21 +404,12 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
         </div>
       ) : (
         <>
-          <motion.div
+          <div
             key={`${section}-${topScope}-${type}-${genre}-${region}-${yearStop}-${provider}-${sort}-${minRating}-${hideWatched}-${vibe}`}
             className="mt-6 grid grid-cols-3 gap-3 md:grid-cols-6 md:gap-4"
           >
-            {items.map((item, idx) => (
-              <motion.div
-                key={item.id}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.36,
-                  delay: Math.min(idx % 36, 11) * 0.025,
-                  ease: CINEMA_EASE,
-                }}
-              >
+            {items.map((item, idx) => {
+              const card = (
                 <MediaCardPoster
                   item={item}
                   showStatusDot
@@ -423,9 +417,26 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                   rank={section === 'top_rated' && sort === 'rating' ? idx + 1 : undefined}
                   onLongPress={(m) => setLongPressItem(m)}
                 />
-              </motion.div>
-            ))}
-          </motion.div>
+              );
+              if (idx % 36 < 18) {
+                return (
+                  <motion.div
+                    key={item.id}
+                    initial={{ opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.36,
+                      delay: Math.min(idx % 36, 11) * 0.025,
+                      ease: CINEMA_EASE,
+                    }}
+                  >
+                    {card}
+                  </motion.div>
+                );
+              }
+              return <div key={item.id}>{card}</div>;
+            })}
+          </div>
 
           <div ref={loadMoreRef} className="mt-8 flex min-h-10 items-center justify-center py-4">
             {isFetchingNextPage ? (

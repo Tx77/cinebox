@@ -1,7 +1,10 @@
 import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { LayoutGroup, motion } from 'motion/react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Bookmark, Compass, Grid2x2, Layers, Search, Settings2, User } from 'lucide-react';
+import { api } from '../lib/api';
+import { getLocalDayString } from '../lib/color';
 import { useApp } from '../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 import { CinemaLoader } from './CinemaLoader';
@@ -23,8 +26,54 @@ const MOBILE_TABS = [
   { to: '/lists', labelZh: '片单', labelEn: 'Lists', icon: Bookmark },
 ];
 
+const preloadedRoutes = new Set<string>();
+function preloadRoute(path: string, qc: QueryClient) {
+  if (preloadedRoutes.has(path)) return;
+  preloadedRoutes.add(path);
+  if (path === '/') {
+    const day = getLocalDayString();
+    void qc.prefetchQuery({
+      queryKey: ['home', day, ''],
+      queryFn: () => api.getHome({ day }),
+      staleTime: 5 * 60_000,
+    });
+  } else if (path === '/catalog') {
+    void import('../pages/CatalogPage');
+    void qc.prefetchInfiniteQuery({
+      queryKey: ['catalog', '', 'all', 'all', 'all', 'all', 'all', 'all', '', '', 'rating', 0, false],
+      initialPageParam: 1,
+      queryFn: ({ pageParam }) =>
+        api.getCatalog({
+          type: 'all',
+          hideWatched: false,
+          sort: 'rating',
+          page: pageParam,
+          limit: 36,
+        }),
+      getNextPageParam: (lastPage) =>
+        lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
+      staleTime: 5 * 60_000,
+    });
+  } else if (path === '/discover') {
+    void import('../pages/DiscoverPage');
+    void qc.prefetchQuery({
+      queryKey: ['discover'],
+      queryFn: api.getDiscover,
+      staleTime: 5 * 60_000,
+    });
+  } else if (path === '/lists') {
+    void import('../pages/ListsPage');
+    void qc.prefetchQuery({
+      queryKey: ['lists'],
+      queryFn: api.getLists,
+      staleTime: 5 * 60_000,
+    });
+  }
+}
+
 export function Layout() {
   const { lang, toggleLang, setSearchOpen, setSettingsOpen, readOnly } = useApp();
+  const qc = useQueryClient();
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
 
@@ -42,7 +91,7 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-[#0B0C10] text-zinc-100">
       {/* PC Top Sticky Navbar (strictly NO bottom dock on PC) */}
-      <header className="fixed inset-x-0 top-0 z-50">
+      <header className="fixed inset-x-0 top-0 z-50 [transform:translateZ(0)]">
         {/* Top gradient layer (visible at scroll top) */}
         <div
           aria-hidden="true"
@@ -53,8 +102,8 @@ export function Layout() {
         {/* Scrolled frosted glass layer (fades completely to opacity-0 at top — zero hairline) */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 border-b border-white/[0.08] bg-[#0B0C10]/92 shadow-[0_8px_28px_rgba(0,0,0,0.55)] backdrop-blur-xl transition-opacity duration-300 ${
-            scrolled ? 'opacity-100' : 'opacity-0'
+          className={`pointer-events-none absolute inset-0 border-b border-white/[0.08] bg-[#0B0C10]/92 shadow-[0_8px_28px_rgba(0,0,0,0.55)] transition-opacity duration-300 ${
+            scrolled ? 'opacity-100 backdrop-blur-xl' : 'opacity-0'
           }`}
         />
         <div className="relative mx-auto flex h-16 max-w-[1600px] items-center justify-between px-4 md:px-10">
@@ -68,33 +117,37 @@ export function Layout() {
               <span className="text-[15px] font-bold tracking-[0.14em]">CINEBOX</span>
             </Link>
 
-            <nav className="hidden items-center gap-6 md:flex">
-              {PC_NAV.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    `relative py-1 text-[14px] transition ${
-                      isActive ? 'font-semibold text-white' : 'text-zinc-300/80 hover:text-white'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      {lang === 'zh' ? item.labelZh : item.labelEn}
-                      {isActive && (
-                        <motion.span
-                          layoutId="pc-nav-indicator"
-                          transition={TAB_SPRING}
-                          className="absolute -bottom-[1px] inset-x-0 h-[2px] rounded-full bg-white"
-                        />
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              ))}
-            </nav>
+            <LayoutGroup id="pc-nav">
+              <nav className="hidden items-center gap-6 md:flex">
+                {PC_NAV.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onMouseEnter={() => preloadRoute(item.to, qc)}
+                    onFocus={() => preloadRoute(item.to, qc)}
+                    className={({ isActive }) =>
+                      `relative py-1 text-[14px] transition ${
+                        isActive ? 'font-semibold text-white' : 'text-zinc-300/80 hover:text-white'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {lang === 'zh' ? item.labelZh : item.labelEn}
+                        {isActive && (
+                          <motion.span
+                            layoutId="pc-nav-indicator"
+                            transition={TAB_SPRING}
+                            className="absolute -bottom-[1px] inset-x-0 h-[2px] rounded-full bg-white will-change-transform"
+                          />
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </nav>
+            </LayoutGroup>
           </div>
 
           <div className="flex items-center gap-2.5">

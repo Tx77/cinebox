@@ -261,6 +261,11 @@ html body[data-scroll-locked] {
   contain-intrinsic-size: 200px 360px;
 }
 
+.discover-section-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
+}
+
 .cinema-skeleton {
   position: relative;
   overflow: hidden;

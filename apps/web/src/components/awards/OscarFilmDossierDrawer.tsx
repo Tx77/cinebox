@@ -183,11 +183,34 @@ function DossierBody({
                   <span>{lang === 'zh' ? `导演：${film.directorName}` : `Dir. ${film.directorName}`}</span>
                 </>
               )}
-              {film.releaseYear && (
-                <>
-                  {(studioLabel || trackMeta || (!isEmmy && film.directorName)) && <span className="text-zinc-600">·</span>}
-                  <span>{film.releaseYear}</span>
-                </>
+              {isEmmy ? (
+                (film.seasonNumber != null || film.seasonAirYear != null || film.releaseYear != null) && (
+                  <>
+                    {(studioLabel || trackMeta) && <span className="text-zinc-600">·</span>}
+                    <span>
+                      {film.seasonNumber != null && film.seasonAirYear != null
+                        ? lang === 'zh'
+                          ? `第 ${film.seasonNumber} 季 · ${film.seasonAirYear}`
+                          : `S${film.seasonNumber} · ${film.seasonAirYear}`
+                        : film.seasonNumber != null
+                          ? lang === 'zh'
+                            ? `第 ${film.seasonNumber} 季`
+                            : `S${film.seasonNumber}`
+                          : film.seasonAirYear != null
+                            ? `${film.seasonAirYear}`
+                            : lang === 'zh'
+                              ? `${film.releaseYear} 首播`
+                              : `Premiered ${film.releaseYear}`}
+                    </span>
+                  </>
+                )
+              ) : (
+                film.releaseYear && (
+                  <>
+                    {(studioLabel || trackMeta || film.directorName) && <span className="text-zinc-600">·</span>}
+                    <span>{film.releaseYear}</span>
+                  </>
+                )
               )}
               {!isEmmy && film.runtimeMinutes && (
                 <>
@@ -585,7 +608,7 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   onClose,
   onJumpToFilm,
 }: OscarFilmDossierDrawerProps) {
-  const { lang } = useApp();
+  const { lang, trailerItem } = useApp();
   const isMobile = useIsMobile();
   const awardMeta = getAwardBodyMeta(awardBody);
   const hasTmdb = tmdbId !== null && tmdbId > 0;
@@ -612,11 +635,12 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (trailerItem) return;
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, trailerItem]);
 
   const innerContent = dossierQuery.isLoading ? (
     <div className="flex min-h-[380px] items-center justify-center">
@@ -643,14 +667,33 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   );
 
   // Mobile (< md): vaul bottom sheet covering 4-Tab nav (z-[90]/z-[91], borderless rounded-t-3xl)
+  // Never toggle `modal` while open (causes Radix Dialog hook-count crash #300); guard outside/Escape events instead.
   if (isMobile) {
     return (
-      <Drawer.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <Drawer.Root
+        open={open}
+        dismissible={!trailerItem}
+        onOpenChange={(next) => {
+          if (!next && !trailerItem) onClose();
+        }}
+      >
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-[90] bg-black/78 backdrop-blur-sm" />
           <Drawer.Content
             data-award-theme={awardBody}
             aria-label={lang === 'zh' ? `${awardMeta.nameZh}档案` : `${awardMeta.nameEn} Dossier`}
+            onPointerDownOutside={(e) => {
+              if (trailerItem) e.preventDefault();
+            }}
+            onInteractOutside={(e) => {
+              if (trailerItem) e.preventDefault();
+            }}
+            onFocusOutside={(e) => {
+              if (trailerItem) e.preventDefault();
+            }}
+            onEscapeKeyDown={(e) => {
+              if (trailerItem) e.preventDefault();
+            }}
             className="awards-typography fixed inset-x-0 bottom-0 z-[91] flex max-h-[92dvh] flex-col isolate overflow-hidden rounded-t-3xl bg-[#0E1015] shadow-[0_-18px_52px_rgba(0,0,0,0.86)] outline-none [transform:translateZ(0)]"
           >
             <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center">

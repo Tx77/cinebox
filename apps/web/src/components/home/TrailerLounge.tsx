@@ -40,7 +40,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [manualPaused, setManualPaused] = useState(false);
-  const [inView, setInView] = useState(true);
+  const [inView, setInView] = useState(false);
   const [transition, setTransition] = useState<ActiveParticleTransition | null>(null);
   const [tabHidden, setTabHidden] = useState(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
@@ -65,8 +65,9 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
     remainingRef.current = TRAILER_SLIDE_MS;
   }, [firstId]);
 
-  // Preload all trailer backdrop images into memory for instant particle morph transitions
+  // Preload trailer backdrop images into memory only when section nears viewport
   useEffect(() => {
+    if (!inView) return;
     let alive = true;
     for (const item of items) {
       const url = resolveMediaUrl(item.media.backdropUrl || item.media.posterUrl, 1280);
@@ -78,7 +79,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
     return () => {
       alive = false;
     };
-  }, [items]);
+  }, [items, inView]);
 
   useEffect(() => {
     const el = sectionRef.current;
@@ -87,7 +88,7 @@ export function TrailerLounge({ items }: TrailerLoungeProps) {
       (entries) => {
         if (entries[0]) setInView(entries[0].isIntersecting);
       },
-      { threshold: 0.25 }
+      { rootMargin: '300px 0px', threshold: 0.01 }
     );
     observer.observe(el);
     return () => observer.disconnect();

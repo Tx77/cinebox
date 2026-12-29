@@ -24,6 +24,50 @@ export const WIKIMEDIA_USER_AGENT =
 
 export const AWARDS_MEDIA_SYNC_QUOTA_RESERVE = 80;
 
+export interface TmdbTvSearchCandidate {
+  id: number;
+  name?: string;
+  original_name?: string;
+  first_air_date?: string;
+}
+
+/**
+ * Pick the best TMDB TV search candidate for an Emmy ceremony year while rejecting
+ * future reboots/remakes whose premiere year is strictly greater than `ceremonyYear`.
+ */
+export function pickBestEmmyTvCandidate(
+  results: TmdbTvSearchCandidate[],
+  titleEn: string,
+  ceremonyYear: number
+): number | null {
+  if (!Array.isArray(results) || results.length === 0) return null;
+  const targetNorm = titleEn.trim().toLowerCase().replace(/\s+/g, ' ');
+
+  const scored: { id: number; exact: boolean; gap: number; hasDate: boolean; idx: number }[] = [];
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (!r || !Number.isFinite(r.id) || r.id <= 0) continue;
+    const rawYear = r.first_air_date && r.first_air_date.length >= 4 ? Number(r.first_air_date.slice(0, 4)) : NaN;
+    const hasDate = Number.isFinite(rawYear) && rawYear >= 1900 && rawYear <= 2100;
+    if (hasDate && rawYear > ceremonyYear) continue;
+
+    const nameNorm = (r.name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const origNorm = (r.original_name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const exact = Boolean(targetNorm && (nameNorm === targetNorm || origNorm === targetNorm));
+    const gap = hasDate ? ceremonyYear - rawYear : Number.POSITIVE_INFINITY;
+    scored.push({ id: r.id, exact, gap, hasDate, idx: i });
+  }
+
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => {
+    if (a.exact !== b.exact) return a.exact ? -1 : 1;
+    if (a.hasDate !== b.hasDate) return a.hasDate ? -1 : 1;
+    if (a.gap !== b.gap) return a.gap - b.gap;
+    return a.idx - b.idx;
+  });
+  return scored[0].id;
+}
+
 const AWARD_VALUES_SPARQL = OSCAR_CATEGORIES.flatMap((c) => c.wikidataQids)
   .map((q) => `wd:${q}`)
   .join(' ');
@@ -703,7 +747,7 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
         messages: [
           {
             role: 'system',
-            content: `Extract Primetime Emmy Awards winners & key nominees from the Wikipedia text. Return strict JSON: {"ceremonyDate":"YYYY-MM-DD|null","items":[{"categoryKey":"${catKeys}","isWinner":true,"filmTitleEn":"...","recipientName":"...|null","network":"HBO|HBO Max|FX|Netflix|Apple TV+|Hulu|Prime Video|AMC|Showtime|ABC|NBC|CBS|FOX|Disney+|Peacock|null"}]}`,
+            content: `Extract Primetime Emmy Awards winners & key nominees from the Wikipedia text. Return strict JSON: {"ceremonyDate":"YYYY-MM-DD|null","items":[{"categoryKey":"${catKeys}","isWinner":true,"filmTitleEn":"...","recipientName":"...|null","network":"HBO|HBO Max|FX|Netflix|Apple TV+|Hulu|Prime Video|AMC|Showtime|ABC|NBC|CBS|FOX|Disney+|Peacock|null","seasonNumber":null}]}`,
           },
           { role: 'user', content: extract.slice(0, 14000) },
         ],
@@ -721,6 +765,7 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
         filmTitleEn: string;
         recipientName?: string | null;
         network?: string | null;
+        seasonNumber?: number | null;
       }[];
     };
     const items = parsed.items ?? [];
@@ -734,15 +779,21 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
       let tmdbId: number | null = null;
       if (cfg.tmdbApiKey) {
         try {
-          const sr = await this.tmdb.request<{ results?: { id: number }[] }>('/search/tv', {
+          const sr = await this.tmdb.request<{ results?: TmdbTvSearchCandidate[] }>('/search/tv', {
             query: item.filmTitleEn,
             language: 'en-US',
           });
-          if (sr.results?.[0]?.id) tmdbId = sr.results[0].id;
+          tmdbId = pickBestEmmyTvCandidate(sr.results ?? [], item.filmTitleEn, targetYear);
         } catch {
           // leave null on quota or lookup miss
         }
       }
+      const seasonNumber =
+        typeof item.seasonNumber === 'number' &&
+        Number.isInteger(item.seasonNumber) &&
+        item.seasonNumber > 0
+          ? item.seasonNumber
+          : null;
       awards.push({
         awardBody: 'emmys',
         ceremonyYear: targetYear,
@@ -761,7 +812,7 @@ SELECT DISTINCT ?item ?itemEn ?itemZh ?isHuman ?award ?work ?workEn ?workZh ?wor
         characterOrNote: null,
         track: cat.track ?? null,
         network: normalizeEmmyNetwork(item.network),
-        seasonNumber: null,
+        seasonNumber,
         source: 'wikipedia',
       });
     }

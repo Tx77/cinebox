@@ -122,7 +122,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
       {/* Floating minimal toast stack */}
-      <div className="pointer-events-none fixed bottom-20 left-1/2 z-[120] flex -translate-x-1/2 flex-col items-center gap-2 md:bottom-8">
+      <div className="pointer-events-none fixed bottom-20 left-1/2 z-[140] flex -translate-x-1/2 flex-col items-center gap-2 md:bottom-8">
         {toasts.map((t) => (
           <div
             key={t.id}

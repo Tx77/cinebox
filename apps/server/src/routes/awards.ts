@@ -210,6 +210,95 @@ function loadFilmNotesMap(db: CineboxDb, awardBody: AwardBody, year: number): Ma
   return map;
 }
 
+interface TvSeasonBrief {
+  seasonNumber: number;
+  airDate: string | null;
+}
+
+function loadTvSeasonsMap(db: CineboxDb, mediaIds: number[]): Map<number, TvSeasonBrief[]> {
+  const map = new Map<number, TvSeasonBrief[]>();
+  if (mediaIds.length === 0) return map;
+  const unique = [...new Set(mediaIds)];
+  const ph = unique.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT media_id, season_number, air_date
+       FROM tv_seasons
+       WHERE media_id IN (${ph}) AND season_number > 0
+       ORDER BY media_id ASC, season_number ASC`
+    )
+    .all(...unique) as { media_id: number; season_number: number; air_date: string | null }[];
+  for (const r of rows) {
+    const arr = map.get(r.media_id);
+    const entry = { seasonNumber: r.season_number, airDate: r.air_date };
+    if (arr) arr.push(entry);
+    else map.set(r.media_id, [entry]);
+  }
+  return map;
+}
+
+function parseAirYear(airDate: string | null | undefined): number | null {
+  if (!airDate || airDate.length < 4) return null;
+  const y = Number(airDate.slice(0, 4));
+  return Number.isFinite(y) && y >= 1900 && y <= 2100 ? y : null;
+}
+
+/**
+ * Resolve the competing Emmy season & premiere year for a ceremony year using TMDB `tv_seasons`.
+ * Official Primetime Emmy eligibility window: June 1 of (year - 1) through May 31 of year.
+ */
+function resolveEmmySeasonForYear(
+  seasons: TvSeasonBrief[],
+  ceremonyYear: number,
+  explicitSeasonNumber?: number | null
+): { seasonNumber: number; airYear: number | null } | null {
+  if (explicitSeasonNumber != null) {
+    const exact = seasons.find((s) => s.seasonNumber === explicitSeasonNumber);
+    return {
+      seasonNumber: explicitSeasonNumber,
+      airYear: exact ? parseAirYear(exact.airDate) : null,
+    };
+  }
+  if (seasons.length === 0) return null;
+
+  const dated = seasons.filter((s) => Boolean(s.airDate && /^\d{4}-\d{2}-\d{2}/.test(s.airDate)));
+  if (dated.length === 0) return null;
+
+  const winStart = `${ceremonyYear - 1}-06-01`;
+  const winEnd = `${ceremonyYear}-05-31`;
+  const inWindow = dated.filter((s) => s.airDate! >= winStart && s.airDate! <= winEnd);
+  if (inWindow.length > 0) {
+    const pick = inWindow[inWindow.length - 1];
+    return { seasonNumber: pick.seasonNumber, airYear: parseAirYear(pick.airDate) };
+  }
+
+  // Hanging-episode fallback: season premiered Mar 1 – May 31 of (year - 1)
+  const hangStart = `${ceremonyYear - 1}-03-01`;
+  const hanging = dated.filter((s) => s.airDate! >= hangStart && s.airDate! < winStart);
+  if (hanging.length > 0) {
+    const pick = hanging[hanging.length - 1];
+    return { seasonNumber: pick.seasonNumber, airYear: parseAirYear(pick.airDate) };
+  }
+
+  // Split final-season fallback (e.g. Breaking Bad S5 Part 2): latest season aired in [(year-2)-06-01, (year-1)-02-28]
+  const lastDated = dated[dated.length - 1];
+  const splitStart = `${ceremonyYear - 2}-06-01`;
+  const splitEnd = `${ceremonyYear - 1}-02-28`;
+  if (lastDated.airDate! >= splitStart && lastDated.airDate! <= splitEnd) {
+    return { seasonNumber: lastDated.seasonNumber, airYear: parseAirYear(lastDated.airDate) };
+  }
+
+  // Single-season limited series fallback within [ceremonyYear - 1, ceremonyYear]
+  if (seasons.length === 1) {
+    const sy = parseAirYear(lastDated.airDate);
+    if (sy != null && sy >= ceremonyYear - 1 && sy <= ceremonyYear) {
+      return { seasonNumber: lastDated.seasonNumber, airYear: sy };
+    }
+  }
+
+  return null;
+}
+
 function aggregateFilmsForCeremony(
   db: CineboxDb,
   awardBody: AwardBody,
@@ -221,6 +310,7 @@ function aggregateFilmsForCeremony(
   const trailerMap = loadTrailerMap(db, mediaIds);
   const directorMap = loadDirectorMap(db, mediaIds);
   const notesMap = loadFilmNotesMap(db, awardBody, year);
+  const seasonsMap = awardBody === 'emmys' ? loadTvSeasonsMap(db, mediaIds) : null;
 
   const grouped = new Map<string, JoinedAwardRow[]>();
   for (const r of rows) {
@@ -332,6 +422,17 @@ function aggregateFilmsForCeremony(
     const citationZh =
       rep.tmdb_id ? notesMap.get(`${rep.media_type}:${rep.tmdb_id}`) ?? null : null;
 
+    const explicitSeason =
+      group.find((r) => r.season_number != null)?.season_number ?? null;
+    const seasonMatch =
+      awardBody === 'emmys'
+        ? resolveEmmySeasonForYear(
+            (rep.media_id && seasonsMap?.get(rep.media_id)) || [],
+            year,
+            explicitSeason
+          )
+        : null;
+
     out.push({
       tmdbId: rep.tmdb_id,
       mediaId: rep.media_id,
@@ -367,6 +468,12 @@ function aggregateFilmsForCeremony(
       curatedTags,
       track: resolvedTrack,
       network: resolvedNetwork,
+      ...(awardBody === 'emmys'
+        ? {
+            seasonNumber: seasonMatch?.seasonNumber ?? null,
+            seasonAirYear: seasonMatch?.airYear ?? null,
+          }
+        : {}),
     });
   }
 
@@ -837,15 +944,24 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       nominationsCount: allFilmRows.length,
       editionsCount: yearsMap.size,
     };
+    const repMediaId = allFilmRows.find((r) => r.media_id !== null)?.media_id ?? null;
+    const showSeasons =
+      body === 'emmys' && repMediaId != null
+        ? loadTvSeasonsMap(db, [repMediaId]).get(repMediaId) ?? []
+        : [];
     const seriesArc = [...yearsMap.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([y, v]) => ({
-        ceremonyYear: y,
-        ceremonyNumber: v.ceremonyNumber,
-        seasonNumber: v.seasonNumber,
-        winsCount: v.wins,
-        nominationsCount: v.noms,
-      }));
+      .map(([y, v]) => {
+        const sm = body === 'emmys' ? resolveEmmySeasonForYear(showSeasons, y, v.seasonNumber) : null;
+        return {
+          ceremonyYear: y,
+          ceremonyNumber: v.ceremonyNumber,
+          seasonNumber: sm?.seasonNumber ?? v.seasonNumber,
+          ...(body === 'emmys' ? { seasonAirYear: sm?.airYear ?? null } : {}),
+          winsCount: v.wins,
+          nominationsCount: v.noms,
+        };
+      });
 
     const activeYear =
       reqYear && yearsMap.has(reqYear)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -61,9 +61,19 @@ function findCachedMediaCard(qc: QueryClient, targetId: number): MediaCard | und
     if (hit) return hit;
   }
 
-  for (const [, catalog] of qc.getQueriesData<CatalogResponse>({ queryKey: ['catalog'] })) {
-    const hit = catalog?.items?.find((m) => m.id === targetId);
-    if (hit) return hit;
+  for (const [, catalog] of qc.getQueriesData<CatalogResponse | InfiniteData<CatalogResponse>>({
+    queryKey: ['catalog'],
+  })) {
+    if (!catalog) continue;
+    if ('pages' in catalog && Array.isArray(catalog.pages)) {
+      for (const page of catalog.pages) {
+        const hit = page?.items?.find((m) => m.id === targetId);
+        if (hit) return hit;
+      }
+    } else if ('items' in catalog && Array.isArray(catalog.items)) {
+      const hit = catalog.items.find((m) => m.id === targetId);
+      if (hit) return hit;
+    }
   }
 
   for (const [, lists] of qc.getQueriesData<ListsPayload>({ queryKey: ['lists'] })) {
@@ -182,7 +192,7 @@ function VideoThumbCard({
         )
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-      <span className="cinema-card-motion absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm group-hover:scale-[1.08] group-hover:bg-white group-hover:text-black">
+      <span className="cinema-card-motion absolute inset-0 m-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#0B0C10]/72 text-white group-hover:scale-[1.08] group-hover:bg-white group-hover:text-black">
         <Play className="ml-0.5 h-5 w-5 fill-current" />
       </span>
       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 p-3.5">
@@ -460,7 +470,7 @@ export function DetailPage() {
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="absolute left-4 top-18 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur-sm md:hidden"
+          className="absolute left-4 top-18 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#0B0C10]/72 text-white md:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
         </button>

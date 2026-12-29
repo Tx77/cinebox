@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { Copy, ExternalLink, Play, X } from 'lucide-react';
@@ -24,8 +26,10 @@ function formatVideoType(type: string | null, lang: 'zh' | 'en'): string {
 
 export function TrailerModal() {
   const { trailerItem, closeTrailer, lang, toast } = useApp();
+  const location = useLocation();
   const [playing, setPlaying] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined);
+  const openedLocationKeyRef = useRef<string | null>(null);
 
   const itemId = trailerItem?.item.id;
   const detailQuery = useQuery({
@@ -39,6 +43,21 @@ export function TrailerModal() {
     setPlaying(false);
     setSelectedKey(trailerItem?.videoKey);
   }, [trailerItem?.videoKey, trailerItem?.item.id]);
+
+  // Close trailer if browser/hardware Back triggers a route change while open
+  useEffect(() => {
+    if (!trailerItem) {
+      openedLocationKeyRef.current = null;
+      return;
+    }
+    if (openedLocationKeyRef.current === null) {
+      openedLocationKeyRef.current = location.key;
+      return;
+    }
+    if (location.key !== openedLocationKeyRef.current) {
+      closeTrailer();
+    }
+  }, [trailerItem, location.key, closeTrailer]);
 
   const item = trailerItem?.item;
   const videoTitle = trailerItem?.videoTitle;
@@ -70,7 +89,9 @@ export function TrailerModal() {
     ? `https://www.youtube-nocookie.com/embed/${activeKey}?autoplay=1&rel=0&modestbranding=1`
     : null;
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {trailerItem && item && (
         <motion.div
@@ -78,8 +99,11 @@ export function TrailerModal() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
-          onClick={closeTrailer}
+          className="pointer-events-auto fixed inset-0 z-[130] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
+          onClick={(e) => {
+            e.stopPropagation();
+            closeTrailer();
+          }}
         >
           <motion.div
             role="dialog"
@@ -104,8 +128,11 @@ export function TrailerModal() {
           <button
             type="button"
             aria-label="Close trailer"
-            onClick={closeTrailer}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeTrailer();
+            }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -224,6 +251,7 @@ export function TrailerModal() {
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

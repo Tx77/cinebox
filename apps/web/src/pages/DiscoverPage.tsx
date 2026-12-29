@@ -445,7 +445,13 @@ export function DiscoverPage() {
                           idx === 0 ? '-mr-3 opacity-80' : 'z-10'
                         }`}
                       >
-                        <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                        <img
+                          src={resolveMediaUrl(pUrl, 320) || undefined}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
                       </div>
                     ))}
                   </div>
@@ -458,7 +464,7 @@ export function DiscoverPage() {
 
       {/* 4. Flagship Studios & Networks Showcase */}
       {show('studios') && data.studios.length > 0 && (
-        <motion.section {...sectionRevealProps} className="mx-auto max-w-[1600px] px-4 md:px-10">
+        <motion.section {...sectionRevealProps} className="discover-section-cv mx-auto -my-4 max-w-[1600px] px-4 py-4 md:px-10">
           <div className="mb-4 flex items-baseline justify-between">
             <h2 className="text-[19px] font-semibold tracking-tight text-white md:text-[22px]">
               {lang === 'zh' ? '王牌厂牌与出品方' : 'Studios & Networks'}
@@ -517,7 +523,13 @@ export function DiscoverPage() {
                   <div className="flex shrink-0 items-center gap-1">
                     {st.previewPosters.slice(0, 3).map((pUrl) => (
                       <div key={pUrl} className="aspect-[2/3] w-8 overflow-hidden rounded-md border border-white/15 bg-zinc-900">
-                        <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                        <img
+                          src={resolveMediaUrl(pUrl, 320) || undefined}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
                       </div>
                     ))}
                   </div>
@@ -530,7 +542,7 @@ export function DiscoverPage() {
 
       {/* 5. Director Auteur Editorial Cards */}
       {show('masters') && data.directors.length > 0 && (
-        <motion.section id="discover-masters" {...sectionRevealProps} className="mx-auto max-w-[1600px] scroll-mt-24 px-4 md:px-10">
+        <motion.section id="discover-masters" {...sectionRevealProps} className="discover-section-cv mx-auto -my-4 max-w-[1600px] scroll-mt-24 px-4 py-4 md:px-10">
           <div className="mb-4 flex items-baseline justify-between">
             <h2 className="text-[19px] font-semibold tracking-tight text-white md:text-[22px]">
               {lang === 'zh' ? '大师导演志' : 'Auteur Directors'}
@@ -607,7 +619,13 @@ export function DiscoverPage() {
                       <div className="mt-2.5 flex items-center gap-1.5">
                         {dir.previewPosters.slice(0, 3).map((pUrl) => (
                           <div key={pUrl} className="aspect-[2/3] w-7 overflow-hidden rounded border border-white/15 bg-zinc-900">
-                            <CinemaImage src={resolveMediaUrl(pUrl, 320)} alt="" className="h-full w-full" imgClassName="object-cover" />
+                            <img
+                              src={resolveMediaUrl(pUrl, 320) || undefined}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                            />
                           </div>
                         ))}
                         <span className="ml-auto text-[11px] text-zinc-500 transition group-hover:text-zinc-200">
@@ -625,7 +643,7 @@ export function DiscoverPage() {
 
       {/* 6. Cinema Era Filmstrip */}
       {show('eras') && data.eras.length > 0 && (
-        <motion.section {...sectionRevealProps} className="mx-auto max-w-[1600px] px-4 md:px-10">
+        <motion.section {...sectionRevealProps} className="discover-section-cv mx-auto -my-4 max-w-[1600px] px-4 py-4 md:px-10">
           <div className="mb-4 flex items-baseline justify-between">
             <h2 className="text-[19px] font-semibold tracking-tight text-white md:text-[22px]">
               {lang === 'zh' ? '影史年代巡礼' : 'Through the Eras'}
@@ -667,7 +685,7 @@ export function DiscoverPage() {
 
       {/* 7. Featured Cast Horizontal Filmstrip */}
       {show('cast') && data.actors.length > 0 && (
-        <motion.section {...sectionRevealProps} className="mx-auto max-w-[1600px] px-4 md:px-10">
+        <motion.section {...sectionRevealProps} className="discover-section-cv mx-auto -my-4 max-w-[1600px] px-4 py-4 md:px-10">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-[19px] font-semibold tracking-tight text-white md:text-[22px]">

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Bookmark, Check, EyeOff, Play, Plus, Tv } from 'lucide-react';
@@ -38,6 +38,7 @@ export function MediaCardPoster({
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
   const timerRef = useRef<number | null>(null);
+  const backdropPreloadTimerRef = useRef<number | null>(null);
   const [longPressed, setLongPressed] = useState(false);
 
   const { primary, secondary } = getDisplayTitles(item, lang);
@@ -56,7 +57,32 @@ export function MediaCardPoster({
       queryFn: () => api.getMediaDetail(item.id),
       staleTime: 60_000,
     });
+    if (backdropPreloadTimerRef.current) {
+      window.clearTimeout(backdropPreloadTimerRef.current);
+    }
+    const backdropUrl = resolveMediaUrl(item.backdropUrl, 1600);
+    if (backdropUrl) {
+      backdropPreloadTimerRef.current = window.setTimeout(() => {
+        const img = new Image();
+        img.src = backdropUrl;
+      }, 100);
+    }
   };
+
+  const cancelBackdropPreload = () => {
+    if (backdropPreloadTimerRef.current) {
+      window.clearTimeout(backdropPreloadTimerRef.current);
+      backdropPreloadTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (backdropPreloadTimerRef.current) {
+        window.clearTimeout(backdropPreloadTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleTouchStart = () => {
     if (!onLongPress) return;
@@ -108,6 +134,7 @@ export function MediaCardPoster({
     <div
       className="group relative flex flex-col"
       onMouseEnter={prefetch}
+      onMouseLeave={cancelBackdropPreload}
       onTouchStart={handleTouchStart}
       onTouchEnd={clearLongPress}
       onTouchMove={clearLongPress}
@@ -161,11 +188,11 @@ export function MediaCardPoster({
 
         {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}
         {score ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-black/68 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums backdrop-blur-xs md:hidden">
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/80 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums ring-1 ring-white/[0.08] md:hidden">
             {score.value}
           </span>
         ) : upcoming ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-black/68 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 backdrop-blur-xs md:hidden">
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 ring-1 ring-white/[0.08] md:hidden">
             {lang === 'zh' ? '待映' : 'Soon'}
           </span>
         ) : null}

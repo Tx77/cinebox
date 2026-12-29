@@ -95,7 +95,6 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
   const [spotlightTmdbId, setSpotlightTmdbId] = useState<number | null>(null);
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
   const [networkFilter, setNetworkFilter] = useState<string | null>(null);
-  const [craftTabSelected, setCraftTabSelected] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const [inView, setInView] = useState(true);
@@ -149,7 +148,6 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
   // Reset local states on year change
   useEffect(() => {
     setNetworkFilter(null);
-    setCraftTabSelected(false);
     setSelectedKey(null);
     setHoveredRowKey(null);
     slideRemainingRef.current = AUTO_SLIDE_MS;
@@ -157,7 +155,6 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
 
   // Reset selection & timer on track switch
   useEffect(() => {
-    setCraftTabSelected(false);
     setSelectedKey(null);
     setHoveredRowKey(null);
     slideRemainingRef.current = AUTO_SLIDE_MS;
@@ -170,21 +167,12 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
     topNetworks.reduce((sum, n) => sum + Math.max(0, n.wins), 0)
   );
 
-  const craftOnlyFilms = useMemo(
-    () => detail.winningFilms.filter((f) => !f.track),
-    [detail.winningFilms]
-  );
-  const isCraftTab = !networkFilter && craftTabSelected && craftOnlyFilms.length > 0;
-
   const channelFilms = useMemo(() => {
     if (networkFilter) {
       return detail.winningFilms.filter((f) => f.network === networkFilter);
     }
-    if (isCraftTab) {
-      return craftOnlyFilms;
-    }
     return detail.winningFilms.filter((f) => f.track === activeTrack);
-  }, [detail.winningFilms, activeTrack, networkFilter, isCraftTab, craftOnlyFilms]);
+  }, [detail.winningFilms, activeTrack, networkFilter]);
 
   const featuredFilm: AwardFilmQueueItem | null = useMemo(() => {
     if (channelFilms.length === 0) return null;
@@ -219,7 +207,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
     [channelFilms, activeIdx]
   );
 
-  const progressKey = `${year}-${networkFilter ?? (isCraftTab ? 'craft' : activeTrack)}-${featuredKey}`;
+  const progressKey = `${year}-${networkFilter ?? activeTrack}-${featuredKey}`;
   useEffect(() => {
     if (prevProgressKeyRef.current !== progressKey) {
       prevProgressKeyRef.current = progressKey;
@@ -242,7 +230,6 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
   }, [progressKey, isPaused, featuredFilm, stepFilm]);
 
   const actingHonors = useMemo(() => {
-    if (isCraftTab) return [];
     const orderMap = new Map<string, number>([
       [`best_${activeTrack}_actor`, 0],
       [`best_${activeTrack}_actress`, 1],
@@ -253,12 +240,9 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
     return detail.actingDirectingWinners
       .filter((c) => c.track === activeTrack)
       .sort((a, b) => (orderMap.get(a.categoryKey) ?? 99) - (orderMap.get(b.categoryKey) ?? 99));
-  }, [detail.actingDirectingWinners, activeTrack, isCraftTab]);
+  }, [detail.actingDirectingWinners, activeTrack]);
 
   const craftHonors = useMemo(() => {
-    if (isCraftTab) {
-      return detail.craftWinners.filter((c) => !c.track);
-    }
     const writing = detail.craftWinners.filter(
       (c) => c.track === activeTrack && c.categoryKey.includes('writing')
     );
@@ -267,7 +251,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
     );
     const general = detail.craftWinners.filter((c) => !c.track);
     return [...writing, ...guest, ...general];
-  }, [detail.craftWinners, activeTrack, isCraftTab]);
+  }, [detail.craftWinners, activeTrack]);
 
   const isHonorLit = (card: AwardHonorCard) =>
     spotlightTmdbId !== null && card.tmdbId !== null && card.tmdbId === spotlightTmdbId;
@@ -450,14 +434,13 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.1]">
           <div className="no-scrollbar flex items-center gap-7 overflow-x-auto sm:gap-10">
             {EMMY_TRACKS.map((tr, idx) => {
-              const isAct = !networkFilter && !isCraftTab && activeTrack === tr.key;
+              const isAct = !networkFilter && activeTrack === tr.key;
               return (
                 <button
                   key={tr.key}
                   type="button"
                   onClick={() => {
                     setNetworkFilter(null);
-                    setCraftTabSelected(false);
                     onSelectTrack(tr.key);
                   }}
                   className={`relative flex shrink-0 items-baseline gap-2.5 pb-3.5 text-left transition ${
@@ -490,45 +473,6 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                 </button>
               );
             })}
-            {craftOnlyFilms.length > 0 && (
-              <button
-                key="craft-only"
-                type="button"
-                onClick={() => {
-                  setNetworkFilter(null);
-                  setCraftTabSelected(true);
-                  setSelectedKey(null);
-                  slideRemainingRef.current = AUTO_SLIDE_MS;
-                }}
-                className={`relative flex shrink-0 items-baseline gap-2.5 pb-3.5 text-left transition ${
-                  isCraftTab ? 'text-white' : 'text-zinc-300/80 hover:text-white'
-                }`}
-              >
-                <span
-                  className={`text-xs xl:text-[13px] font-medium tabular-nums ${
-                    isCraftTab ? 'text-[var(--award-accent-bright)]' : 'text-zinc-400'
-                  }`}
-                >
-                  04
-                </span>
-                <span className="text-lg font-semibold tracking-tight xl:text-xl">
-                  {lang === 'zh' ? '工艺' : 'Craft'}
-                </span>
-                <span className="hidden text-xs uppercase tracking-[0.16em] text-zinc-400 sm:inline">
-                  Craft
-                </span>
-                <span className="text-xs xl:text-[13px] tabular-nums text-zinc-400">
-                  {craftOnlyFilms.length}
-                </span>
-                {isCraftTab && (
-                  <motion.span
-                    layoutId="emmy-workbench-track-line"
-                    transition={TAB_SPRING}
-                    className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[var(--award-accent-bright)]"
-                  />
-                )}
-              </button>
-            )}
           </div>
 
           {networkFilter && (
@@ -636,6 +580,22 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                           <span className="text-[var(--award-accent-bright)]">{featuredFilm.network}</span>
                         </>
                       )}
+                      {(featuredFilm.seasonNumber != null || featuredFilm.seasonAirYear != null) && (
+                        <>
+                          <span className="text-zinc-500">·</span>
+                          <span className="text-zinc-200">
+                            {featuredFilm.seasonNumber != null && featuredFilm.seasonAirYear != null
+                              ? lang === 'zh'
+                                ? `第 ${featuredFilm.seasonNumber} 季 · ${featuredFilm.seasonAirYear}`
+                                : `S${featuredFilm.seasonNumber} · ${featuredFilm.seasonAirYear}`
+                              : featuredFilm.seasonNumber != null
+                                ? lang === 'zh'
+                                  ? `第 ${featuredFilm.seasonNumber} 季`
+                                  : `S${featuredFilm.seasonNumber}`
+                                : `${featuredFilm.seasonAirYear}`}
+                          </span>
+                        </>
+                      )}
                       {featuredFilm.isBestPictureWinner && (
                         <>
                           <span className="text-zinc-500">·</span>
@@ -708,13 +668,9 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                     ? lang === 'zh'
                       ? `${networkFilter} 获奖剧集`
                       : `${networkFilter} WINNERS`
-                    : isCraftTab
-                      ? lang === 'zh'
-                        ? '工艺获奖剧集'
-                        : 'CRAFT WINNERS'
-                      : lang === 'zh'
-                        ? `${activeTrack === 'limited' ? '限定剧' : activeTrack === 'comedy' ? '喜剧类' : '剧情类'}获奖剧集`
-                        : 'WINNING SERIES'}
+                    : lang === 'zh'
+                      ? `${activeTrack === 'limited' ? '限定剧' : activeTrack === 'comedy' ? '喜剧类' : '剧情类'}获奖剧集`
+                      : 'WINNING SERIES'}
                 </span>
                 <span className="tabular-nums text-zinc-400">{channelFilms.length}</span>
               </div>

@@ -28,10 +28,10 @@ export function ProviderBadge({
   const label = isProminent ? def.label : def.shortLabel;
 
   const styleClasses = isProminent
-    ? 'inline-flex items-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 py-1 text-[11px] font-medium text-zinc-100 ring-1 ring-white/[0.14] backdrop-blur-md transition hover:bg-white/[0.18] hover:ring-white/30'
+    ? 'inline-flex items-center gap-1.5 rounded-full bg-[#0B0C10]/68 px-2.5 py-1 text-[11px] font-medium text-zinc-100 ring-1 ring-white/[0.14] transition hover:bg-white/[0.18] hover:ring-white/30'
     : isCard
-      ? 'inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-medium text-zinc-100/90 ring-1 ring-white/[0.08] backdrop-blur-sm'
-      : 'inline-flex items-center gap-1 rounded bg-black/48 px-1.5 py-[2px] text-[9px] font-medium tracking-wide text-zinc-200/80 backdrop-blur-xs';
+      ? 'inline-flex items-center gap-1.5 rounded-md bg-[#0B0C10]/76 px-2 py-0.5 text-[10px] font-medium text-zinc-100/90 ring-1 ring-white/[0.1]'
+      : 'inline-flex items-center gap-1 rounded bg-[#0B0C10]/76 px-1.5 py-[2px] text-[9px] font-medium tracking-wide text-zinc-200/85 ring-1 ring-white/[0.08]';
 
   const dotSize = isProminent ? 'h-1.5 w-1.5' : isCard ? 'h-[5px] w-[5px]' : 'h-1 w-1 opacity-80';
 

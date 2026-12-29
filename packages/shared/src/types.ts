@@ -688,6 +688,8 @@ export interface AwardFilmQueueItem {
   curatedTags: AwardCuratedTagKey[];
   track?: string | null;
   network?: string | null;
+  seasonNumber?: number | null;
+  seasonAirYear?: number | null;
 }
 
 export interface AwardHonorCard {
@@ -767,6 +769,7 @@ export interface AwardFilmDossier {
     ceremonyYear: number;
     ceremonyNumber: number;
     seasonNumber: number | null;
+    seasonAirYear?: number | null;
     winsCount: number;
     nominationsCount: number;
   }[];

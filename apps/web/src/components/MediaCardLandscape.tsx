@@ -66,13 +66,13 @@ export function MediaCardLandscape({
           )}
 
           {showEpisodeBadge && item.episodeStatus ? (
-            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 backdrop-blur-sm">
+            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-[#0B0C10]/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100">
               {item.userState?.progressText
                 ? `${item.userState.progressText} · ${item.episodeStatus}`
                 : item.episodeStatus}
             </span>
           ) : upcoming && item.releaseDate ? (
-            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums backdrop-blur-sm transition-opacity duration-200 group-hover:opacity-0">
+            <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-[#0B0C10]/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums transition-opacity duration-200 group-hover:opacity-0">
               {lang === 'zh' ? `待映 · ${item.releaseDate}` : `Upcoming · ${item.releaseDate}`}
             </span>
           ) : null}

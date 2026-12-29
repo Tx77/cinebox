@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createCineboxApp } from '../src/app.js';
 import { runMigrations } from '../src/db/migrations.js';
 import { buildAwardDedupeKey, importAwardSeed, importOscarsSeed, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
+import { pickBestEmmyTvCandidate } from '../src/services/awards-sync.js';
 import { getTodayUtc } from '../src/services/quota.js';
 
 describe('Oscars 30-Year Archive & Sync Integration', () => {
@@ -1118,5 +1119,156 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       appCtx?.db.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('resolves exact competing Emmy seasonNumber and seasonAirYear from tv_seasons while guarding remake mismatches', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-emmy-seasons-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: dir });
+      const db = appCtx.db;
+      const now = new Date().toISOString();
+
+      const insMedia = db.prepare(
+        `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, release_date, created_at, updated_at)
+         VALUES (?, 'tv', ?, ?, ?, ?, ?, ?)`
+      );
+      const stMediaId = Number(insMedia.run(66732, '怪奇物语', 'Stranger Things', 2016, '2016-07-15', now, now).lastInsertRowid);
+      const foMediaId = Number(insMedia.run(106379, '辐射', 'Fallout', 2024, '2024-04-10', now, now).lastInsertRowid);
+      const shMediaId = Number(insMedia.run(95480, '流人', 'Slow Horses', 2022, '2022-04-01', now, now).lastInsertRowid);
+      const scMediaId = Number(insMedia.run(999001, '实习医生风云', 'Scrubs', 2026, '2026-02-25', now, now).lastInsertRowid);
+
+      const insSeason = db.prepare(
+        `INSERT INTO tv_seasons (media_id, season_number, name, episode_count, air_date)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      // Stranger Things: S1 2016 .. S5 2025-11-26 (in 2026 Emmy window)
+      insSeason.run(stMediaId, 1, '第 1 季', 8, '2016-07-15');
+      insSeason.run(stMediaId, 5, '第 5 季', 8, '2025-11-26');
+      // Fallout: S1 2024-04-10, S2 2025-12-16 (in 2026 window)
+      insSeason.run(foMediaId, 1, '第 1 季', 8, '2024-04-10');
+      insSeason.run(foMediaId, 2, '第 2 季', 8, '2025-12-16');
+      // Slow Horses: S5 2025-09-24 (in 2026 window), S6 2026-09-16 (AFTER May 31 cutoff -> excluded!)
+      insSeason.run(shMediaId, 5, '第 5 季', 6, '2025-09-24');
+      insSeason.run(shMediaId, 6, '第 6 季', 6, '2026-09-16');
+      // Scrubs remake: S1 2026-02-25 matched against 2007 ceremony -> must return null
+      insSeason.run(scMediaId, 1, '第 1 季', 10, '2026-02-25');
+
+      upsertCeremonyAndAwards(
+        db,
+        [
+          { awardBody: 'emmys', ceremonyNumber: 59, ceremonyYear: 2007, ceremonyDate: '2007-09-16', status: 'finalized' },
+          { awardBody: 'emmys', ceremonyNumber: 74, ceremonyYear: 2022, ceremonyDate: '2022-09-12', status: 'finalized' },
+          { awardBody: 'emmys', ceremonyNumber: 76, ceremonyYear: 2024, ceremonyDate: '2024-09-15', status: 'finalized' },
+          { awardBody: 'emmys', ceremonyNumber: 78, ceremonyYear: 2026, ceremonyDate: '2026-09-13', status: 'finalized' },
+        ],
+        [
+          {
+            ceremonyYear: 2026, ceremonyNumber: 78, categoryKey: 'best_visual_effects', categoryNameZh: '最佳视觉效果',
+            categoryGroup: 'craft', isWinner: true, tmdbId: 66732, mediaType: 'tv', imdbId: null,
+            filmTitleZh: '怪奇物语', filmTitleEn: 'Stranger Things', personTmdbId: null, recipientName: 'ILM',
+            characterOrNote: null, track: 'drama', network: 'Netflix',
+          },
+          {
+            ceremonyYear: 2026, ceremonyNumber: 78, categoryKey: 'best_costume_design', categoryNameZh: '最佳服装设计',
+            categoryGroup: 'craft', isWinner: true, tmdbId: 106379, mediaType: 'tv', imdbId: null,
+            filmTitleZh: '辐射', filmTitleEn: 'Fallout', personTmdbId: null, recipientName: 'Dayna Pink',
+            characterOrNote: 'The Strip', track: 'drama', network: 'Prime Video',
+          },
+          {
+            ceremonyYear: 2024, ceremonyNumber: 76, categoryKey: 'best_drama_series', categoryNameZh: '剧情类最佳剧集',
+            categoryGroup: 'top', isWinner: false, tmdbId: 106379, mediaType: 'tv', imdbId: null,
+            filmTitleZh: '辐射', filmTitleEn: 'Fallout', personTmdbId: null, recipientName: null,
+            characterOrNote: null, track: 'drama', network: 'Prime Video',
+          },
+          {
+            ceremonyYear: 2026, ceremonyNumber: 78, categoryKey: 'best_drama_directing', categoryNameZh: '剧情类最佳导演',
+            categoryGroup: 'acting_directing', isWinner: true, tmdbId: 95480, mediaType: 'tv', imdbId: null,
+            filmTitleZh: '流人', filmTitleEn: 'Slow Horses', personTmdbId: null, recipientName: 'Saul Metzstein',
+            characterOrNote: null, track: 'drama', network: 'Apple TV+',
+          },
+          {
+            ceremonyYear: 2007, ceremonyNumber: 59, categoryKey: 'best_comedy_series', categoryNameZh: '喜剧类最佳剧集',
+            categoryGroup: 'top', isWinner: false, tmdbId: 999001, mediaType: 'tv', imdbId: null,
+            filmTitleZh: '实习医生风云', filmTitleEn: 'Scrubs', personTmdbId: null, recipientName: null,
+            characterOrNote: null, track: 'comedy', network: 'NBC',
+          },
+        ],
+        { awardBody: 'emmys' }
+      );
+
+      const c26Res = await appCtx.app.request('/api/awards/ceremonies/2026?body=emmys');
+      assert.equal(c26Res.status, 200);
+      const c26 = (await c26Res.json()) as any;
+      const st = c26.winningFilms.find((f: any) => f.tmdbId === 66732);
+      const fo = c26.winningFilms.find((f: any) => f.tmdbId === 106379);
+      const sh = c26.winningFilms.find((f: any) => f.tmdbId === 95480);
+      assert.equal(st.seasonNumber, 5);
+      assert.equal(st.seasonAirYear, 2025);
+      assert.equal(fo.seasonNumber, 2);
+      assert.equal(fo.seasonAirYear, 2025);
+      assert.equal(sh.seasonNumber, 5);
+      assert.equal(sh.seasonAirYear, 2025);
+
+      const foDossierRes = await appCtx.app.request('/api/awards/films/106379?body=emmys&year=2026&mediaType=tv');
+      assert.equal(foDossierRes.status, 200);
+      const foDossier = (await foDossierRes.json()) as any;
+      assert.equal(foDossier.film.seasonNumber, 2);
+      assert.equal(foDossier.film.seasonAirYear, 2025);
+      assert.deepEqual(
+        foDossier.seriesArc.map((a: any) => ({
+          y: a.ceremonyYear,
+          s: a.seasonNumber,
+          sy: a.seasonAirYear,
+        })),
+        [
+          { y: 2024, s: 1, sy: 2024 },
+          { y: 2026, s: 2, sy: 2025 },
+        ]
+      );
+
+      const scRes = await appCtx.app.request('/api/awards/films/999001?body=emmys&year=2007&mediaType=tv');
+      assert.equal(scRes.status, 200);
+      const scDossier = (await scRes.json()) as any;
+      assert.equal(scDossier.film.seasonNumber, null);
+      assert.equal(scDossier.film.seasonAirYear, null);
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('picks the best Emmy TV TMDB candidate while rejecting future reboots/remakes', () => {
+    // 2007 Scrubs must reject the 2026 reboot and pick the 2001 original
+    assert.equal(
+      pickBestEmmyTvCandidate(
+        [
+          { id: 999, name: 'Scrubs', first_air_date: '2026-02-25' },
+          { id: 4556, name: 'Scrubs', first_air_date: '2001-10-02' },
+        ],
+        'Scrubs',
+        2007
+      ),
+      4556
+    );
+
+    // 2019 The Twilight Zone must prefer the 2019 reboot over the 1959 original
+    assert.equal(
+      pickBestEmmyTvCandidate(
+        [
+          { id: 6357, name: 'The Twilight Zone', first_air_date: '1959-10-02' },
+          { id: 86423, name: 'The Twilight Zone', first_air_date: '2019-04-01' },
+        ],
+        'The Twilight Zone',
+        2019
+      ),
+      86423
+    );
+
+    // 2003 Lucky with only a 2026 reboot must return null instead of misbinding
+    assert.equal(
+      pickBestEmmyTvCandidate([{ id: 777, name: 'Lucky', first_air_date: '2026-07-14' }], 'Lucky', 2003),
+      null
+    );
   });
 });
