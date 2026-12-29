@@ -2,7 +2,7 @@
 
 ## Phase 1：骨架与核心全栈闭环（已完成，待验收）
 - [x] 确立技术栈（Node 24 + Hono + `node:sqlite` + sharp + React 19 + Tailwind v4 + Motion + Vaul + Embla）
-- [x] 更新 `cinebox.md`、`AGENTS.md`、`docs/` 与 `.agents/skills/`
+- [x] 更新 `AGENTS.md`、`docs/` 与 `.agents/skills/`
 - [x] Monorepo 与 `@cinebox/shared`（统一分类映射、平台映射、15 档磁吸年份尺、DTO 类型）
 - [x] 后端 `apps/server`：SQLite 建表 + FTS5 trigram、HTTP/SOCKS5 分流代理、TMDB v3 同步、sharp WebP 缓存 + Pull-through、18 部本地生成演示片库、全量 REST API、可选密码鉴权、二维码局域网信息
 - [x] 前端 `apps/web`：首页（Hero + 追更 + 16:9 横滑 + Top 10 + 延展 + 考古）、分类与年份刻度尺（PC 6 列 + 移动端 3 列 & Vaul 筛选抽屉）、详情页（无字剧照 + 预告弹窗 + 分季选集 + 外链/安全复制）、片单页（含随机抽签与个人评分短评）、影人页、`Cmd+K` 全局搜索与联网入库、控制台设置抽屉
@@ -37,7 +37,7 @@
 
 ## Phase 5.5：首页「今日放映大厅」升级与全站动效/加载打磨（已完成）
 - [x] 后端策展引擎（`services/home-curator.ts`）与统一选片服务（`services/tonight-picker.ts`）：FNV-1a 确定性采样、软去重回补、Hero 5 席位与冷启动守卫、延伸锚点轮换、Trailer Lounge（零 `/media/yt/*`）、合规考古主题轮换；评分统一走 `effective_rating`，移除 14 次无效 `genreCovers` 查询，新增 `idx_media_created_at` 与 `idx_media_videos_media_type` 索引
-- [x] 首页升级（详见 [HOME_UPGRADE_DESIGN.md](HOME_UPGRADE_DESIGN.md)）：Hero 席位眉标 + HSL 钳位环境光 + `xl:` 5 张胶片预览坞与 `2px` 同步走秒条（支持 Hover/触摸定格与键盘 `←/→`）、`正在热播` 日期印记与「换一批 / 还原今日」、融合「每日一部」的 `TonightStage` 选片台、`TrailerLounge`（PC 62/38 双栏 + 移动胶片条）、动态主题考古头与只读模式适配
+- [x] 首页升级：Hero 席位眉标 + HSL 钳位环境光 + `xl:` 5 张胶片预览坞与 `2px` 同步走秒条（支持 Hover/触摸定格与键盘 `←/→`）、`正在热播` 日期印记与「换一批 / 还原今日」、融合「每日一部」的 `TonightStage` 选片台、`TrailerLounge`（PC 62/38 双栏 + 移动胶片条）、动态主题考古头与只读模式适配
 - [x] 视觉与动效精修：修复 Tailwind v4 独立 `scale`/`translate` 属性过渡失效问题（新增 `.cinema-card-motion` / `.cinema-img-motion`），全站卡片去白框并保留丝滑 hover 放大；修复首页与详情页头图底边亚像素接缝（多段底部渐隐至 `10%` 实色 `#0B0C10` + `-inset-px` + 下方全宽 `-mt-1`）；修复详情页 `分季选集` Tab `whileInView` 空白问题；新建极简单色细环 `CinemaLoader` 替换首页/片库/专题/详情/分季/影人页全部灰块骨架，详情页支持缓存预填秒开
 - [x] 验证：新增 `apps/server/test/home.test.ts`，全量 `pnpm test`（19/19）、`pnpm typecheck`、`pnpm build` 及多模式三断点实机浏览器回归通过
 
@@ -52,13 +52,13 @@
 - [x] 多奖项底座泛化重构（2026-12-29）：扩展 `AwardBody` 与 `AWARD_BODY_META`（`oscars` / `emmys` / `golden_globes`）、SQLite 三表 `CHECK` 约束无损自动迁移与 `track` / `network` / `season_number` 字段、后端路由/服务去硬编码与 TV/电影联合去重、CSS `[data-award-theme]` 语义变量（含艾美观众缘中性银白 `#D4D4D8` 防撞色）、`AwardBodyIcon`（内联 `EmmyAtomIcon` & `GlobeMeridianIcon`）、5 处 Portal 主题透传及跨页 `?body=` 徽标联动（`pnpm test` 31/31 通过）
 
 ## Phase 5.9：艾美奖（Primetime Emmy Awards）典藏专题（已完成并上线，2026-12-29）
-> 详细定稿规范与新 session 提示词见 [emmys-feature-spec.md](design-specs/emmys/emmys-feature-spec.md) 与 [antigravity-prompt.md](design-specs/emmys/antigravity-prompt.md)
+> 详细定稿规范见 [emmys-feature-spec.md](design-specs/emmys/emmys-feature-spec.md)
 - [x] 视觉参考图（`refs/01~04.jpg`）、极细原子图标（`assets/emmy-atom-minimal.svg`）与技术评审定稿（含 6 项红线与 ~33 项标准品类字典）
 - [x] 补充 `EMMY_CATEGORIES` 与离线校验种子 `emmys-seed-1996-2026.json`（31 届、4,380 条记录，赛季归属年规避 75th/76th 冲突、标准化 `network`、全量简体中文片名对齐）
 - [x] 扩展后端增量字段（`trackWinners` / `networkBreakdown` / `cumulativeTotals` / `seriesArc`）与 9 月追新（Wikidata `P4983` + Wikipedia/OpenAI 兜底）
 - [x] 解锁顶栏 `艾美奖 Emmys`、暖钛银主题与斜切三屏 Hero、电视网获奖比例条与自动轮播分栏展台、共用 4 章节均衡档案抽屉、6 列无边框一屏历届目录、去 AI/开发味自然编辑文案与 `DiscoverPage` 多奖项入口升级，完成桌面/移动/只读 E2E 验收
 - [x] 每日自动扩库优先级升级：`oscars → golden_globes → emmys → 12 常规维度`（缺失奖项优先补齐且不受 `maxLibraryItems` 阻断，常规维度仍受上限约束）
-- [x] 典藏页性能与交互精修（2026-12-29）：新增 `GET /api/awards/dossier` 片名兜底接口（修复 `tmdb_id IS NULL` 条目打不开档案）；补回 Tailwind v4 `button` 手型光标；`CinemaImage` 有界缓存/`20×15` BlurHash/加载后卸载模糊 `<canvas>` 与移除常驻 `will-change`；常驻顶部 Tab 栏 + `useTransition` + 悬停预取 + `memo` 与单份 `ApertureDial`；全奖项卡片去边框改克制双层阴影与实色封底防白条；全站互斥切换统一 `layoutId` + `TAB_SPRING`（含艾美右侧剧集列表悬停背景与左侧指示条同步滑移）；移动端 `vaul` 底部抽屉去单边 `border-t`、`z-[90]/z-[91]` 与 Hero `maskImage` 防 1px 亮缝；艾美奖历史 `track` 回填、`04 工艺` 条件 Tab 与多赢家工艺卡保留（并将 3 条设计红线固化进 `AGENTS.md` 与 `cinebox-ui-rules`）
+- [x] 典藏页性能、季号精度与交互精修（2026-12-29）：新增 `GET /api/awards/dossier` 片名兜底接口（修复 `tmdb_id IS NULL` 条目打不开档案）；补回 Tailwind v4 `button` 手型光标；`CinemaImage` 有界缓存/`20×15` BlurHash/加载后卸载模糊 `<canvas>`；全奖项卡片去边框改克制双层阴影与实色封底防白条；全站互斥切换统一 `layoutId` + `TAB_SPRING`；移动端 `vaul` 底部抽屉去单边 `border-t`、`z-[90]/z-[91]` 与 Hero `maskImage` 防 1px 亮缝；修复移动端抽屉内打开 `TrailerModal` 无法关闭（Portal `z-[130]` + `pointer-events-auto` + `vaul` 静态 `modal` 事件守卫，Toast `z-[140]`）；艾美工作台统一固定三赛道（`01 剧情 / 02 喜剧 / 03 限定剧`，工艺赢家全部在下方全展开）；基于 `tv_seasons` 与官方资格窗口精准匹配参评季号与播映年（`第 N 季 · YYYY`），同步脚本新增 `pickBestEmmyTvCandidate()` 防未来重拍剧 TMDB 错配；无损性能优化保留全部原动画（`<LayoutGroup id="pc-nav">` 隔离、悬停预载分包与查询、`staleTime: 5m / gcTime: 30m`、列表去实时 `backdrop-blur`、`InfiniteData` 缓存预填、`DiscoverPage` 微缩海报轻 `<img>` + `content-visibility: auto`、`TrailerLounge` 视口预载），`pnpm test` 37/37 通过
 
 ## Phase 5.10：金球奖（Golden Globe Awards）典藏专题（前期规划中）
 > 前期设计规划见 [golden-globes-feature-spec.md](design-specs/golden-globes/golden-globes-feature-spec.md)
