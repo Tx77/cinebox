@@ -88,8 +88,11 @@ function main() {
 
   if (withApp) {
     console.log('[sync] Building project before packaging app bundle...');
-    const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-    runCmd(pnpmCmd, ['build'], { shell: process.platform === 'win32' });
+    if (process.platform === 'win32') {
+      runCmd(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'pnpm.cmd build'], { shell: false });
+    } else {
+      runCmd('pnpm', ['build']);
+    }
   }
 
   if (shouldWarm) {
@@ -260,21 +263,23 @@ if app_tar:
     print(f"Uploaded app archive in {time.time() - t1:.1f}s")
 sftp.close()
 
-# Extract app bundle if provided
-if app_tar:
-    run(f"tar -xzf /tmp/cinebox-sync/cinebox-app.tar.gz -C '{rd}'")
-
 # Extract data into staging dir first, then copy delta media live (zero downtime)
 run("tar -xzf /tmp/cinebox-sync/cinebox-sync-data.tar.gz -C /tmp/cinebox-sync/data")
 run(f"if [ -d /tmp/cinebox-sync/data/media ]; then cp -rn /tmp/cinebox-sync/data/media/. '{rd}/data/media/'; fi")
 
-# Brief atomic DB/config swap + PM2 restart (never touch fan_score or other apps)
+# Brief atomic app/DB/config swap + PM2 restart (never touch fan_score or other apps)
 ro_prefix = "READ_ONLY_MODE=true " if read_only else ""
+app_extract_cmd = (
+    f"rm -rf '{rd}/apps/web/dist' '{rd}/apps/server/dist' '{rd}/packages/shared/dist' && tar -xzf /tmp/cinebox-sync/cinebox-app.tar.gz -C '{rd}'"
+    if app_tar
+    else ""
+)
 swap_cmd = f"""
 set -e
 if pm2 describe cinebox >/dev/null 2>&1; then
   pm2 stop cinebox >/dev/null
 fi
+{app_extract_cmd}
 rm -f '{rd}/data/cinebox.db-wal' '{rd}/data/cinebox.db-shm'
 cp -f /tmp/cinebox-sync/data/cinebox.db '{rd}/data/cinebox.db'
 cp -f /tmp/cinebox-sync/data/config.json '{rd}/data/config.json'
