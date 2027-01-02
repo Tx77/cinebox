@@ -229,7 +229,7 @@ function createTransport(deploy, transportName, tmpRoot) {
 
   return {
     execRemote(script, timeoutSec = 120) {
-      return runPython(
+      const out = runPython(
         pythonBin,
         `
 import os, sys, paramiko
@@ -241,7 +241,7 @@ if os.environ.get('SSH_KEY'):
 else:
     kwargs['password'] = os.environ['SSH_PASS']
 client.connect(**kwargs)
-cmd = sys.stdin.read() if False else os.environ['REMOTE_CMD']
+cmd = os.environ['REMOTE_CMD']
 stdin, stdout, stderr = client.exec_command(cmd, timeout=int(os.environ['REMOTE_TIMEOUT']))
 out = stdout.read().decode('utf-8', errors='replace')
 err = stderr.read().decode('utf-8', errors='replace')
@@ -256,6 +256,8 @@ if code != 0:
 `,
         { ...baseEnv, REMOTE_CMD: script, REMOTE_TIMEOUT: String(timeoutSec) }
       );
+      if (out && out.trim()) process.stdout.write(out);
+      return out;
     },
     uploadFile(localPath, remotePath) {
       const out = runPython(
@@ -323,16 +325,16 @@ rm -rf /tmp/cinebox-sync
 echo "=== REMOTE HEALTH ==="
 curl -sS http://127.0.0.1:3456/api/health; echo ""
 echo "=== REMOTE DB COUNTS ==="
-node --input-type=module -e "
-import { DatabaseSync } from 'node:sqlite';
-const db = new DatabaseSync(${JSON.stringify(`${remoteDir}/data/cinebox.db`)}, { readOnly: true });
+node --input-type=module -e '
+import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(process.argv[1], { readOnly: true });
 console.log(JSON.stringify({
-  media_items: db.prepare('SELECT COUNT(*) AS c FROM media_items').get().c,
-  people: db.prepare('SELECT COUNT(*) AS c FROM people').get().c,
-  media_videos: db.prepare('SELECT COUNT(*) AS c FROM media_videos').get().c,
+  media_items: db.prepare("SELECT COUNT(*) AS c FROM media_items").get().c,
+  people: db.prepare("SELECT COUNT(*) AS c FROM people").get().c,
+  media_videos: db.prepare("SELECT COUNT(*) AS c FROM media_videos").get().c,
 }));
 db.close();
-"
+' ${shQuote(`${remoteDir}/data/cinebox.db`)}
 echo "=== REMOTE MEDIA COUNT ==="
 find ${rd}/data/media -type f | wc -l
 echo "=== PM2 LIST ==="
