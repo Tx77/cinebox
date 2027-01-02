@@ -104,6 +104,7 @@ export function DiscoverPage() {
         lang={lang}
         onShuffle={() => setCustomSeed(makeSeed())}
         onResetDay={() => setCustomSeed(undefined)}
+        resolveTargetUrl={(spot) => spot.targetUrl}
       />
 
       {/* 2. Awards Season Hall Triptych (kept between Hero & Bento) */}
@@ -112,7 +113,12 @@ export function DiscoverPage() {
       )}
 
       {/* 3. Today's Curated Lists (1 Featured + 4 Secondary Bento) */}
-      <DiscoverBentoGrid collections={data.collections} curatedDay={data.curatedDay} lang={lang} />
+      <DiscoverBentoGrid
+        collections={data.collections}
+        curatedDay={data.curatedDay}
+        lang={lang}
+        resolveTargetUrl={(col) => col.targetUrl}
+      />
 
       {/* 4. Studio Screening Stage + All Studios Drawer */}
       <DiscoverStudioStage
@@ -123,7 +129,11 @@ export function DiscoverPage() {
       />
 
       {/* 5. Cinematic Timeline Rail */}
-      <DiscoverEraRail eras={data.eras} lang={lang} />
+      <DiscoverEraRail
+        eras={data.eras}
+        lang={lang}
+        resolveEraUrl={(era) => `/discover/collection/era-${encodeURIComponent(era.key)}`}
+      />
 
       {/* 6. Screen Dreammakers (Directors / Frequent Duos / Cast) */}
       <DiscoverPeopleHub
@@ -132,6 +142,8 @@ export function DiscoverPage() {
         actors={data.actors}
         lang={lang}
         initialTab="directors"
+        resolveDuoUrl={(duo) => `/discover/collection/${encodeURIComponent(duo.id)}`}
+        duoCtaLabel={{ zh: '进入合作编年史', en: 'Open Collaboration Chronicle' }}
       />
     </div>
   );

@@ -22,6 +22,7 @@ import {
   isUpcomingRelease,
   renderCustomLink,
   type CatalogResponse,
+  type DiscoverCollectionDetail,
   type HomePayload,
   type ListsPayload,
   type MediaCard,
@@ -99,6 +100,13 @@ function findCachedMediaCard(qc: QueryClient, targetId: number): MediaCard | und
 
   for (const [, search] of qc.getQueriesData<SearchResponse>({ queryKey: ['search'] })) {
     const hit = search?.media?.find((m) => m.id === targetId);
+    if (hit) return hit;
+  }
+
+  for (const [, collection] of qc.getQueriesData<DiscoverCollectionDetail>({
+    queryKey: ['discover-collection'],
+  })) {
+    const hit = collection?.items?.find((m) => m.id === targetId);
     if (hit) return hit;
   }
 

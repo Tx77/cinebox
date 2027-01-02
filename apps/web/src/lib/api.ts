@@ -10,6 +10,7 @@ import type {
   BackupPayload,
   CatalogQuery,
   CatalogResponse,
+  DiscoverCollectionDetail,
   DiscoverPayload,
   HomePayload,
   LanInfoPayload,
@@ -122,6 +123,10 @@ export const api = {
     ),
   getDiscover: (params?: { day?: string; seed?: string }) =>
     apiFetch<DiscoverPayload>(`/api/discover${toQueryString({ day: params?.day, seed: params?.seed })}`),
+  getDiscoverCollection: (slug: string, params?: { day?: string }) =>
+    apiFetch<DiscoverCollectionDetail>(
+      `/api/discover/collections/${encodeURIComponent(slug)}${toQueryString({ day: params?.day })}`
+    ),
   getCatalog: (q: CatalogQuery) =>
     apiFetch<CatalogResponse>(`/api/catalog${toQueryString(q as Record<string, any>)}`),
   getCatalogCount: (q: CatalogQuery) =>

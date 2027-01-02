@@ -18,6 +18,9 @@ const ListsPage = lazy(() =>
 const DiscoverPage = lazy(() =>
   import('./pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage }))
 );
+const DiscoverCollectionPage = lazy(() =>
+  import('./pages/DiscoverCollectionPage').then((m) => ({ default: m.DiscoverCollectionPage }))
+);
 const AwardsPage = lazy(() =>
   import('./pages/AwardsPage').then((m) => ({ default: m.AwardsPage }))
 );
@@ -40,6 +43,7 @@ export default function App() {
                 <Route path="media/:id" element={<DetailPage />} />
                 <Route path="lists" element={<ListsPage />} />
                 <Route path="discover" element={<DiscoverPage />} />
+                <Route path="discover/collection/:slug" element={<DiscoverCollectionPage />} />
                 <Route path="discover/awards" element={<AwardsPage />} />
                 <Route path="people" element={<Navigate to="/discover?focus=masters" replace />} />
                 <Route path="people/:id" element={<PersonDetailPage />} />

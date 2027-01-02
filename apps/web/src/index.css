@@ -291,6 +291,11 @@ html body[data-scroll-locked] {
   contain-intrinsic-size: auto 420px;
 }
 
+.chronicle-year-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
 .cinema-skeleton {
   position: relative;
   overflow: hidden;
