@@ -234,6 +234,12 @@ export function createListsRoutes(db: CineboxDb): Hono {
     const parsed = createCollectionSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid collection payload' }, 400);
 
+    const coverTmdbId = parsed.data.coverTmdbId ?? null;
+    const coverMediaType = parsed.data.coverMediaType ?? null;
+    if ((coverTmdbId && !coverMediaType) || (!coverTmdbId && coverMediaType)) {
+      return c.json({ error: 'coverTmdbId 和 coverMediaType 必须成对指定' }, 400);
+    }
+
     const res = db
       .prepare(
         `INSERT INTO userdata.collections (user_id, name, description, cover_tmdb_id, cover_media_type, is_pinned, sort_order)
@@ -243,8 +249,8 @@ export function createListsRoutes(db: CineboxDb): Hono {
         user.id,
         parsed.data.name,
         parsed.data.description ?? null,
-        parsed.data.coverTmdbId ?? null,
-        parsed.data.coverMediaType ?? null,
+        coverTmdbId,
+        coverMediaType,
         parsed.data.isPinned ? 1 : 0
       );
     const id = Number(res.lastInsertRowid);
@@ -264,7 +270,7 @@ export function createListsRoutes(db: CineboxDb): Hono {
         isPinned: Boolean(row.is_pinned),
         sortOrder: Number(row.sort_order || 0),
         itemCount: 0,
-        coverUrls: [],
+        coverUrls: loadCollectionCoverUrls(db, id, row.cover_tmdb_id ?? null, row.cover_media_type ?? null),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       },

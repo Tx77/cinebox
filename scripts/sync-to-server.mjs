@@ -287,7 +287,7 @@ client.close()
 
 function buildSwapScript({ remoteDir, readOnly, hasData, hasApp }) {
   const rd = shQuote(remoteDir);
-  const roPrefix = readOnly ? 'READ_ONLY_MODE=true ' : '';
+  const roPrefix = readOnly ? 'READ_ONLY_MODE=true TRUST_PROXY=true ' : '';
 
   const mediaCopyCmd = hasData
     ? `tar -xzf /tmp/cinebox-sync/cinebox-sync-data.tar.gz -C /tmp/cinebox-sync/data

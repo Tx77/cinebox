@@ -14,9 +14,9 @@ import { withTransaction, type CineboxDb } from '../db/index.js';
 import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
 import { parseFavoriteMediaJson, toPublicUser, type RawUserRow } from '../services/auth.js';
 import { resolveCuratedDay } from '../services/tonight-picker.js';
-import { getCurrentSessionId, getCurrentUser } from './auth.js';
+import { clearSessionCookie, getCurrentSessionId, getCurrentUser } from './auth.js';
 
-const MAX_IMPORT_BYTES = 2 * 1024 * 1024; // Strict 2MB personal JSON import limit
+export const MAX_IMPORT_BYTES = 2 * 1024 * 1024; // Strict 2MB personal JSON import limit
 const MAX_COLLECTIONS_PER_USER = 100;
 
 const profileUpdateSchema = z.object({
@@ -46,7 +46,7 @@ const profileUpdateSchema = z.object({
   defaultCopyFormat: z.enum(['original_year', 'zh', 'imdb_id']).optional(),
 });
 
-const personalBackupSchema = z.object({
+export const personalBackupSchema = z.object({
   version: z.literal(1),
   exportedAt: z.string().optional(),
   userStates: z
@@ -86,6 +86,96 @@ const personalBackupSchema = z.object({
     .max(MAX_COLLECTIONS_PER_USER)
     .default([]),
 });
+
+export function importPersonalBackup(
+  db: CineboxDb,
+  userId: number,
+  data: z.infer<typeof personalBackupSchema>
+): {
+  restoredStates: number;
+  skippedStates: number;
+  restoredCollections: number;
+  skippedCollections: number;
+  restoredCollectionItems: number;
+} {
+  return withTransaction(db, () => {
+    const upsertState = db.prepare(
+      `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+       ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
+         status = excluded.status,
+         personal_rating = excluded.personal_rating,
+         note = excluded.note,
+         watched_at = excluded.watched_at,
+         updated_at = excluded.updated_at`
+    );
+
+    let restoredStates = 0;
+    for (const s of data.userStates) {
+      const watchedAt =
+        s.status === 'watched'
+          ? s.watchedAt ??
+            (s.updatedAt && /^\d{4}-\d{2}-\d{2}/.test(s.updatedAt) ? s.updatedAt.slice(0, 10) : null)
+          : null;
+      upsertState.run(
+        userId,
+        s.tmdbId,
+        s.mediaType,
+        s.status,
+        s.personalRating ?? null,
+        s.note ?? null,
+        watchedAt,
+        s.updatedAt ?? null
+      );
+      restoredStates++;
+    }
+
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM userdata.collections WHERE user_id = ?`)
+      .get(userId) as { cnt: number };
+    let currentColCount = Number(countRow.cnt || 0);
+
+    const findCol = db.prepare(`SELECT id FROM userdata.collections WHERE user_id = ? AND name = ? LIMIT 1`);
+    const insertCol = db.prepare(
+      `INSERT INTO userdata.collections (user_id, name, description, is_pinned) VALUES (?, ?, ?, ?)`
+    );
+    const insertColItem = db.prepare(
+      `INSERT OR IGNORE INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, ?, ?, ?)`
+    );
+
+    let restoredCollections = 0;
+    let skippedCollections = 0;
+    let restoredCollectionItems = 0;
+    for (const col of data.collections) {
+      const existing = findCol.get(userId, col.name) as { id: number } | undefined;
+      let colId: number;
+      if (existing) {
+        colId = existing.id;
+      } else {
+        if (currentColCount >= MAX_COLLECTIONS_PER_USER) {
+          skippedCollections++;
+          continue;
+        }
+        const ins = insertCol.run(userId, col.name, col.description ?? null, col.isPinned ? 1 : 0);
+        colId = Number(ins.lastInsertRowid);
+        currentColCount++;
+        restoredCollections++;
+      }
+      for (const item of col.items) {
+        const res = insertColItem.run(colId, item.tmdbId, item.mediaType, item.sortOrder ?? 0);
+        if (Number(res.changes ?? 0) > 0) restoredCollectionItems++;
+      }
+    }
+
+    return {
+      restoredStates,
+      skippedStates: 0,
+      restoredCollections,
+      skippedCollections,
+      restoredCollectionItems,
+    };
+  });
+}
 
 export function createProfileRoutes(db: CineboxDb): Hono {
   const app = new Hono();
@@ -432,7 +522,11 @@ export function createProfileRoutes(db: CineboxDb): Hono {
     if (Number(res.changes ?? 0) === 0) {
       return c.json({ error: '会话不存在' }, 404);
     }
-    return c.json({ ok: true, removedCount: 1, revokedCurrent: sessionId === currentSessionId });
+    const revokedCurrent = sessionId === currentSessionId;
+    if (revokedCurrent) {
+      clearSessionCookie(c);
+    }
+    return c.json({ ok: true, removedCount: 1, revokedCurrent });
   });
 
   app.get('/profile/export', (c) => {
@@ -535,78 +629,7 @@ export function createProfileRoutes(db: CineboxDb): Hono {
       return c.json({ error: '备份文件格式不正确', details: parsed.error.flatten() }, 400);
     }
 
-    const data = parsed.data;
-    const summary = withTransaction(db, () => {
-      const upsertState = db.prepare(
-        `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
-         ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
-           status = excluded.status,
-           personal_rating = excluded.personal_rating,
-           note = excluded.note,
-           watched_at = excluded.watched_at,
-           updated_at = excluded.updated_at`
-      );
-
-      let restoredStates = 0;
-      for (const s of data.userStates) {
-        const watchedAt =
-          s.status === 'watched'
-            ? s.watchedAt ??
-              (s.updatedAt && /^\d{4}-\d{2}-\d{2}/.test(s.updatedAt) ? s.updatedAt.slice(0, 10) : null)
-            : null;
-        upsertState.run(
-          authUser.id,
-          s.tmdbId,
-          s.mediaType,
-          s.status,
-          s.personalRating ?? null,
-          s.note ?? null,
-          watchedAt,
-          s.updatedAt ?? null
-        );
-        restoredStates++;
-      }
-
-      const countRow = db
-        .prepare(`SELECT COUNT(*) AS cnt FROM userdata.collections WHERE user_id = ?`)
-        .get(authUser.id) as { cnt: number };
-      let currentColCount = Number(countRow.cnt || 0);
-
-      const findCol = db.prepare(`SELECT id FROM userdata.collections WHERE user_id = ? AND name = ? LIMIT 1`);
-      const insertCol = db.prepare(
-        `INSERT INTO userdata.collections (user_id, name, description, is_pinned) VALUES (?, ?, ?, ?)`
-      );
-      const insertColItem = db.prepare(
-        `INSERT OR IGNORE INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, ?, ?, ?)`
-      );
-
-      let restoredCollections = 0;
-      let skippedCollections = 0;
-      let restoredCollectionItems = 0;
-      for (const col of data.collections) {
-        const existing = findCol.get(authUser.id, col.name) as { id: number } | undefined;
-        let colId: number;
-        if (existing) {
-          colId = existing.id;
-        } else {
-          if (currentColCount >= MAX_COLLECTIONS_PER_USER) {
-            skippedCollections++;
-            continue;
-          }
-          const ins = insertCol.run(authUser.id, col.name, col.description ?? null, col.isPinned ? 1 : 0);
-          colId = Number(ins.lastInsertRowid);
-          currentColCount++;
-          restoredCollections++;
-        }
-        for (const item of col.items) {
-          const res = insertColItem.run(colId, item.tmdbId, item.mediaType, item.sortOrder ?? 0);
-          if (Number(res.changes ?? 0) > 0) restoredCollectionItems++;
-        }
-      }
-
-      return { restoredStates, restoredCollections, skippedCollections, restoredCollectionItems };
-    });
+    const summary = importPersonalBackup(db, authUser.id, parsed.data);
 
     return c.json({ ok: true, ...summary });
   });

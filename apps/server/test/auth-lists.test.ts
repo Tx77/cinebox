@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCineboxApp } from '../src/app.js';
+import { clearDemoLibrary } from '../src/services/demo-seed.js';
 import { authHeaders, createInviteAndRegisterUser, setupAdminSession } from './helpers.js';
 
 describe('Phase 1 Multi-Account, Split DB, Migration & Orthogonal Permissions', () => {
@@ -356,5 +357,72 @@ describe('Phase 1 Multi-Account, Split DB, Migration & Orthogonal Permissions', 
       body: JSON.stringify({ username: 'hijack', password: 'Password#123' }),
     });
     assert.equal(blocked.status, 403);
+  });
+
+  it('clearDemoLibrary preserves another user non-empty collection and cleans orphaned demo states', async () => {
+    const { ctx } = makeApp();
+    const { cookie: adminCookie, userId: adminId } = await setupAdminSession(ctx);
+    const { userId: otherId } = await createInviteAndRegisterUser(ctx, adminCookie, {
+      username: 'member1',
+      password: 'Password#123',
+    });
+
+    // Insert a demo movie & a real movie
+    ctx.db
+      .prepare(
+        `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year)
+         VALUES (910001, 'movie', '演示影片', 'Demo Film', 2026),
+                (603, 'movie', '黑客帝国', 'The Matrix', 1999)`
+      )
+      .run();
+
+    // Admin has orphaned demo state and empty default demo collection
+    ctx.db
+      .prepare(
+        `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status)
+         VALUES (?, 910001, 'movie', 'watched'), (?, 603, 'movie', 'watched')`
+      )
+      .run(adminId, otherId);
+
+    const adminColId = Number(
+      ctx.db
+        .prepare(`INSERT INTO userdata.collections (user_id, name) VALUES (?, '雨夜科幻片单')`)
+        .run(adminId).lastInsertRowid
+    );
+    ctx.db
+      .prepare(`INSERT INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, 910001, 'movie', 0)`)
+      .run(adminColId);
+
+    // Other user has a collection with the same name containing a REAL movie
+    const otherColId = Number(
+      ctx.db
+        .prepare(`INSERT INTO userdata.collections (user_id, name) VALUES (?, '雨夜科幻片单')`)
+        .run(otherId).lastInsertRowid
+    );
+    ctx.db
+      .prepare(`INSERT INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, 603, 'movie', 0)`)
+      .run(otherColId);
+
+    clearDemoLibrary(ctx.db, ctx.configManager.mediaDir, adminId);
+
+    // Demo user_state cleaned up; real user_state preserved
+    const demoStates = ctx.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM userdata.user_states WHERE tmdb_id = 910001`)
+      .get() as { cnt: number };
+    assert.equal(demoStates.cnt, 0);
+    const realStates = ctx.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM userdata.user_states WHERE tmdb_id = 603`)
+      .get() as { cnt: number };
+    assert.equal(realStates.cnt, 1);
+
+    // Admin's empty demo collection removed; other user's non-empty collection preserved
+    const adminCol = ctx.db
+      .prepare(`SELECT id FROM userdata.collections WHERE id = ?`)
+      .get(adminColId);
+    assert.equal(adminCol, undefined);
+    const otherCol = ctx.db
+      .prepare(`SELECT id FROM userdata.collections WHERE id = ?`)
+      .get(otherColId);
+    assert.ok(otherCol);
   });
 });

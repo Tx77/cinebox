@@ -16,6 +16,7 @@ import { TAB_SPRING } from '../lib/motion';
 import { ListsPosterCard } from '../components/lists/ListsPosterCard';
 import { CollectionFormModal } from '../components/lists/CollectionFormModal';
 import { RandomPickModal } from '../components/lists/RandomPickModal';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 export function CollectionDetailPage() {
   const { id } = useParams();
@@ -27,6 +28,7 @@ export function CollectionDetailPage() {
   const [typeFilter, setTypeFilter] = useState<'all' | MediaType>('all');
   const [keyword, setKeyword] = useState('');
   const [editOpen, setEditOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [pickerState, setPickerState] = useState<{ open: boolean; item: MediaCard | null; loading: boolean }>({
     open: false,
     item: null,
@@ -114,15 +116,28 @@ export function CollectionDetailPage() {
     return (
       <div className="flex min-h-[75vh] flex-col items-center justify-center px-6 pt-24 text-center">
         <h1 className="text-[24px] font-bold text-white">
-          {lang === 'zh' ? '登录后查看个人合集' : 'Sign in to view this collection'}
+          {lang === 'zh' ? '这份合集收在个人记录里' : 'This Collection Lives in a Personal Log'}
         </h1>
-        <button
-          type="button"
-          onClick={() => openAuthModal('login')}
-          className="mt-5 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#0B0C10] hover:bg-zinc-200"
-        >
-          {lang === 'zh' ? '登录 / 注册' : 'Sign In'}
-        </button>
+        <p className="mt-2.5 max-w-md text-[14px] leading-relaxed text-zinc-400">
+          {lang === 'zh'
+            ? '打开自己的记录后即可查看；不想留痕也没关系，片库随时敞开。'
+            : 'Open your log to view it, or head back to browse the catalog freely.'}
+        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => openAuthModal('login')}
+            className="rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
+          >
+            {lang === 'zh' ? '打开记录' : 'Open Film Log'}
+          </button>
+          <Link
+            to="/catalog"
+            className="rounded-full bg-white/[0.08] px-6 py-2.5 text-[14px] font-medium text-zinc-200 transition hover:bg-white/[0.14] hover:text-white"
+          >
+            {lang === 'zh' ? '去逛片库' : 'Browse Catalog'}
+          </Link>
+        </div>
       </div>
     );
   }
@@ -261,14 +276,7 @@ export function CollectionDetailPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const ok = window.confirm(
-                    lang === 'zh'
-                      ? `确定删除合集「${col.name}」吗？`
-                      : `Delete collection "${col.name}"?`
-                  );
-                  if (ok) deleteMutation.mutate();
-                }}
+                onClick={() => setConfirmDeleteOpen(true)}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.08] text-zinc-300 transition hover:bg-red-500/85 hover:text-white"
                 aria-label={lang === 'zh' ? '删除合集' : 'Delete collection'}
               >
@@ -384,6 +392,22 @@ export function CollectionDetailPage() {
         lang={lang}
         onClose={() => setPickerState((prev) => ({ ...prev, open: false }))}
         onRollAgain={() => void rollRandom(false)}
+      />
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title={lang === 'zh' ? '删除合集' : 'Delete Collection'}
+        description={
+          lang === 'zh'
+            ? `确定删除合集「${col.name}」吗？此操作不会移除影片本身的观影状态。`
+            : `Delete collection "${col.name}"? Media watch states will be preserved.`
+        }
+        confirmLabel={lang === 'zh' ? '删除' : 'Delete'}
+        cancelLabel={lang === 'zh' ? '取消' : 'Cancel'}
+        danger
+        loading={deleteMutation.isPending}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => deleteMutation.mutate()}
       />
     </div>
   );

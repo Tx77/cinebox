@@ -700,14 +700,13 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   onJumpToFilm,
   onJumpToCrossAward,
 }: OscarFilmDossierDrawerProps) {
-  const { lang, trailerItem } = useApp();
+  const { lang, trailerItem, userScope } = useApp();
   const isMobile = useIsMobile();
   const awardMeta = getAwardBodyMeta(awardBody);
   const hasTmdb = tmdbId !== null && tmdbId > 0;
   const cleanTitle = (filmTitle ?? '').trim();
   const open = hasTmdb || cleanTitle.length > 0;
 
-  const { user, userScope } = useApp();
   const dossierQuery = useQuery({
     queryKey: [
       'awards',

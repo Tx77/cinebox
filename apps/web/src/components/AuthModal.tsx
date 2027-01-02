@@ -15,6 +15,7 @@ export function AuthModal() {
     closeAuthModal,
     applyAuthUser,
     registrationMode,
+    catalogReadOnly,
     needsSetup,
     canSetup,
     toast,
@@ -24,6 +25,7 @@ export function AuthModal() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -32,6 +34,7 @@ export function AuthModal() {
     if (authModalOpen) {
       setError('');
       setPassword('');
+      setSetupToken('');
     }
   }, [authModalOpen, authModalMode]);
 
@@ -54,9 +57,10 @@ export function AuthModal() {
           username: username.trim(),
           password,
           displayName: displayName.trim() || undefined,
+          setupToken: setupToken.trim() || undefined,
         });
         await applyAuthUser(res.user, { runPending: true, needsSetup: false });
-        toast(lang === 'zh' ? '站长账号已创建并登录' : 'Admin account created');
+        toast(lang === 'zh' ? '主记录已启用' : 'Primary log ready');
       } else if (authModalMode === 'register') {
         const res = await api.authRegister({
           username: username.trim(),
@@ -65,11 +69,11 @@ export function AuthModal() {
           inviteCode: inviteCode.trim() || undefined,
         });
         await applyAuthUser(res.user, { runPending: true, needsSetup: false });
-        toast(lang === 'zh' ? '账号创建成功' : 'Account created');
+        toast(lang === 'zh' ? '记录本已开启' : 'Your log is ready');
       } else {
         const res = await api.login(username.trim(), password);
         await applyAuthUser(res.user, { runPending: true });
-        toast(lang === 'zh' ? `欢迎回来，${res.user.displayName}` : `Welcome back, ${res.user.displayName}`);
+        toast(lang === 'zh' ? `已打开，${res.user.displayName}` : `Welcome back, ${res.user.displayName}`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : lang === 'zh' ? '操作失败，请重试' : 'Request failed');
@@ -81,32 +85,32 @@ export function AuthModal() {
   const title =
     authModalMode === 'setup'
       ? lang === 'zh'
-        ? '初始化站长账号'
-        : 'Initialize Admin'
+        ? '启用放映室主记录'
+        : 'Initialize Primary Log'
       : authModalMode === 'register'
         ? lang === 'zh'
-          ? '创建个人账号'
-          : 'Create Account'
+          ? '留一份自己的记录'
+          : 'Start a Film Log'
         : lang === 'zh'
-          ? '欢迎回来'
-          : 'Welcome Back';
+          ? '打开观影记录'
+          : 'Open Your Film Log';
 
   const subtitle =
     authModalMode === 'setup'
       ? lang === 'zh'
-        ? '创建首个站长账号，历史片单将自动无损归档至该账号'
-        : 'Create the first admin account; legacy lists will migrate automatically'
+        ? '建立你的首份主记录，本地原有的片单与标记将自动无损归入其中。'
+        : 'Create the primary log; existing local lists and ratings will migrate automatically.'
       : authModalMode === 'register'
         ? registrationMode === 'invite_only'
           ? lang === 'zh'
-            ? '当前仅限受邀注册，输入邀请码开启多端私人片单'
-            : 'Invite-only registration for personal synced lists'
+            ? '目前仅凭邀请码开启个人记录，不建档也能照常逛遍整座片库。'
+            : 'Invite-only for personal logs right now — browsing the catalog needs no account.'
           : lang === 'zh'
-            ? '创建账号以在多端同步片单与个人评分'
-            : 'Sync your lists and ratings across devices'
+            ? '给想看、已看和几句观后感留个去处；只想安静找片时，随时可以合上。'
+            : 'A quiet corner for your watchlist and brief notes. Close it anytime you just want to browse.'
         : lang === 'zh'
-          ? '登录以在多端同步你的片单与影迷档案'
-          : 'Sign in to sync your lists and film dossier';
+          ? '不留名也完全可以，这里随时只当找片的地方；想把看过、想看与几句短评存下来时，再打开记录就好。'
+          : 'Browse freely anytime. Open your log whenever you want to keep titles and notes.';
 
   if (typeof document === 'undefined') return null;
 
@@ -133,7 +137,7 @@ export function AuthModal() {
 
           <button
             type="button"
-            aria-label={lang === 'zh' ? '关闭登录浮层' : 'Close sign in'}
+            aria-label={lang === 'zh' ? '关闭浮层' : 'Close'}
             onClick={closeAuthModal}
             className="fixed right-5 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] text-zinc-300 transition hover:bg-white/[0.12] hover:text-white"
           >
@@ -172,7 +176,7 @@ export function AuthModal() {
                   spellCheck={false}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder={lang === 'zh' ? '账号（字母 / 数字 / 下划线）' : 'Username'}
+                  placeholder={lang === 'zh' ? '用户名' : 'Username'}
                   required
                   minLength={authModalMode === 'login' ? 1 : 3}
                   maxLength={32}
@@ -187,7 +191,7 @@ export function AuthModal() {
                     name="displayName"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={lang === 'zh' ? '显示昵称（可选）' : 'Display name (optional)'}
+                    placeholder={lang === 'zh' ? '称呼（可选）' : 'Display name (optional)'}
                     maxLength={40}
                     className="w-full rounded-xl bg-[#141720] px-4 py-3 text-base text-white placeholder-zinc-500 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] outline-none transition focus:bg-[#181C26] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28)] md:text-sm"
                   />
@@ -225,6 +229,25 @@ export function AuthModal() {
                 </button>
               </div>
 
+              {authModalMode === 'setup' && catalogReadOnly && (
+                <div>
+                  <input
+                    type="password"
+                    name="setupToken"
+                    autoComplete="off"
+                    value={setupToken}
+                    onChange={(e) => setSetupToken(e.target.value)}
+                    placeholder={
+                      lang === 'zh'
+                        ? '主记录初始化令牌（ADMIN_SETUP_TOKEN）'
+                        : 'Setup token'
+                    }
+                    required
+                    className="w-full rounded-xl bg-[#141720] px-4 py-3 text-base text-white placeholder-zinc-500 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] outline-none transition focus:bg-[#181C26] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28)] md:text-sm"
+                  />
+                </div>
+              )}
+
               {authModalMode === 'register' && registrationMode === 'invite_only' && (
                 <div>
                   <input
@@ -253,15 +276,15 @@ export function AuthModal() {
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 {authModalMode === 'setup'
                   ? lang === 'zh'
-                    ? '创建站长账号'
-                    : 'Create Admin'
+                    ? '创建并进入'
+                    : 'Create & Enter'
                   : authModalMode === 'register'
                     ? lang === 'zh'
-                      ? '创建账号'
-                      : 'Create Account'
+                      ? '开启记录'
+                      : 'Start Logging'
                     : lang === 'zh'
-                      ? '登录'
-                      : 'Sign In'}
+                      ? '继续记录'
+                      : 'Continue'}
               </button>
             </form>
 
@@ -272,7 +295,7 @@ export function AuthModal() {
                   onClick={() => setAuthModalMode('login')}
                   className="transition hover:text-white"
                 >
-                  {lang === 'zh' ? '已有账号？登录' : 'Sign in instead'}
+                  {lang === 'zh' ? '已有记录？直接打开' : 'Already have a log? Open it'}
                 </button>
               ) : (
                 <>
@@ -282,7 +305,7 @@ export function AuthModal() {
                       onClick={() => setAuthModalMode('register')}
                       className="transition hover:text-white"
                     >
-                      {lang === 'zh' ? '创建账号' : 'Create account'}
+                      {lang === 'zh' ? '新建记录' : 'Start a log'}
                     </button>
                   )}
                   {canSetup && (
@@ -291,7 +314,7 @@ export function AuthModal() {
                       onClick={() => setAuthModalMode('setup')}
                       className="text-[#E8CF9C] transition hover:text-[#F4E3BF]"
                     >
-                      {lang === 'zh' ? '初始化站长账号' : 'Initialize admin'}
+                      {lang === 'zh' ? '启用主记录' : 'Initialize primary log'}
                     </button>
                   )}
                 </>
@@ -306,7 +329,7 @@ export function AuthModal() {
                 onClick={closeAuthModal}
                 className="transition hover:text-white"
               >
-                {lang === 'zh' ? '暂不登录，仅浏览片库' : 'Continue browsing'}
+                {lang === 'zh' ? '先随便逛逛' : 'Just browsing'}
               </button>
             </div>
           </motion.div>

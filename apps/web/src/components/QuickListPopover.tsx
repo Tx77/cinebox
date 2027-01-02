@@ -59,7 +59,7 @@ function QuickListBody({
   const titles = getDisplayTitles(item, lang);
   const posterUrl = resolveMediaUrl(item.posterUrl || item.backdropUrl, 320);
 
-  // Fetch authoritative lists & detail membership when opened
+  // Fetch authoritative lists (includes userState & collectionIdsByMediaId) when opened
   const listsQuery = useQuery({
     queryKey: ['lists', userScope],
     queryFn: api.getLists,
@@ -67,18 +67,20 @@ function QuickListBody({
     staleTime: 30_000,
   });
 
-  const detailQuery = useQuery({
-    queryKey: ['media', item.id, userScope],
-    queryFn: () => api.getMediaDetail(item.id),
-    enabled: Boolean(user),
-    staleTime: 30_000,
-  });
+  const listsData = listsQuery.data;
+  const cachedFromLists = listsData
+    ? listsData.watching.find((m) => m.id === item.id) ??
+      listsData.watchlist.find((m) => m.id === item.id) ??
+      listsData.watched.find((m) => m.id === item.id) ??
+      listsData.skipped.find((m) => m.id === item.id) ??
+      listsData.collections.flatMap((c) => c.items).find((m) => m.id === item.id)
+    : undefined;
 
-  const currentState = detailQuery.data?.userState ?? item.userState;
+  const currentState = cachedFromLists?.userState ?? item.userState;
   const activeStatus = currentState?.status ?? null;
   const activeRating = currentState?.personalRating ?? null;
-  const collections = listsQuery.data?.collections ?? [];
-  const memberSet = new Set(detailQuery.data?.collectionIds ?? []);
+  const collections = listsData?.collections ?? [];
+  const memberSet = new Set(listsData?.collectionIdsByMediaId?.[item.id] ?? []);
 
   const toggleColMutation = useMutation({
     mutationFn: async ({ colId, inCol }: { colId: number; inCol: boolean }) => {

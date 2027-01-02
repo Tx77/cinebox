@@ -36,6 +36,19 @@ export function createMediaRoutes(
 ): Hono {
   const app = new Hono();
 
+  app.get('/media/resolve', (c) => {
+    const tmdbId = Number(c.req.query('tmdbId'));
+    const mediaType = c.req.query('mediaType');
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0 || (mediaType !== 'movie' && mediaType !== 'tv')) {
+      return c.json({ error: 'Invalid tmdbId or mediaType' }, 400);
+    }
+    const row = db
+      .prepare(`SELECT id FROM media_items WHERE tmdb_id = ? AND media_type = ? LIMIT 1`)
+      .get(tmdbId, mediaType) as { id: number } | undefined;
+    if (!row) return c.json({ error: 'Media not found' }, 404);
+    return c.json({ id: Number(row.id) });
+  });
+
   app.get('/media/:id', (c) => {
     const id = Number(c.req.param('id'));
     if (!Number.isFinite(id)) return c.json({ error: 'Invalid media id' }, 400);

@@ -47,12 +47,12 @@ const QUOTA_LABEL: Record<string, string> = {
 };
 
 export function SettingsDrawer() {
-  const { settingsOpen, setSettingsOpen, toast, lang, canManageCatalog } = useApp();
+  const { settingsOpen, setSettingsOpen, toast, lang, canManageCatalog, userScope } = useApp();
   const { canInstall, isStandalone, promptInstall } = usePwaInstall();
   const qc = useQueryClient();
 
   const configQuery = useQuery({
-    queryKey: ['config'],
+    queryKey: ['config', userScope],
     queryFn: api.getConfig,
     enabled: settingsOpen && canManageCatalog,
     retry: 1,

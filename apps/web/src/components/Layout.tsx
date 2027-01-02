@@ -177,7 +177,7 @@ export function Layout() {
             {user ? (
               <Link
                 to="/profile"
-                aria-label={lang === 'zh' ? '个人影迷档案' : 'Profile'}
+                aria-label={lang === 'zh' ? '我的记录' : 'My Log'}
                 className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/12 font-['Outfit',sans-serif] text-[13px] font-semibold text-white transition hover:bg-white/22"
               >
                 {user.avatarUrl ? (
@@ -194,9 +194,9 @@ export function Layout() {
               <button
                 type="button"
                 onClick={() => openAuthModal()}
-                className="rounded-full bg-white px-3.5 py-1 text-[13px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
+                className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-medium text-zinc-100 transition hover:bg-white/15"
               >
-                {lang === 'zh' ? '登录' : 'Sign In'}
+                {lang === 'zh' ? '记录' : 'Log'}
               </button>
             )}
           </div>

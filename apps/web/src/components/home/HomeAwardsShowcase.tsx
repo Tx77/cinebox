@@ -118,8 +118,11 @@ export const HomeAwardsShowcase = memo(function HomeAwardsShowcase({
       lang === 'zh' && winner.titleZh && winner.titleOriginal !== winner.titleZh
         ? winner.titleOriginal
         : null;
+    const fallbackQs = winner.tmdbId
+      ? `?tmdbId=${winner.tmdbId}&mediaType=${winner.mediaType}&awardBody=${activeEntry.body}&awardYear=${activeEntry.latestYear}`
+      : '';
     const to = winner.mediaId
-      ? `/media/${winner.mediaId}`
+      ? `/media/${winner.mediaId}${fallbackQs}`
       : `/discover/awards?body=${activeEntry.body}&year=${activeEntry.latestYear}${
           winner.tmdbId ? `&film=${winner.tmdbId}&mediaType=${winner.mediaType}` : ''
         }`;

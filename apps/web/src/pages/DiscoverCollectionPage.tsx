@@ -713,7 +713,7 @@ export function DiscoverCollectionPage() {
                 items={filteredItems}
                 sortOrder={sortOrder}
                 awardsByMediaId={awardsMap}
-                readOnly={!hasUser}
+                readOnly={false}
                 lang={lang}
               />
             </motion.div>

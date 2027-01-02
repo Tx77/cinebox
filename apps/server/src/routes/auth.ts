@@ -92,13 +92,21 @@ function isSecureRequest(c: Context): boolean {
 }
 
 function getClientIp(c: Context): string {
-  if (process.env.TRUST_PROXY === 'true') {
-    const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-    if (fwd) return fwd;
+  const socketIp =
+    (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress
+      ?.replace(/^::ffff:/, '')
+      .trim() || '';
+
+  if (process.env.TRUST_PROXY === 'true' && (!socketIp || isPrivateOrLoopbackHost(socketIp))) {
     const real = c.req.header('x-real-ip')?.trim();
     if (real) return real;
+    const fwdParts = (c.req.header('x-forwarded-for') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (fwdParts.length > 0) return fwdParts[fwdParts.length - 1];
   }
-  return 'local';
+  return socketIp || 'local';
 }
 
 function setSessionCookie(c: Context, rawToken: string): void {
@@ -107,6 +115,15 @@ function setSessionCookie(c: Context, rawToken: string): void {
     sameSite: 'Lax',
     path: '/',
     maxAge: 60 * 60 * 24 * SESSION_TTL_DAYS,
+    secure: isSecureRequest(c),
+  });
+}
+
+export function clearSessionCookie(c: Context): void {
+  deleteCookie(c, SESSION_COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'Lax',
     secure: isSecureRequest(c),
   });
 }
@@ -449,7 +466,7 @@ export function createAuthRoutes(db: CineboxDb, configManager: ConfigManager): H
   app.post('/auth/logout', (c) => {
     const rawToken = getCookie(c, SESSION_COOKIE_NAME);
     deleteSessionByToken(db, rawToken);
-    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
+    clearSessionCookie(c);
     return c.json({ ok: true });
   });
 

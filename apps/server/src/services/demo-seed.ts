@@ -760,7 +760,7 @@ export async function seedDemoLibrary(
   return inserted;
 }
 
-export function clearDemoLibrary(db: CineboxDb, mediaDir: string): number {
+export function clearDemoLibrary(db: CineboxDb, mediaDir: string, userId?: number | null): number {
   const deleted = withTransaction(db, () => {
     const rows = db
       .prepare(`SELECT id FROM media_items WHERE tmdb_id BETWEEN 910001 AND 910099`)
@@ -770,7 +770,21 @@ export function clearDemoLibrary(db: CineboxDb, mediaDir: string): number {
 
     const res = db.prepare(`DELETE FROM media_items WHERE tmdb_id BETWEEN 910001 AND 910099`).run();
     db.prepare(`DELETE FROM people WHERE tmdb_person_id BETWEEN 900101 AND 900199`).run();
-    db.prepare(`DELETE FROM userdata.collections WHERE name = '雨夜科幻片单'`).run();
+    db.prepare(`DELETE FROM userdata.user_states WHERE tmdb_id BETWEEN 910001 AND 910099`).run();
+    db.prepare(`DELETE FROM userdata.collection_items WHERE tmdb_id BETWEEN 910001 AND 910099`).run();
+    if (typeof userId === 'number' && Number.isSafeInteger(userId) && userId > 0) {
+      db.prepare(
+        `DELETE FROM userdata.collections
+         WHERE user_id = ? AND name = '雨夜科幻片单'
+           AND NOT EXISTS (SELECT 1 FROM userdata.collection_items ci WHERE ci.collection_id = userdata.collections.id)`
+      ).run(userId);
+    } else {
+      db.prepare(
+        `DELETE FROM userdata.collections
+         WHERE name = '雨夜科幻片单'
+           AND NOT EXISTS (SELECT 1 FROM userdata.collection_items ci WHERE ci.collection_id = userdata.collections.id)`
+      ).run();
+    }
     db.prepare(`INSERT INTO sync_logs (action, status, message, items_added) VALUES ('clear-demo', 'ok', '已清除演示片库', 0)`).run();
     return Number(res.changes);
   });

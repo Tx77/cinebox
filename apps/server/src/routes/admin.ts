@@ -6,7 +6,7 @@ import { z } from 'zod';
 import QRCode from 'qrcode';
 import type { BackupPayload, LanInfoPayload, SyncStatusPayload } from '@cinebox/shared';
 import type { ConfigManager } from '../config.js';
-import { withTransaction, type CineboxDb } from '../db/index.js';
+import type { CineboxDb } from '../db/index.js';
 import { clearDemoLibrary, seedDemoLibrary } from '../services/demo-seed.js';
 import {
   clearAllMediaCache,
@@ -23,6 +23,7 @@ import { parseAwardBody } from '@cinebox/shared';
 import type { AwardsSyncService } from '../services/awards-sync.js';
 import { importAwardSeed } from '../services/awards-seed.js';
 import { getCurrentUser } from './auth.js';
+import { MAX_IMPORT_BYTES, importPersonalBackup, personalBackupSchema } from './profile.js';
 
 const configPatchSchema = z.object({
   tmdbApiKey: z.string().optional(),
@@ -70,41 +71,6 @@ const configPatchSchema = z.object({
       mediaCacheMaxMb: z.number().optional(),
     })
     .optional(),
-});
-
-const backupPayloadSchema = z.object({
-  version: z.literal(1),
-  exportedAt: z.string().optional(),
-  userStates: z
-    .array(
-      z.object({
-        tmdbId: z.number().int().positive(),
-        mediaType: z.enum(['movie', 'tv']),
-        titleOriginal: z.string().optional().default(''),
-        status: z.enum(['watching', 'watchlist', 'watched', 'skipped']),
-        progressText: z.string().max(80).nullable().optional(),
-        personalRating: z.number().int().min(1).max(10).nullable().optional(),
-        note: z.string().max(600).nullable().optional(),
-        updatedAt: z.string().optional(),
-      })
-    )
-    .default([]),
-  collections: z
-    .array(
-      z.object({
-        name: z.string().trim().min(1).max(60),
-        description: z.string().max(240).nullable().optional(),
-        items: z
-          .array(
-            z.object({
-              tmdbId: z.number().int().positive(),
-              mediaType: z.enum(['movie', 'tv']),
-            })
-          )
-          .default([]),
-      })
-    )
-    .default([]),
 });
 
 function getLanIpv4Addresses(): string[] {
@@ -389,73 +355,32 @@ export function createAdminRoutes(
     const user = getCurrentUser(c);
     if (!user) return c.json({ error: '请先登录', authRequired: true }, 401);
 
-    const parsed = backupPayloadSchema.safeParse(await c.req.json().catch(() => null));
+    const contentLengthHeader = c.req.header('content-length');
+    if (contentLengthHeader) {
+      const declared = Number(contentLengthHeader);
+      if (Number.isFinite(declared) && declared > MAX_IMPORT_BYTES) {
+        return c.json({ error: '导入文件不能超过 2MB' }, 413);
+      }
+    }
+
+    const rawText = await c.req.text();
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_IMPORT_BYTES) {
+      return c.json({ error: '导入文件不能超过 2MB' }, 413);
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'JSON 解析失败，请检查文件内容' }, 400);
+    }
+
+    const parsed = personalBackupSchema.safeParse(rawJson);
     if (!parsed.success) {
       return c.json({ error: '备份文件格式不正确', details: parsed.error.flatten() }, 400);
     }
 
-    const data = parsed.data;
-    const summary = withTransaction(db, () => {
-      const upsertState = db.prepare(
-        `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
-         ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
-           status = excluded.status,
-           personal_rating = excluded.personal_rating,
-           note = excluded.note,
-           watched_at = excluded.watched_at,
-           updated_at = excluded.updated_at`
-      );
-
-      let restoredStates = 0;
-      let skippedStates = 0;
-      for (const s of data.userStates) {
-        const watchedAt =
-          s.status === 'watched'
-            ? (s.updatedAt && /^\d{4}-\d{2}-\d{2}/.test(s.updatedAt) ? s.updatedAt.slice(0, 10) : null)
-            : null;
-        upsertState.run(
-          user.id,
-          s.tmdbId,
-          s.mediaType,
-          s.status,
-          s.personalRating ?? null,
-          s.note ?? null,
-          watchedAt,
-          s.updatedAt ?? null
-        );
-        restoredStates++;
-      }
-
-      const findCol = db.prepare(`SELECT id FROM userdata.collections WHERE user_id = ? AND name = ? LIMIT 1`);
-      const insertCol = db.prepare(
-        `INSERT INTO userdata.collections (user_id, name, description) VALUES (?, ?, ?)`
-      );
-      const insertColItem = db.prepare(
-        `INSERT OR IGNORE INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, ?, ?, 0)`
-      );
-
-      let restoredCollections = 0;
-      let restoredCollectionItems = 0;
-      for (const col of data.collections) {
-        const existing = findCol.get(user.id, col.name) as { id: number } | undefined;
-        let colId: number;
-        if (existing) {
-          colId = existing.id;
-        } else {
-          const ins = insertCol.run(user.id, col.name, col.description ?? null);
-          colId = Number(ins.lastInsertRowid);
-          restoredCollections++;
-        }
-        for (const item of col.items) {
-          const res = insertColItem.run(colId, item.tmdbId, item.mediaType);
-          if (Number(res.changes ?? 0) > 0) restoredCollectionItems++;
-        }
-      }
-
-      return { restoredStates, skippedStates, restoredCollections, restoredCollectionItems };
-    });
-
+    const summary = importPersonalBackup(db, user.id, parsed.data);
     return c.json({ ok: true, ...summary });
   });
 
@@ -508,7 +433,8 @@ export function createAdminRoutes(
   });
 
   app.post('/admin/clear-demo', (c) => {
-    const removed = clearDemoLibrary(db, configManager.mediaDir);
+    const user = getCurrentUser(c);
+    const removed = clearDemoLibrary(db, configManager.mediaDir, user?.id ?? null);
     return c.json({ ok: true, removed });
   });
 

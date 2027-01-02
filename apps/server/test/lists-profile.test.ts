@@ -345,5 +345,116 @@ describe('Phase 3 & 4 Collections Detail, Random Pick, Profile, Sessions & Expor
     assert.equal(impSummary.restoredStates, 1);
     assert.equal(impSummary.restoredCollections, 1);
     assert.equal(impSummary.restoredCollectionItems, 1);
+
+    // Revoking current session emits Set-Cookie clearing cinebox_session
+    const sessAfterRes = await ro.app.request('/api/profile/sessions', { headers: authHeaders(cookie1) });
+    const sessAfter = ((await sessAfterRes.json()) as any).items as any[];
+    const currentSess = sessAfter.find((s) => s.isCurrent);
+    assert.ok(currentSess);
+    const delCurrRes = await ro.app.request(`/api/profile/sessions/${currentSess.id}`, {
+      method: 'DELETE',
+      headers: authHeaders(cookie1),
+    });
+    assert.equal(delCurrRes.status, 200);
+    assert.equal(((await delCurrRes.json()) as any).revokedCurrent, true);
+    const clearCookieHdr = delCurrRes.headers.get('set-cookie') ?? '';
+    assert.match(clearCookieHdr, /cinebox_session=;/);
+  });
+
+  it('validates POST /api/collections cover pair, returns coverUrls, resolves /api/media/resolve, and preserves new fields in admin import-backup', async () => {
+    const { ctx } = makeApp();
+    const { cookie } = await setupAdminSession(ctx);
+
+    const mId = Number(
+      ctx.db
+        .prepare(
+          `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, poster_path)
+           VALUES (157336, 'movie', '星际穿越', 'Interstellar', 2014, 'poster/interstellar.webp')`
+        )
+        .run().lastInsertRowid
+    );
+    assert.ok(mId > 0);
+
+    // GET /api/media/resolve resolves valid (tmdbId, mediaType) and returns 404 when missing
+    const resolveOk = await ctx.app.request('/api/media/resolve?tmdbId=157336&mediaType=movie');
+    assert.equal(resolveOk.status, 200);
+    assert.equal(((await resolveOk.json()) as any).id, mId);
+    const resolveMiss = await ctx.app.request('/api/media/resolve?tmdbId=999999&mediaType=movie');
+    assert.equal(resolveMiss.status, 404);
+    const resolveBad = await ctx.app.request('/api/media/resolve?tmdbId=abc&mediaType=movie');
+    assert.equal(resolveBad.status, 400);
+
+    // Unpaired coverTmdbId rejected with 400
+    const badCol = await ctx.app.request('/api/collections', {
+      method: 'POST',
+      headers: authHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ name: '异常封面', coverTmdbId: 157336 }),
+    });
+    assert.equal(badCol.status, 400);
+
+    // Paired cover populates coverUrls immediately on 201 response
+    const okCol = await ctx.app.request('/api/collections', {
+      method: 'POST',
+      headers: authHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ name: '有封面合集', coverTmdbId: 157336, coverMediaType: 'movie' }),
+    });
+    assert.equal(okCol.status, 201);
+    const okColJson = (await okCol.json()) as any;
+    assert.deepEqual(okColJson.coverUrls, ['/media/poster/interstellar.webp?v=hd']);
+
+    // POST /api/admin/import-backup enforces 2MB cap
+    const huge = JSON.stringify({
+      version: 1,
+      userStates: [],
+      collections: [],
+      pad: 'x'.repeat(2 * 1024 * 1024 + 128),
+    });
+    const hugeRes = await ctx.app.request('/api/admin/import-backup', {
+      method: 'POST',
+      headers: authHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: huge,
+    });
+    assert.equal(hugeRes.status, 413);
+
+    // POST /api/admin/import-backup preserves watchedAt, isPinned, sortOrder
+    const impRes = await ctx.app.request('/api/admin/import-backup', {
+      method: 'POST',
+      headers: authHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        version: 1,
+        userStates: [
+          {
+            tmdbId: 157336,
+            mediaType: 'movie',
+            status: 'watched',
+            personalRating: 9,
+            note: '管理导入',
+            watchedAt: '2025-06-15',
+            updatedAt: '2026-12-01 00:00:00',
+          },
+        ],
+        collections: [
+          {
+            name: '置顶备份合集',
+            description: '含排序',
+            isPinned: true,
+            items: [{ tmdbId: 157336, mediaType: 'movie', sortOrder: 7 }],
+          },
+        ],
+      }),
+    });
+    assert.equal(impRes.status, 200);
+    const stateRow = ctx.db
+      .prepare(`SELECT watched_at FROM userdata.user_states WHERE tmdb_id = 157336 AND media_type = 'movie'`)
+      .get() as { watched_at: string };
+    assert.equal(stateRow.watched_at, '2025-06-15');
+    const colRow = ctx.db
+      .prepare(`SELECT id, is_pinned FROM userdata.collections WHERE name = '置顶备份合集'`)
+      .get() as { id: number; is_pinned: number };
+    assert.equal(colRow.is_pinned, 1);
+    const itemRow = ctx.db
+      .prepare(`SELECT sort_order FROM userdata.collection_items WHERE collection_id = ?`)
+      .get(colRow.id) as { sort_order: number };
+    assert.equal(itemRow.sort_order, 7);
   });
 });

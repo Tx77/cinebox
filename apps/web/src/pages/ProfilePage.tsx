@@ -137,7 +137,7 @@ export function ProfilePage() {
       // still clear local cache
     }
     await applyAuthUser(null);
-    toast(lang === 'zh' ? '已退出登录' : 'Signed out');
+    toast(lang === 'zh' ? '已合上记录' : 'Signed out');
     navigate('/', { replace: true });
   };
 
@@ -174,20 +174,28 @@ export function ProfilePage() {
             <User className="h-6 w-6" strokeWidth={1.6} />
           </div>
           <h1 className="text-[28px] font-bold tracking-tight text-white">
-            {lang === 'zh' ? '个人影迷档案' : 'Your Film Dossier'}
+            {lang === 'zh' ? '一页观影手记' : 'Your Film Journal'}
           </h1>
           <p className="mt-3 text-[14px] leading-relaxed text-zinc-400">
             {lang === 'zh'
-              ? '登录后即可记录四部银幕挚爱、查看品味光谱与常看导演，并在多端管理你的设备会话。'
-              : 'Sign in to curate your four favorites, inspect your taste spectrum, and manage signed-in devices.'}
+              ? '记下四部银幕挚爱，慢慢攒出自己的偏好与常看导演——当然，只来找片也完全够用。'
+              : 'Keep your four favorites and let your taste spectrum grow naturally — or simply use Cinebox to discover films.'}
           </p>
-          <button
-            type="button"
-            onClick={() => openAuthModal('login')}
-            className="mt-7 rounded-full bg-white px-7 py-2.5 text-[14px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
-          >
-            {lang === 'zh' ? '登录 / 注册' : 'Sign In / Register'}
-          </button>
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="rounded-full bg-white px-7 py-2.5 text-[14px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
+            >
+              {lang === 'zh' ? '打开记录' : 'Open Film Log'}
+            </button>
+            <Link
+              to="/catalog"
+              className="rounded-full bg-white/[0.08] px-6 py-2.5 text-[14px] font-medium text-zinc-200 transition hover:bg-white/[0.14] hover:text-white"
+            >
+              {lang === 'zh' ? '去逛片库' : 'Browse Catalog'}
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -308,7 +316,7 @@ export function ProfilePage() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-4 py-2 text-[13px] font-medium text-zinc-300 transition hover:bg-white/[0.14] hover:text-white"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                {lang === 'zh' ? '退出登录' : 'Sign Out'}
+                {lang === 'zh' ? '退出记录' : 'Sign Out'}
               </button>
             </div>
           </div>
@@ -702,6 +710,8 @@ export function ProfilePage() {
         initialTab={editState.tab}
         user={data.user}
         initialFavorites={favorites}
+        initialBannerTitle={data.bannerMediaTitle}
+        initialBannerUrl={data.bannerUrl}
         lang={lang}
         saving={updateProfileMutation.isPending}
         onClose={() => setEditState((prev) => ({ ...prev, open: false }))}

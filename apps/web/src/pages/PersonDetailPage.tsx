@@ -41,7 +41,7 @@ export function PersonDetailPage() {
   const syncMutation = useMutation({
     mutationFn: () => api.syncPerson(personId),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['person', personId] });
+      void qc.invalidateQueries({ queryKey: ['person', userScope, personId] });
       void qc.invalidateQueries({ queryKey: ['catalog'] });
       void qc.invalidateQueries({ queryKey: ['home'] });
       toast(`已同步 ${res.synced} 部代表作`);

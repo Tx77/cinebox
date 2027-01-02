@@ -37,6 +37,7 @@ import { CollectionFolioCard } from '../components/lists/CollectionFolioCard';
 import { CollectionFormModal } from '../components/lists/CollectionFormModal';
 import { EditEntryModal } from '../components/lists/EditEntryModal';
 import { RandomPickModal } from '../components/lists/RandomPickModal';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 type ListsTab = 'watchlist' | 'watching' | 'watched' | 'collections' | 'skipped';
 type SortKey = 'updated' | 'watched_at' | 'personal_rating' | 'rating' | 'year';
@@ -112,6 +113,7 @@ export function ListsPage() {
     item: MediaCard | null;
     loading: boolean;
   }>({ open: false, title: '', item: null, loading: false });
+  const [confirmDeleteCol, setConfirmDeleteCol] = useState<CollectionSummary | null>(null);
   const excludeHistoryRef = useRef<number[]>([]);
 
   // NEVER fire /api/lists when unauthenticated
@@ -221,7 +223,7 @@ export function ListsPage() {
     const list = rawItems.filter((item) => {
       if (typeFilter !== 'all' && item.mediaType !== typeFilter) return false;
       if (genreFilter !== 'all' && !item.genres.includes(genreFilter)) return false;
-      if (maxRuntime > 0 && item.runtimeMinutes && item.runtimeMinutes > maxRuntime) return false;
+      if (maxRuntime > 0 && (!item.runtimeMinutes || item.runtimeMinutes > maxRuntime)) return false;
       if (highRatedOnly) {
         const score = getPrimaryScore(item)?.raw ?? 0;
         const pScore = item.userState?.personalRating ?? 0;
@@ -283,12 +285,12 @@ export function ListsPage() {
             <Bookmark className="h-6 w-6" strokeWidth={1.6} />
           </div>
           <h1 className="text-[28px] font-bold tracking-tight text-white md:text-[32px]">
-            {lang === 'zh' ? '开启你的私人片单' : 'Your Personal Watchlists'}
+            {lang === 'zh' ? '一处安放片单与观后感' : 'A Quiet Shelf for Your Films'}
           </h1>
           <p className="mt-3 text-[14px] leading-relaxed text-zinc-400">
             {lang === 'zh'
-              ? '登录账号后，即可在手机、平板与电脑间同步想看清单、观影日记、个人评分与自定义合集。'
-              : 'Sign in to sync your watchlists, diary logs, personal ratings, and custom collections across devices.'}
+              ? '不留名也能逛遍片库、翻看颁奖季档案；只是哪天想把心仪的片子、评分和合集存下来，随时可以在这里打开一份自己的记录。'
+              : "Feel free to browse the catalog and awards archive without signing in. Whenever you'd like to keep ratings, watchlists, and collections, open a log here."}
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -296,13 +298,13 @@ export function ListsPage() {
               onClick={() => openAuthModal('login')}
               className="rounded-full bg-white px-7 py-2.5 text-[14px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
             >
-              {lang === 'zh' ? '登录 / 注册' : 'Sign In / Register'}
+              {lang === 'zh' ? '打开记录' : 'Open Film Log'}
             </button>
             <Link
               to="/catalog"
               className="rounded-full bg-white/[0.08] px-6 py-2.5 text-[14px] font-medium text-zinc-200 transition hover:bg-white/[0.14] hover:text-white"
             >
-              {lang === 'zh' ? '先去逛片库' : 'Browse Catalog'}
+              {lang === 'zh' ? '继续逛片库' : 'Keep Browsing'}
             </Link>
           </div>
         </div>
@@ -315,12 +317,7 @@ export function ListsPage() {
   }
 
   const handleDeleteCollection = (col: CollectionSummary) => {
-    const ok = window.confirm(
-      lang === 'zh'
-        ? `确定删除合集「${col.name}」吗？此操作不会移除影片本身的观影状态。`
-        : `Delete collection "${col.name}"? Media watch states will be preserved.`
-    );
-    if (ok) deleteColMutation.mutate(col.id);
+    setConfirmDeleteCol(col);
   };
 
   const statSegments: string[] = [];
@@ -829,6 +826,30 @@ export function ListsPage() {
         lang={lang}
         onClose={() => setPickerState((prev) => ({ ...prev, open: false }))}
         onRollAgain={() => void runRandomPick({ reset: false })}
+      />
+
+      {/* Delete Collection Confirm Modal */}
+      <ConfirmModal
+        open={Boolean(confirmDeleteCol)}
+        title={lang === 'zh' ? '删除合集' : 'Delete Collection'}
+        description={
+          confirmDeleteCol
+            ? lang === 'zh'
+              ? `确定删除合集「${confirmDeleteCol.name}」吗？此操作不会移除影片本身的观影状态。`
+              : `Delete collection "${confirmDeleteCol.name}"? Media watch states will be preserved.`
+            : undefined
+        }
+        confirmLabel={lang === 'zh' ? '删除' : 'Delete'}
+        cancelLabel={lang === 'zh' ? '取消' : 'Cancel'}
+        danger
+        loading={deleteColMutation.isPending}
+        onClose={() => setConfirmDeleteCol(null)}
+        onConfirm={() => {
+          if (!confirmDeleteCol) return;
+          deleteColMutation.mutate(confirmDeleteCol.id, {
+            onSuccess: () => setConfirmDeleteCol(null),
+          });
+        }}
       />
     </div>
   );

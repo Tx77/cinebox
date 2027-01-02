@@ -15,6 +15,8 @@ interface EditProfileModalProps {
   initialTab?: EditTab;
   user: AuthUser;
   initialFavorites: MediaCard[];
+  initialBannerTitle?: string | null;
+  initialBannerUrl?: string | null;
   lang: 'zh' | 'en';
   saving?: boolean;
   onClose: () => void;
@@ -34,6 +36,8 @@ export function EditProfileModal({
   initialTab = 'profile',
   user,
   initialFavorites,
+  initialBannerTitle,
+  initialBannerUrl,
   lang,
   saving = false,
   onClose,
@@ -64,14 +68,28 @@ export function EditProfileModal({
         ? {
             tmdbId: user.bannerTmdbId,
             mediaType: user.bannerMediaType,
-            label: `#${user.bannerTmdbId}`,
-            url: null,
+            label: initialBannerTitle || `#${user.bannerTmdbId}`,
+            url: initialBannerUrl ?? null,
           }
         : null
     );
     setQuery('');
     setResults([]);
-  }, [open, initialTab, user, initialFavorites]);
+  }, [open, initialTab, user, initialFavorites, initialBannerTitle, initialBannerUrl]);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, saving, onClose]);
 
   useEffect(() => {
     if (!open || tab === 'profile') return;

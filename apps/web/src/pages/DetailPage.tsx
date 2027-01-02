@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { LayoutGroup, motion } from 'motion/react';
 import {
@@ -31,7 +31,7 @@ import {
   type SearchResponse,
   type UserStatus,
 } from '@cinebox/shared';
-import { api, resolveMediaUrl } from '../lib/api';
+import { ApiError, api, resolveMediaUrl } from '../lib/api';
 import { copyTextSafe, formatRuntime, getDisplayTitles } from '../lib/clipboard';
 import { clampAmbientColor } from '../lib/color';
 import { useApp } from '../context/AppContext';
@@ -224,7 +224,16 @@ function VideoThumbCard({
 
 export function DetailPage() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const mediaId = Number(id);
+  const fallbackTmdbId = Number(searchParams.get('tmdbId'));
+  const fallbackMediaType = searchParams.get('mediaType');
+  const fallbackAwardBody = searchParams.get('awardBody');
+  const fallbackAwardYear = searchParams.get('awardYear');
+  const hasFallbackRef =
+    Number.isInteger(fallbackTmdbId) &&
+    fallbackTmdbId > 0 &&
+    (fallbackMediaType === 'movie' || fallbackMediaType === 'tv');
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { lang, openTrailer, toast, user, userScope, canManageCatalog, requireAuth, setSettingsOpen } = useApp();
@@ -318,6 +327,25 @@ export function DetailPage() {
     },
   });
 
+  const isDetail404 =
+    detailQuery.isError &&
+    detailQuery.error instanceof ApiError &&
+    detailQuery.error.status === 404;
+
+  const resolveQuery = useQuery({
+    queryKey: ['media-resolve', fallbackMediaType, fallbackTmdbId],
+    queryFn: () => api.resolveMediaByTmdb(fallbackTmdbId, fallbackMediaType as 'movie' | 'tv'),
+    enabled: isDetail404 && hasFallbackRef,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const resolvedId = resolveQuery.data?.id;
+    if (resolvedId && resolvedId !== mediaId) {
+      navigate(`/media/${resolvedId}`, { replace: true });
+    }
+  }, [resolveQuery.data?.id, mediaId, navigate]);
+
   const configQuery = useQuery({
     queryKey: ['config', userScope],
     queryFn: api.getConfig,
@@ -374,16 +402,58 @@ export function DetailPage() {
 
   const item = detailQuery.data;
 
-  if (detailQuery.isLoading) {
+  if (
+    detailQuery.isLoading ||
+    (detailQuery.isPending && !detailQuery.isError && Number.isFinite(mediaId)) ||
+    resolveQuery.isLoading
+  ) {
     return <CinemaLoader fullPage />;
   }
   if (!item) {
+    const isNotFound =
+      !detailQuery.isError ||
+      (detailQuery.error instanceof ApiError && detailQuery.error.status === 404);
+    const awardsFallbackUrl =
+      fallbackAwardBody && fallbackTmdbId > 0
+        ? `/discover/awards?body=${encodeURIComponent(fallbackAwardBody)}${
+            fallbackAwardYear ? `&year=${encodeURIComponent(fallbackAwardYear)}` : ''
+          }&film=${fallbackTmdbId}&mediaType=${fallbackMediaType || 'movie'}`
+        : null;
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center pt-20 text-zinc-400">
-        <p>{lang === 'zh' ? '未找到该作品' : 'Title not found'}</p>
-        <Link to="/" className="mt-4 rounded-full bg-white px-5 py-2 text-xs font-semibold text-black">
-          {lang === 'zh' ? '返回首页' : 'Back Home'}
-        </Link>
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 pt-20 text-center text-zinc-400">
+        <p className="text-[15px]">
+          {isNotFound
+            ? lang === 'zh'
+              ? '未找到该作品'
+              : 'Title not found'
+            : detailQuery.error instanceof Error
+              ? detailQuery.error.message
+              : lang === 'zh'
+                ? '加载作品详情失败'
+                : 'Failed to load title'}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          {!isNotFound && (
+            <button
+              type="button"
+              onClick={() => void detailQuery.refetch()}
+              className="rounded-full bg-white/[0.1] px-5 py-2 text-xs font-semibold text-white transition hover:bg-white/[0.18]"
+            >
+              {lang === 'zh' ? '重新加载' : 'Retry'}
+            </button>
+          )}
+          {isNotFound && awardsFallbackUrl && (
+            <Link
+              to={awardsFallbackUrl}
+              className="rounded-full bg-white/[0.1] px-5 py-2 text-xs font-semibold text-white transition hover:bg-white/[0.18]"
+            >
+              {lang === 'zh' ? '查看颁奖季档案' : 'View Awards Archive'}
+            </Link>
+          )}
+          <Link to="/" className="rounded-full bg-white px-5 py-2 text-xs font-semibold text-black">
+            {lang === 'zh' ? '返回首页' : 'Back Home'}
+          </Link>
+        </div>
       </div>
     );
   }
@@ -423,7 +493,7 @@ export function DetailPage() {
   const tmdbUrl = `https://www.themoviedb.org/${item.mediaType}/${item.tmdbId}`;
   const letterboxdUrl = `https://letterboxd.com/search/${encodeURIComponent(item.titleOriginal)}/`;
 
-  const copyFormat = configQuery.data?.defaultCopyFormat ?? 'original_year';
+  const copyFormat = user?.defaultCopyFormat ?? configQuery.data?.defaultCopyFormat ?? 'original_year';
   const customLinks = configQuery.data?.customLinks ?? [];
 
   const tabs: { key: DetailTab; labelZh: string; labelEn: string }[] = [
@@ -1177,10 +1247,12 @@ export function DetailPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-white">
-                    {lang === 'zh' ? '记录个人评分与短评' : 'Personal Rating & Note'}
+                    {lang === 'zh' ? '记一笔评分或短评' : 'Leave a Rating or Note'}
                   </h2>
                   <p className="mt-1 text-[13px] text-zinc-400">
-                    {lang === 'zh' ? '登录后可保存个人 1–10 分评分、观影日期与短评。' : 'Sign in to save personal ratings and notes.'}
+                    {lang === 'zh'
+                      ? '想为这部作品留个分数、观影日期或一两句话时，打开记录即可保存。'
+                      : 'Open your film log anytime to save a rating, watch date, or a brief thought.'}
                   </p>
                 </div>
                 <button
@@ -1188,7 +1260,7 @@ export function DetailPage() {
                   onClick={() => requireAuth(() => {})}
                   className="rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
                 >
-                  {lang === 'zh' ? '登录后记录' : 'Sign In'}
+                  {lang === 'zh' ? '去记录' : 'Log This'}
                 </button>
               </div>
             </motion.section>

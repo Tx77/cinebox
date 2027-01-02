@@ -159,6 +159,8 @@ export const api = {
   getCatalogCount: (q: CatalogQuery) =>
     apiFetch<{ count: number }>(`/api/catalog/count${toQueryString(q as Record<string, any>)}`),
 
+  resolveMediaByTmdb: (tmdbId: number, mediaType: MediaType) =>
+    apiFetch<{ id: number }>(`/api/media/resolve${toQueryString({ tmdbId, mediaType })}`),
   getMediaDetail: (id: number) => apiFetch<MediaDetail>(`/api/media/${id}`),
   getTvSeason: (id: number, season: number, refresh = false) =>
     apiFetch<TvSeasonDetail>(`/api/media/${id}/seasons/${season}${refresh ? '?refresh=true' : ''}`),

@@ -230,6 +230,20 @@ function EditEntryBody({
 export function EditEntryModal({ item, lang, onClose }: EditEntryModalProps) {
   const isMobile = useIsMobile();
 
+  useEffect(() => {
+    if (isMobile || !item) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isMobile, item, onClose]);
+
   if (typeof document === 'undefined') return null;
 
   if (isMobile) {
