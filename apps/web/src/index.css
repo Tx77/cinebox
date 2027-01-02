@@ -271,6 +271,16 @@ html body[data-scroll-locked] {
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 66%, transparent 90%, transparent 100%);
 }
 
+/* Archival Folio hover-only mask: keeps resting posters 100% edge-to-edge while
+   eliminating Chromium/Skia rounded-corner bleed once the hover dark scrim appears. */
+@media (hover: hover) and (pointer: fine) {
+  .folio-cover-btn:hover .folio-cover-img-layer,
+  .folio-cover-btn:focus-visible .folio-cover-img-layer {
+    mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 90%, transparent 100%);
+  }
+}
+
 .awards-chronicle-item {
   content-visibility: auto;
   contain-intrinsic-size: 200px 360px;

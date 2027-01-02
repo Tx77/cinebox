@@ -12,6 +12,9 @@ import {
   type AwardCeremonySummary,
   type AwardChronicleItem,
   type AwardChronicleResponse,
+  type AwardCollectionCover,
+  type AwardCollectionDetail,
+  type AwardCollectionItem,
   type AwardCuratedTagKey,
   type AwardFilmDossier,
   type AwardFilmQueueItem,
@@ -20,6 +23,7 @@ import {
   type AwardNominationItem,
   type AwardPersonArc,
   type AwardPersonArcNode,
+  type AwardYearCollectionCard,
   type EmmyTrackKey,
   type GlobeTrackKey,
   type MediaAwardBadge,
@@ -1504,7 +1508,129 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     return c.json(buildAwardFilmDossier(body, rows, reqYear));
   });
 
-  // 4. GET /api/awards/chronicle?body=oscars&category=all|best_picture|...&decade=2020s&tag=...
+  // 4. GET /api/awards/chronicle?body=oscars&category=all|best_picture|...&decade=2020s&tag=...&collectionYear=YYYY
+  const FOLIO_CATEGORY_PRIORITY: Record<AwardBody, readonly string[]> = {
+    oscars: ['best_picture'],
+    emmys: ['best_drama_series', 'best_comedy_series', 'best_limited_series'],
+    golden_globes: [
+      'best_motion_picture_drama',
+      'best_tv_drama',
+      'best_motion_picture_musical_comedy',
+    ],
+  };
+
+  function toCollectionCover(
+    body: AwardBody,
+    winRow: JoinedAwardRow,
+    repRow: JoinedAwardRow
+  ): AwardCollectionCover {
+    return {
+      tmdbId: repRow.tmdb_id,
+      mediaId: repRow.media_id,
+      mediaType: repRow.media_type,
+      titleZh: repRow.m_title_zh || repRow.film_title_zh,
+      titleOriginal:
+        repRow.m_title_original || repRow.film_title_en || repRow.film_title_zh || 'Unknown',
+      posterUrl: mediaUrlFromPath(repRow.poster_path),
+      backdropUrl: mediaUrlFromPath(repRow.backdrop_path),
+      blurhash: repRow.blurhash,
+      dominantColor: repRow.dominant_color,
+      categoryKey: winRow.category_key,
+      categoryNameZh: winRow.category_name_zh,
+      categoryNameEn: getCategoryNameEn(body, winRow.category_key),
+    };
+  }
+
+  function pickRepresentativeRows(
+    body: AwardBody,
+    yearRows: JoinedAwardRow[],
+    statsByFilmKey: Map<string, { wins: number; noms: number; isBpWinner: boolean }>
+  ): { winRow: JoinedAwardRow; repRow: JoinedAwardRow; filmKey: string }[] {
+    const groupByFilmKey = new Map<string, JoinedAwardRow[]>();
+    for (const r of yearRows) {
+      const fk = filmGroupKey(r);
+      const arr = groupByFilmKey.get(fk);
+      if (arr) arr.push(r);
+      else groupByFilmKey.set(fk, [r]);
+    }
+
+    const picked: { winRow: JoinedAwardRow; repRow: JoinedAwardRow; filmKey: string }[] = [];
+    const usedFilmKeys = new Set<string>();
+    const priorityKeys = FOLIO_CATEGORY_PRIORITY[body];
+
+    // 1. Fixed headline category winners in priority order
+    for (const catKey of priorityKeys) {
+      const match = yearRows.find(
+        (r) =>
+          r.category_key === catKey &&
+          r.is_winner === 1 &&
+          !usedFilmKeys.has(filmGroupKey(r))
+      );
+      if (!match) continue;
+      const fk = filmGroupKey(match);
+      usedFilmKeys.add(fk);
+      const group = groupByFilmKey.get(fk) ?? [match];
+      const rep = group.find((x) => x.media_id !== null) ?? match;
+      picked.push({ winRow: match, repRow: rep, filmKey: fk });
+    }
+
+    // 2. Fill remaining slots up to 3 from distinct winning works (wins desc -> noms desc -> top winner desc)
+    if (picked.length < 3) {
+      const winnerCandidates: {
+        fk: string;
+        winRow: JoinedAwardRow;
+        repRow: JoinedAwardRow;
+        wins: number;
+        noms: number;
+        isTop: boolean;
+      }[] = [];
+      for (const [fk, group] of groupByFilmKey.entries()) {
+        if (usedFilmKeys.has(fk)) continue;
+        const winRow = group.find((r) => r.is_winner === 1);
+        if (!winRow) continue;
+        const st = statsByFilmKey.get(fk) ?? {
+          wins: group.filter((r) => r.is_winner === 1).length,
+          noms: group.length,
+          isBpWinner: group.some((r) => isTopAwardCategory(body, r.category_key) && r.is_winner === 1),
+        };
+        const rep = group.find((x) => x.media_id !== null) ?? winRow;
+        winnerCandidates.push({
+          fk,
+          winRow,
+          repRow: rep,
+          wins: st.wins,
+          noms: st.noms,
+          isTop: st.isBpWinner,
+        });
+      }
+      winnerCandidates.sort(
+        (a, b) =>
+          Number(b.isTop) - Number(a.isTop) ||
+          b.wins - a.wins ||
+          b.noms - a.noms ||
+          (a.repRow.m_title_original || a.repRow.film_title_en || '').localeCompare(
+            b.repRow.m_title_original || b.repRow.film_title_en || ''
+          )
+      );
+      for (const cand of winnerCandidates) {
+        if (picked.length >= 3) break;
+        usedFilmKeys.add(cand.fk);
+        picked.push({ winRow: cand.winRow, repRow: cand.repRow, filmKey: cand.fk });
+      }
+    }
+
+    // 3. Fallback to highest-nominated non-winner if a synthetic/upcoming year has no winners
+    if (picked.length === 0 && yearRows.length > 0) {
+      const firstRow = yearRows[0];
+      const fk = filmGroupKey(firstRow);
+      const group = groupByFilmKey.get(fk) ?? [firstRow];
+      const rep = group.find((x) => x.media_id !== null) ?? firstRow;
+      picked.push({ winRow: firstRow, repRow: rep, filmKey: fk });
+    }
+
+    return picked;
+  }
+
   app.get('/awards/chronicle', (c) => {
     const body = parseAwardBody(c.req.query('body'));
     const category = (c.req.query('category') || 'all').trim();
@@ -1514,6 +1640,191 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       rawTag === 'sweep' || rawTag === 'biggest_snub' || rawTag === 'indie_miracle' || rawTag === 'non_english'
         ? rawTag
         : null;
+    const rawCollectionYear = (c.req.query('collectionYear') || '').trim();
+    const collectionYear = /^\d{4}$/.test(rawCollectionYear) ? Number(rawCollectionYear) : null;
+
+    // Fast path: single-year full collection detail (scans only one ceremony year)
+    if (collectionYear !== null) {
+      const cer = db
+        .prepare(
+          `SELECT ceremony_year, ceremony_number, ceremony_date, highlights_json
+           FROM award_ceremonies
+           WHERE award_body = ? AND ceremony_year = ?`
+        )
+        .get(body, collectionYear) as
+        | {
+            ceremony_year: number;
+            ceremony_number: number;
+            ceremony_date: string | null;
+            highlights_json: string | null;
+          }
+        | undefined;
+
+      const yearRows = db
+        .prepare(
+          `${AWARD_JOIN_SQL}
+           WHERE ma.award_body = ? AND ma.ceremony_year = ?
+           ORDER BY ma.is_winner DESC, ma.id ASC`
+        )
+        .all(body, collectionYear) as unknown as JoinedAwardRow[];
+
+      if (!cer && yearRows.length === 0) {
+        return c.json({ error: 'Collection year not found' }, 404);
+      }
+
+      const cerYearRows = db
+        .prepare(`SELECT ceremony_year FROM award_ceremonies WHERE award_body = ? ORDER BY ceremony_year ASC`)
+        .all(body) as { ceremony_year: number }[];
+      const allYears =
+        cerYearRows.length > 0
+          ? cerYearRows.map((r) => r.ceremony_year)
+          : (
+              db
+                .prepare(
+                  `SELECT DISTINCT ceremony_year FROM media_awards WHERE award_body = ? ORDER BY ceremony_year ASC`
+                )
+                .all(body) as { ceremony_year: number }[]
+            ).map((r) => r.ceremony_year);
+
+      const yearIdx = allYears.indexOf(collectionYear);
+      const adjacentYears = {
+        prev: yearIdx > 0 ? allYears[yearIdx - 1] : null,
+        next: yearIdx >= 0 && yearIdx < allYears.length - 1 ? allYears[yearIdx + 1] : null,
+      };
+
+      const highlights = parseHighlights(cer?.highlights_json);
+      const ceremonyNumber =
+        cer?.ceremony_number ??
+        yearRows[0]?.ceremony_number ??
+        getAwardBodyMeta(body).estimateCeremonyNumber(collectionYear);
+
+      const allFilms = aggregateFilmsForCeremony(db, body, collectionYear, yearRows, highlights);
+
+      // Collect per-film multi-track, multi-medium, and English won-category details
+      const extraByFilmKey = new Map<
+        string,
+        { tracks: Set<string>; mediaTypes: Set<'movie' | 'tv'>; wonCategoriesEn: string[] }
+      >();
+      const yearStatsMap = new Map<string, { wins: number; noms: number; isBpWinner: boolean }>();
+      const groupedRows = new Map<string, JoinedAwardRow[]>();
+      for (const r of yearRows) {
+        const fk = filmGroupKey(r);
+        const arr = groupedRows.get(fk);
+        if (arr) arr.push(r);
+        else groupedRows.set(fk, [r]);
+        const extra = extraByFilmKey.get(fk) ?? {
+          tracks: new Set<string>(),
+          mediaTypes: new Set<'movie' | 'tv'>(),
+          wonCategoriesEn: [],
+        };
+        if (r.track) extra.tracks.add(r.track);
+        const canonicalMedium =
+          body === 'golden_globes'
+            ? (GOLDEN_GLOBE_CATEGORY_MAP.get(r.category_key)?.mediaType ?? r.media_type)
+            : r.media_type;
+        extra.mediaTypes.add(canonicalMedium);
+        if (r.is_winner === 1) {
+          extra.wonCategoriesEn.push(getCategoryNameEn(body, r.category_key));
+        }
+        extraByFilmKey.set(fk, extra);
+      }
+      for (const [fk, list] of groupedRows.entries()) {
+        yearStatsMap.set(fk, {
+          wins: list.filter((r) => r.is_winner === 1).length,
+          noms: list.length,
+          isBpWinner: list.some((r) => isTopAwardCategory(body, r.category_key) && r.is_winner === 1),
+        });
+      }
+
+      const collectionItems: AwardCollectionItem[] = allFilms.map((f) => {
+        const fk = f.tmdbId
+          ? `t:${f.mediaType}:${f.tmdbId}`
+          : f.imdbId
+            ? `i:${f.imdbId.toLowerCase()}`
+            : `n:${normalizeAwardText(f.titleOriginal)}`;
+        const extra = extraByFilmKey.get(fk);
+        const tracksSet = new Set<string>(extra?.tracks ?? []);
+        if (f.track) tracksSet.add(f.track);
+        const mediaTypes = extra && extra.mediaTypes.size > 0 ? [...extra.mediaTypes] : [f.mediaType];
+        return {
+          ceremonyYear: collectionYear,
+          ceremonyNumber,
+          mediaType: mediaTypes[0] ?? f.mediaType,
+          mediaTypes,
+          tmdbId: f.tmdbId,
+          mediaId: f.mediaId,
+          titleZh: f.titleZh,
+          titleOriginal: f.titleOriginal,
+          posterUrl: f.posterUrl,
+          backdropUrl: f.backdropUrl,
+          blurhash: f.blurhash,
+          dominantColor: f.dominantColor,
+          winsCount: f.winsCount,
+          nominationsCount: f.nominationsCount,
+          isTopWinner: f.isBestPictureWinner,
+          track: f.track ?? null,
+          tracks: [...tracksSet],
+          network: f.network ?? null,
+          wonCategoriesZh: f.wonCategories,
+          wonCategoriesEn: extra?.wonCategoriesEn ?? [],
+          isWatched: f.userState?.status === 'watched',
+          userStatus: f.userState?.status ?? null,
+          curatedTags: f.curatedTags,
+        };
+      });
+
+      // Deterministic sort: winners first (top -> wins desc -> noms desc), then nominees (noms desc)
+      collectionItems.sort((a, b) => {
+        const aWon = a.winsCount > 0 ? 1 : 0;
+        const bWon = b.winsCount > 0 ? 1 : 0;
+        if (aWon !== bWon) return bWon - aWon;
+        if (aWon === 1 && a.isTopWinner !== b.isTopWinner) return a.isTopWinner ? -1 : 1;
+        if (a.winsCount !== b.winsCount) return b.winsCount - a.winsCount;
+        if (a.nominationsCount !== b.nominationsCount) return b.nominationsCount - a.nominationsCount;
+        return a.titleOriginal.localeCompare(b.titleOriginal);
+      });
+
+      const reps = pickRepresentativeRows(body, yearRows, yearStatsMap);
+      const heroRep =
+        reps.find((x) => Boolean(x.repRow.backdrop_path))?.repRow ??
+        reps[0]?.repRow ??
+        null;
+
+      const winningCount = collectionItems.filter((i) => i.winsCount > 0).length;
+      const totalWorksCount = collectionItems.length;
+      const watchedCount = collectionItems.filter((i) => i.isWatched).length;
+
+      const collectionDetail: AwardCollectionDetail = {
+        awardBody: body,
+        ceremonyYear: collectionYear,
+        ceremonyNumber,
+        ceremonyDate: cer?.ceremony_date ?? null,
+        heroBackdropUrl: heroRep ? mediaUrlFromPath(heroRep.backdrop_path) : null,
+        heroBlurhash: heroRep?.blurhash ?? null,
+        heroDominantColor: heroRep?.dominant_color ?? null,
+        heroTitleZh: heroRep ? heroRep.m_title_zh || heroRep.film_title_zh : null,
+        heroTitleOriginal: heroRep ? heroRep.m_title_original || heroRep.film_title_en : null,
+        adjacentYears,
+        winningCount,
+        nomineeOnlyCount: totalWorksCount - winningCount,
+        totalWorksCount,
+        watchedCount,
+        items: collectionItems,
+      };
+
+      const payload: AwardChronicleResponse = {
+        awardBody: body,
+        category: 'all',
+        decade: null,
+        tag: null,
+        mode: 'collection_detail',
+        collectionDetail,
+        items: [],
+        watchedCount,
+        totalCount: totalWorksCount,
+      };
+      return c.json(payload);
+    }
 
     let minYear = 1900;
     let maxYear = 2999;
@@ -1524,9 +1835,10 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
 
     // Fetch highlights for biggest_snub classification
     const cerRows = db
-      .prepare(`SELECT ceremony_year, highlights_json FROM award_ceremonies WHERE award_body = ?`)
-      .all(body) as { ceremony_year: number; highlights_json: string | null }[];
+      .prepare(`SELECT ceremony_year, ceremony_number, highlights_json FROM award_ceremonies WHERE award_body = ?`)
+      .all(body) as { ceremony_year: number; ceremony_number: number; highlights_json: string | null }[];
     const highlightsMap = new Map(cerRows.map((r) => [r.ceremony_year, parseHighlights(r.highlights_json)]));
+    const ceremonyNumberMap = new Map(cerRows.map((r) => [r.ceremony_year, r.ceremony_number]));
 
     // Fetch ALL awards for selected year range so each film carries accurate winsCount/nominationsCount & curatedTags
     const allRows = db
@@ -1538,8 +1850,13 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       )
       .all(body, minYear, maxYear) as unknown as JoinedAwardRow[];
 
+    const rowsByYear = new Map<number, JoinedAwardRow[]>();
     const rowsByYearFilm = new Map<string, JoinedAwardRow[]>();
     for (const r of allRows) {
+      const yArr = rowsByYear.get(r.ceremony_year);
+      if (yArr) yArr.push(r);
+      else rowsByYear.set(r.ceremony_year, [r]);
+
       const k = `${r.ceremony_year}|${filmGroupKey(r)}`;
       const arr = rowsByYearFilm.get(k);
       if (arr) arr.push(r);
@@ -1551,6 +1868,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       noms: number;
       isBpWinner: boolean;
       wonIntl: boolean;
+      isWatched: boolean;
       curatedTags: AwardCuratedTagKey[];
     }
     const filmStatsMap = new Map<string, FilmStatsMeta>();
@@ -1577,6 +1895,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         noms: list.length,
         isBpWinner: list.some((r) => isTopAwardCategory(body, r.category_key) && r.is_winner === 1),
         wonIntl: list.some((r) => r.category_key === 'best_international_feature' && r.is_winner === 1),
+        isWatched: rep.user_status === 'watched',
         curatedTags,
       });
     }
@@ -1584,42 +1903,91 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const items: AwardChronicleItem[] = [];
 
     if (category === 'all' && tag === null) {
-      // One representative title card per ceremony year (top category winner, fallback to first winner)
-      const byYear = new Map<number, JoinedAwardRow[]>();
-      for (const r of allRows) {
-        if (r.is_winner !== 1) continue;
-        const arr = byYear.get(r.ceremony_year);
-        if (arr) arr.push(r);
-        else byYear.set(r.ceremony_year, [r]);
-      }
-      for (const year of [...byYear.keys()].sort((a, b) => b - a)) {
-        const list = byYear.get(year)!;
-        const bp = list.find((r) => isTopAwardCategory(body, r.category_key)) ?? list[0];
-        const fk = `${year}|${filmGroupKey(bp)}`;
-        const meta = filmStatsMap.get(fk)!;
+      // Archival Folio collections mode (one 3-layer card per ceremony year) + backward-compatible items
+      const collections: AwardYearCollectionCard[] = [];
+      for (const year of [...rowsByYear.keys()].sort((a, b) => b - a)) {
+        const yearRows = rowsByYear.get(year)!;
+        const yearFilmKeys = new Set<string>();
+        const localStats = new Map<string, { wins: number; noms: number; isBpWinner: boolean }>();
+        let yearWinningCount = 0;
+        let yearWatchedCount = 0;
+        for (const r of yearRows) {
+          const fk = filmGroupKey(r);
+          if (yearFilmKeys.has(fk)) continue;
+          yearFilmKeys.add(fk);
+          const meta = filmStatsMap.get(`${year}|${fk}`)!;
+          localStats.set(fk, meta);
+          if (meta.wins > 0) yearWinningCount += 1;
+          if (meta.isWatched) yearWatchedCount += 1;
+        }
+
+        const picked = pickRepresentativeRows(body, yearRows, localStats);
+        if (picked.length === 0) continue;
+
+        const primaryPicked = picked[0];
+        const primaryCover = toCollectionCover(body, primaryPicked.winRow, primaryPicked.repRow);
+        const backCovers = picked
+          .slice(1, 3)
+          .map((p) => toCollectionCover(body, p.winRow, p.repRow));
+        const ceremonyNumber =
+          ceremonyNumberMap.get(year) ?? primaryPicked.winRow.ceremony_number;
+        const primaryMeta = filmStatsMap.get(`${year}|${primaryPicked.filmKey}`)!;
+
+        collections.push({
+          ceremonyYear: year,
+          ceremonyNumber,
+          primary: primaryCover,
+          backCovers,
+          highlightTitles: [primaryCover, ...backCovers].map((cov) => ({
+            titleZh: cov.titleZh,
+            titleOriginal: cov.titleOriginal,
+            categoryNameZh: cov.categoryNameZh,
+            categoryNameEn: cov.categoryNameEn,
+          })),
+          totalWorksCount: yearFilmKeys.size,
+          winningCount: yearWinningCount,
+          nomineeOnlyCount: yearFilmKeys.size - yearWinningCount,
+          watchedCount: yearWatchedCount,
+          isPrimaryWatched: primaryMeta.isWatched,
+        });
+
         items.push({
           ceremonyYear: year,
-          ceremonyNumber: bp.ceremony_number,
-          categoryKey: bp.category_key,
-          categoryNameZh: bp.category_name_zh,
-          categoryNameEn: getCategoryNameEn(body, bp.category_key),
-          mediaType: bp.media_type,
-          tmdbId: bp.tmdb_id,
-          mediaId: bp.media_id,
-          titleZh: bp.m_title_zh || bp.film_title_zh,
-          titleOriginal: bp.m_title_original || bp.film_title_en || bp.film_title_zh || 'Unknown',
-          posterUrl: mediaUrlFromPath(bp.poster_path),
-          backdropUrl: mediaUrlFromPath(bp.backdrop_path),
-          blurhash: bp.blurhash,
-          dominantColor: bp.dominant_color,
-          recipientName: bp.p_name_zh || bp.recipient_name,
-          winsCount: meta.wins,
-          nominationsCount: meta.noms,
-          isWatched: bp.user_status === 'watched',
-          userStatus: bp.user_status,
-          curatedTags: meta.curatedTags,
+          ceremonyNumber,
+          categoryKey: primaryPicked.winRow.category_key,
+          categoryNameZh: primaryPicked.winRow.category_name_zh,
+          categoryNameEn: getCategoryNameEn(body, primaryPicked.winRow.category_key),
+          mediaType: primaryPicked.repRow.media_type,
+          tmdbId: primaryPicked.repRow.tmdb_id,
+          mediaId: primaryPicked.repRow.media_id,
+          titleZh: primaryCover.titleZh,
+          titleOriginal: primaryCover.titleOriginal,
+          posterUrl: primaryCover.posterUrl,
+          backdropUrl: primaryCover.backdropUrl,
+          blurhash: primaryCover.blurhash,
+          dominantColor: primaryCover.dominantColor,
+          recipientName: primaryPicked.winRow.p_name_zh || primaryPicked.winRow.recipient_name,
+          winsCount: primaryMeta.wins,
+          nominationsCount: primaryMeta.noms,
+          isWatched: primaryMeta.isWatched,
+          userStatus: primaryPicked.repRow.user_status,
+          curatedTags: primaryMeta.curatedTags,
         });
       }
+
+      const watchedCount = items.filter((i) => i.isWatched).length;
+      const payload: AwardChronicleResponse = {
+        awardBody: body,
+        category,
+        decade,
+        tag,
+        mode: 'collections',
+        collections,
+        items,
+        watchedCount,
+        totalCount: items.length,
+      };
+      return c.json(payload);
     } else if (tag !== null) {
       // Filter films matching the curated tag across 30 years (deduplicated per year+film)
       const matched: AwardChronicleItem[] = [];
@@ -1663,37 +2031,47 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       });
       items.push(...matched);
     } else {
-      // Specific category winner per year
-      const byYear = new Map<number, JoinedAwardRow>();
+      // Specific category winners per year — deduplicated by (year + filmGroupKey) so tie winners are preserved
+      const byYear = new Map<number, JoinedAwardRow[]>();
+      const seenYearFilm = new Set<string>();
       for (const r of allRows) {
         if (r.category_key !== category || r.is_winner !== 1) continue;
-        if (!byYear.has(r.ceremony_year)) byYear.set(r.ceremony_year, r);
+        const fk = `${r.ceremony_year}|${filmGroupKey(r)}`;
+        if (seenYearFilm.has(fk)) continue;
+        seenYearFilm.add(fk);
+        const arr = byYear.get(r.ceremony_year);
+        if (arr) arr.push(r);
+        else byYear.set(r.ceremony_year, [r]);
       }
       for (const year of [...byYear.keys()].sort((a, b) => b - a)) {
-        const rep = byYear.get(year)!;
-        const meta = filmStatsMap.get(`${year}|${filmGroupKey(rep)}`)!;
-        items.push({
-          ceremonyYear: year,
-          ceremonyNumber: rep.ceremony_number,
-          categoryKey: rep.category_key,
-          categoryNameZh: rep.category_name_zh,
-          categoryNameEn: getCategoryNameEn(body, rep.category_key),
-          mediaType: rep.media_type,
-          tmdbId: rep.tmdb_id,
-          mediaId: rep.media_id,
-          titleZh: rep.m_title_zh || rep.film_title_zh,
-          titleOriginal: rep.m_title_original || rep.film_title_en || rep.film_title_zh || 'Unknown',
-          posterUrl: mediaUrlFromPath(rep.poster_path),
-          backdropUrl: mediaUrlFromPath(rep.backdrop_path),
-          blurhash: rep.blurhash,
-          dominantColor: rep.dominant_color,
-          recipientName: rep.p_name_zh || rep.recipient_name,
-          winsCount: meta.wins,
-          nominationsCount: meta.noms,
-          isWatched: rep.user_status === 'watched',
-          userStatus: rep.user_status,
-          curatedTags: meta.curatedTags,
-        });
+        for (const winRow of byYear.get(year)!) {
+          const fk = `${year}|${filmGroupKey(winRow)}`;
+          const group = rowsByYearFilm.get(fk) ?? [winRow];
+          const rep = group.find((x) => x.media_id !== null) ?? winRow;
+          const meta = filmStatsMap.get(fk)!;
+          items.push({
+            ceremonyYear: year,
+            ceremonyNumber: winRow.ceremony_number,
+            categoryKey: winRow.category_key,
+            categoryNameZh: winRow.category_name_zh,
+            categoryNameEn: getCategoryNameEn(body, winRow.category_key),
+            mediaType: rep.media_type,
+            tmdbId: rep.tmdb_id,
+            mediaId: rep.media_id,
+            titleZh: rep.m_title_zh || rep.film_title_zh,
+            titleOriginal: rep.m_title_original || rep.film_title_en || rep.film_title_zh || 'Unknown',
+            posterUrl: mediaUrlFromPath(rep.poster_path),
+            backdropUrl: mediaUrlFromPath(rep.backdrop_path),
+            blurhash: rep.blurhash,
+            dominantColor: rep.dominant_color,
+            recipientName: winRow.p_name_zh || winRow.recipient_name,
+            winsCount: meta.wins,
+            nominationsCount: meta.noms,
+            isWatched: meta.isWatched,
+            userStatus: rep.user_status,
+            curatedTags: meta.curatedTags,
+          });
+        }
       }
     }
 
@@ -1703,6 +2081,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       category,
       decade,
       tag,
+      mode: 'category',
       items,
       watchedCount,
       totalCount: items.length,

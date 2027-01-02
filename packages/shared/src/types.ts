@@ -851,11 +851,94 @@ export interface AwardChronicleItem {
   curatedTags: AwardCuratedTagKey[];
 }
 
+export interface AwardCollectionCover {
+  tmdbId: number | null;
+  mediaId: number | null;
+  mediaType: MediaType;
+  titleZh: string | null;
+  titleOriginal: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  categoryKey: string;
+  categoryNameZh: string;
+  categoryNameEn: string;
+}
+
+export interface AwardYearCollectionCard {
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  primary: AwardCollectionCover;
+  backCovers: AwardCollectionCover[];
+  highlightTitles: {
+    titleZh: string | null;
+    titleOriginal: string;
+    categoryNameZh: string;
+    categoryNameEn: string;
+  }[];
+  totalWorksCount: number;
+  winningCount: number;
+  nomineeOnlyCount: number;
+  watchedCount: number;
+  isPrimaryWatched: boolean;
+}
+
+export interface AwardCollectionItem {
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  mediaType: MediaType;
+  mediaTypes: MediaType[];
+  tmdbId: number | null;
+  mediaId: number | null;
+  titleZh: string | null;
+  titleOriginal: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  winsCount: number;
+  nominationsCount: number;
+  isTopWinner: boolean;
+  track: string | null;
+  tracks: string[];
+  network: string | null;
+  wonCategoriesZh: string[];
+  wonCategoriesEn: string[];
+  isWatched: boolean;
+  userStatus: UserStatus | null;
+  curatedTags: AwardCuratedTagKey[];
+}
+
+export interface AwardCollectionDetail {
+  awardBody: AwardBody;
+  ceremonyYear: number;
+  ceremonyNumber: number;
+  ceremonyDate: string | null;
+  heroBackdropUrl: string | null;
+  heroBlurhash: string | null;
+  heroDominantColor: string | null;
+  heroTitleZh: string | null;
+  heroTitleOriginal: string | null;
+  adjacentYears: {
+    prev: number | null;
+    next: number | null;
+  };
+  winningCount: number;
+  nomineeOnlyCount: number;
+  totalWorksCount: number;
+  watchedCount: number;
+  items: AwardCollectionItem[];
+}
+
 export interface AwardChronicleResponse {
   awardBody: AwardBody;
   category: string;
   decade: string | null;
   tag: AwardCuratedTagKey | null;
+  mode?: 'collections' | 'collection_detail' | 'category';
+  collections?: AwardYearCollectionCard[];
+  collectionDetail?: AwardCollectionDetail | null;
   items: AwardChronicleItem[];
   watchedCount: number;
   totalCount: number;

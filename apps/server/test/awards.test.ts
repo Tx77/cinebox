@@ -806,11 +806,11 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
         { awardBody: 'emmys' }
       );
 
-      // 1. Verify strict priority order: oscars (winner -> nominee) -> golden_globes -> emmys, excluding existing 1000
+      // 1. Verify strict priority order: all winners (oscars -> golden_globes -> emmys) first, then nominees, excluding existing 1000
       const targets = appCtx.tmdb.selectMissingAwardMediaTargets(10);
       assert.deepEqual(
         targets.map((t) => `${t.awardBody}:${t.mediaType}:${t.tmdbId}`),
-        ['oscars:movie:1002', 'oscars:movie:1001', 'golden_globes:movie:2001', 'emmys:tv:3001']
+        ['oscars:movie:1002', 'golden_globes:movie:2001', 'emmys:tv:3001', 'oscars:movie:1001']
       );
 
       // 2. Stub syncMediaDetail & request (zero network calls)
@@ -855,9 +855,9 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
 
       assert.deepEqual(syncedCalls.slice(0, 4), [
         'oscars:movie:1002',
-        'oscars:movie:1001',
         'golden_globes:movie:2001',
         'emmys:tv:3001',
+        'oscars:movie:1001',
       ]);
       assert.ok(genericRequestCount > 0, 'should fall through to generic tracks after awards finish');
       assert.ok(!appCtx.tmdb.hasPendingAwardMedia());
@@ -1419,6 +1419,121 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     } finally {
       appCtx?.db.close();
       fs.rmSync(ggDir, { recursive: true, force: true });
+    }
+  });
+
+  it('serves Archival Folio collections, single-year collectionYear drill-down, and preserves tie winners across all 3 award bodies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-folio-test-'));
+    let appCtx: ReturnType<typeof createCineboxApp> | undefined;
+    try {
+      appCtx = createCineboxApp({ dataDir: dir });
+      importAwardSeed(appCtx.db, 'oscars');
+      importAwardSeed(appCtx.db, 'emmys');
+      importAwardSeed(appCtx.db, 'golden_globes');
+
+      // 1. Oscars collections mode (31 years; primary = best_picture, 2 distinct backCovers)
+      const oscRes = await appCtx.app.request('/api/awards/chronicle?body=oscars&category=all');
+      assert.equal(oscRes.status, 200);
+      const osc = (await oscRes.json()) as any;
+      assert.equal(osc.mode, 'collections');
+      assert.equal(osc.totalCount, 31);
+      assert.equal(osc.collections.length, 31);
+      assert.equal(osc.items.length, 31);
+      const osc2025 = osc.collections.find((c: any) => c.ceremonyYear === 2025);
+      assert.ok(osc2025);
+      assert.equal(osc2025.primary.categoryKey, 'best_picture');
+      assert.equal(osc2025.primary.tmdbId, 1064213); // Anora
+      assert.equal(osc2025.backCovers.length, 2);
+      assert.ok(osc2025.winningCount + osc2025.nomineeOnlyCount === osc2025.totalWorksCount);
+      assert.equal(osc.items.find((i: any) => i.ceremonyYear === 2025)?.tmdbId, osc2025.primary.tmdbId);
+
+      // 2. Emmys collections mode (primary MUST be best_drama_series, backs comedy & limited)
+      const emRes = await appCtx.app.request('/api/awards/chronicle?body=emmys&category=all');
+      assert.equal(emRes.status, 200);
+      const em = (await emRes.json()) as any;
+      assert.equal(em.mode, 'collections');
+      assert.equal(em.totalCount, 31);
+      assert.equal(em.collections.length, 31);
+      const em2024 = em.collections.find((c: any) => c.ceremonyYear === 2024);
+      assert.ok(em2024);
+      assert.equal(em2024.primary.categoryKey, 'best_drama_series');
+      assert.equal(em2024.primary.tmdbId, 126308); // Shōgun
+      assert.equal(em2024.backCovers.length, 2);
+      assert.deepEqual(
+        em2024.backCovers.map((b: any) => b.categoryKey),
+        ['best_comedy_series', 'best_limited_series']
+      );
+      assert.equal(em.items.find((i: any) => i.ceremonyYear === 2024)?.tmdbId, 126308);
+
+      // 3. Golden Globes collections mode (cross-medium: drama film, tv drama, musical/comedy film)
+      const ggRes = await appCtx.app.request('/api/awards/chronicle?body=golden_globes&category=all');
+      assert.equal(ggRes.status, 200);
+      const gg = (await ggRes.json()) as any;
+      assert.equal(gg.mode, 'collections');
+      assert.equal(gg.totalCount, 31);
+      const gg2025 = gg.collections.find((c: any) => c.ceremonyYear === 2025);
+      assert.ok(gg2025);
+      assert.equal(gg2025.primary.categoryKey, 'best_motion_picture_drama');
+      assert.equal(gg2025.primary.mediaType, 'movie');
+      assert.equal(gg2025.backCovers.length, 2);
+      assert.deepEqual(
+        gg2025.backCovers.map((b: any) => b.categoryKey),
+        ['best_tv_drama', 'best_motion_picture_musical_comedy']
+      );
+      assert.equal(gg2025.backCovers[0].mediaType, 'tv');
+      assert.equal(gg2025.backCovers[1].mediaType, 'movie');
+
+      // 4. Single-year collectionYear drill-down + adjacentYears + edge years (1996 / 2026)
+      const dRes = await appCtx.app.request('/api/awards/chronicle?body=golden_globes&collectionYear=2025');
+      assert.equal(dRes.status, 200);
+      const det = (await dRes.json()) as any;
+      assert.equal(det.mode, 'collection_detail');
+      assert.ok(det.collectionDetail);
+      assert.equal(det.collectionDetail.ceremonyYear, 2025);
+      assert.equal(det.collectionDetail.ceremonyNumber, 82);
+      assert.deepEqual(det.collectionDetail.adjacentYears, { prev: 2024, next: 2026 });
+      assert.ok(det.collectionDetail.totalWorksCount >= 30);
+      assert.equal(
+        det.collectionDetail.winningCount + det.collectionDetail.nomineeOnlyCount,
+        det.collectionDetail.totalWorksCount
+      );
+      assert.ok(det.collectionDetail.items.some((i: any) => i.mediaTypes.includes('movie')));
+      assert.ok(det.collectionDetail.items.some((i: any) => i.mediaTypes.includes('tv')));
+      assert.ok(det.collectionDetail.items.some((i: any) => i.isTopWinner));
+      assert.ok(det.collectionDetail.items.some((i: any) => i.winsCount === 0));
+
+      const edge1996 = (await (
+        await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=1996')
+      ).json()) as any;
+      assert.deepEqual(edge1996.collectionDetail.adjacentYears, { prev: null, next: 1997 });
+
+      const edge2026 = (await (
+        await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=2026')
+      ).json()) as any;
+      assert.deepEqual(edge2026.collectionDetail.adjacentYears, { prev: 2025, next: null });
+
+      const missingRes = await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=1920');
+      assert.equal(missingRes.status, 404);
+
+      // 5. Tie-winner preservation in specific category view (synthetic 2023 split TV supporting actor across 2 shows)
+      const catRes = await appCtx.app.request(
+        '/api/awards/chronicle?body=golden_globes&category=best_tv_supporting_actor'
+      );
+      assert.equal(catRes.status, 200);
+      const catData = (await catRes.json()) as any;
+      assert.equal(catData.mode, 'category');
+      const winners2023 = catData.items.filter((i: any) => i.ceremonyYear === 2023);
+      assert.equal(winners2023.length, 2, 'specific category chronicle must preserve BOTH 2023 tie/split winners');
+
+      // 6. Decade filter scopes collections cleanly
+      const decRes = await appCtx.app.request('/api/awards/chronicle?body=oscars&category=all&decade=2020s');
+      assert.equal(decRes.status, 200);
+      const dec = (await decRes.json()) as any;
+      assert.equal(dec.mode, 'collections');
+      assert.ok(dec.collections.length >= 7 && dec.collections.every((c: any) => c.ceremonyYear >= 2020));
+    } finally {
+      appCtx?.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

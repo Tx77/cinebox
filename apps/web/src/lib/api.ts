@@ -332,6 +332,7 @@ export const api = {
     category?: string;
     decade?: string | null;
     tag?: AwardCuratedTagKey | null;
+    collectionYear?: number | null;
   }) =>
     apiFetch<AwardChronicleResponse>(
       `/api/awards/chronicle${toQueryString({
@@ -339,6 +340,7 @@ export const api = {
         category: params.category ?? 'all',
         decade: params.decade ?? undefined,
         tag: params.tag ?? undefined,
+        collectionYear: params.collectionYear ?? undefined,
       })}`
     ),
   seedAwards: (body: AwardBody = 'oscars') =>

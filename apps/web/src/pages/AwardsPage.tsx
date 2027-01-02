@@ -10,12 +10,10 @@ import '@fontsource/noto-sans-sc/500.css';
 import '@fontsource/noto-sans-sc/700.css';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Check, Play, Sparkles, WifiOff, RefreshCw } from 'lucide-react';
+import { ArrowRight, Play, WifiOff, RefreshCw } from 'lucide-react';
 import {
-  AWARD_CURATED_TAGS,
   formatCeremonyOrdinal,
   getAwardBodyMeta,
-  getAwardChronicleCategories,
   parseAwardBody,
   type AwardBody,
   type AwardCuratedTagKey,
@@ -39,14 +37,7 @@ import { EmmyTriptychHero } from '../components/awards/EmmyTriptychHero';
 import { EmmyTrackWorkbench } from '../components/awards/EmmyTrackWorkbench';
 import { GlobeDualHero } from '../components/awards/GlobeDualHero';
 import { GlobeGalaWorkbench } from '../components/awards/GlobeGalaWorkbench';
-
-const DECADE_OPTIONS: { key: string | null; labelZh: string; labelEn: string }[] = [
-  { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
-  { key: '2020s', labelZh: '2020s', labelEn: '2020s' },
-  { key: '2010s', labelZh: '2010s', labelEn: '2010s' },
-  { key: '2000s', labelZh: '2000s', labelEn: '2000s' },
-  { key: '1990s', labelZh: '1990s', labelEn: '1990s' },
-];
+import { ChronicleFolioView } from '../components/awards/ChronicleFolioView';
 
 function getInitials(name: string | null | undefined): string {
   const s = (name || '').trim();
@@ -74,11 +65,12 @@ export function AwardsPage() {
   const isEmmy = awardBody === 'emmys';
   const isGlobe = awardBody === 'golden_globes';
   const awardMeta = getAwardBodyMeta(awardBody);
-  const chronicleCategories = getAwardChronicleCategories(awardBody);
 
   const viewMode: 'stage' | 'chronicle' =
     searchParams.get('view') === 'chronicle' ? 'chronicle' : 'stage';
   const urlYear = searchParams.get('year') ? Number(searchParams.get('year')) : null;
+  const rawColYear = (searchParams.get('collectionYear') || '').trim();
+  const urlCollectionYear = /^\d{4}$/.test(rawColYear) ? Number(rawColYear) : null;
   const rawFilmParam = searchParams.get('film') || searchParams.get('title');
   const urlFilm = rawFilmParam ? Number(rawFilmParam) : null;
   const urlFilmTitle = searchParams.get('filmTitle') || null;
@@ -138,19 +130,6 @@ export function AwardsPage() {
     enabled: ceremonies.length > 0 && viewMode === 'stage',
     staleTime: 5 * 60_000,
     placeholderData: (prev) => (prev?.ceremony.awardBody === awardBody ? prev : undefined),
-  });
-
-  const chronicleQuery = useQuery({
-    queryKey: ['awards', 'chronicle', awardBody, urlCategory, urlDecade ?? 'all', urlTag ?? 'all'],
-    queryFn: () =>
-      api.getAwardChronicle({
-        body: awardBody,
-        category: urlCategory,
-        decade: urlDecade,
-        tag: urlTag,
-      }),
-    enabled: viewMode === 'chronicle',
-    staleTime: 2 * 60_000,
   });
 
   const detail = ceremonyQuery.data;
@@ -217,7 +196,7 @@ export function AwardsPage() {
       setSelectedFilmKey(null);
       clearSpotlight();
       startTransition(() => {
-        updateParams({ view: 'stage', year, film: null, filmTitle: null });
+        updateParams({ view: 'stage', year, collectionYear: null, film: null, filmTitle: null });
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
@@ -305,8 +284,13 @@ export function AwardsPage() {
   );
 
   const closeDossier = useCallback(() => {
-    updateParams({ film: null, filmTitle: null, mediaType: null });
-  }, [updateParams]);
+    updateParams({
+      film: null,
+      filmTitle: null,
+      mediaType: null,
+      ...(viewMode === 'chronicle' ? { year: null } : {}),
+    });
+  }, [updateParams, viewMode]);
 
   const handleJumpFromDossier = useCallback(
     (year: number, tmdbId: number | null, title?: string | null, mediaType?: MediaType) => {
@@ -315,6 +299,7 @@ export function AwardsPage() {
         updateParams({
           view: 'stage',
           year,
+          collectionYear: null,
           film: tmdbId,
           filmTitle: null,
           mediaType: mediaType ?? null,
@@ -325,6 +310,7 @@ export function AwardsPage() {
       updateParams({
         view: 'stage',
         year,
+        collectionYear: null,
         film: null,
         filmTitle: cleanTitle || null,
         mediaType: mediaType ?? null,
@@ -348,6 +334,7 @@ export function AwardsPage() {
           body: targetBody,
           view: 'stage',
           year,
+          collectionYear: null,
           film: tmdbId && tmdbId > 0 ? tmdbId : null,
           filmTitle: tmdbId && tmdbId > 0 ? null : title || null,
           mediaType,
@@ -457,7 +444,7 @@ export function AwardsPage() {
   const handleViewModeChange = useCallback(
     (m: 'stage' | 'chronicle') => {
       startTransition(() => {
-        updateParams({ view: m });
+        updateParams({ view: m, ...(m === 'stage' ? { collectionYear: null } : {}) });
       });
     },
     [updateParams]
@@ -497,6 +484,7 @@ export function AwardsPage() {
                   updateParams({
                     body: slotKey,
                     year: null,
+                    collectionYear: null,
                     category: null,
                     film: null,
                     filmTitle: null,
@@ -1334,251 +1322,19 @@ export function AwardsPage() {
         )
       ) : (
         /* =================================================================
-           VIEW 2 · Chronicle Gallery (按奖项纵览 · 30-year Poster Wall)
+           VIEW 2 · Chronicle Archival Folios & Category Poster Wall
            ================================================================= */
-        <section className="relative z-10 mx-auto max-w-[1600px] space-y-5 px-4 pt-32 md:px-10 md:pt-36">
-          {/* Category Pills Row (default FIRST = 全部汇总) */}
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => startTransition(() => updateParams({ category: 'all' }))}
-              className={`relative h-9 shrink-0 rounded-full px-4 text-[13px] xl:text-sm font-medium transition ${
-                urlCategory === 'all'
-                  ? 'text-black'
-                  : 'border border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-              }`}
-            >
-              {urlCategory === 'all' && (
-                <motion.span
-                  layoutId="awards-chronicle-category-pill"
-                  transition={TAB_SPRING}
-                  className="absolute inset-0 rounded-full bg-white"
-                />
-              )}
-              <span className="relative z-10">{lang === 'zh' ? '全部汇总' : 'All'}</span>
-            </button>
-            {chronicleCategories.map((cat) => {
-              const active = urlCategory === cat.key;
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  onClick={() => startTransition(() => updateParams({ category: cat.key }))}
-                  className={`relative h-9 shrink-0 rounded-full px-4 text-[13px] xl:text-sm font-medium transition ${
-                    active
-                      ? 'text-black'
-                      : 'border border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="awards-chronicle-category-pill"
-                      transition={TAB_SPRING}
-                      className="absolute inset-0 rounded-full bg-white"
-                    />
-                  )}
-                  <span className="relative z-10">{lang === 'zh' ? cat.nameZh : cat.nameEn}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Curated Tag Filters + Decade Jump + Personal Progress */}
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            {/* Curated tags (Phase 2) */}
-            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
-              <Sparkles className="mr-1 h-4 w-4 shrink-0 text-[var(--award-accent-muted)]" />
-              <button
-                type="button"
-                onClick={() => startTransition(() => updateParams({ tag: null }))}
-                className={`relative h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
-                  urlTag === null
-                    ? 'text-[var(--award-accent-bright)]'
-                    : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
-                }`}
-              >
-                {urlTag === null && (
-                  <motion.span
-                    layoutId="awards-chronicle-tag-pill"
-                    transition={TAB_SPRING}
-                    className="absolute inset-0 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)]"
-                  />
-                )}
-                <span className="relative z-10">{lang === 'zh' ? '不限标签' : 'All'}</span>
-              </button>
-              {AWARD_CURATED_TAGS.map((t) => {
-                const active = urlTag === t.key;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => startTransition(() => updateParams({ tag: active ? null : t.key }))}
-                    className={`relative h-8 shrink-0 rounded-full px-3.5 text-xs xl:text-[13px] transition ${
-                      active
-                        ? 'text-[var(--award-accent-bright)]'
-                        : 'border border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="awards-chronicle-tag-pill"
-                        transition={TAB_SPRING}
-                        className="absolute inset-0 rounded-full border border-[var(--award-accent-border)] bg-[var(--award-accent-glow)]"
-                      />
-                    )}
-                    <span className="relative z-10">{lang === 'zh' ? t.labelZh : t.labelEn}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end">
-              {/* Personal watch progress */}
-              {chronicleQuery.data && chronicleQuery.data.totalCount > 0 && (
-                <div className="flex items-center gap-2.5 text-xs xl:text-[13px] tabular-nums text-zinc-300">
-                  <span>
-                    {lang === 'zh'
-                      ? `已看 ${chronicleQuery.data.watchedCount} / ${chronicleQuery.data.totalCount}`
-                      : `Watched ${chronicleQuery.data.watchedCount} / ${chronicleQuery.data.totalCount}`}
-                  </span>
-                  <div className="h-[2px] w-16 overflow-hidden rounded-full bg-white/12">
-                    <div
-                      className="h-full rounded-full bg-[var(--award-accent-bright)] transition-all duration-500"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (chronicleQuery.data.watchedCount / chronicleQuery.data.totalCount) * 100
-                          )
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Decade quick jump */}
-              <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
-                {DECADE_OPTIONS.map((d) => {
-                  const active = (urlDecade ?? null) === d.key;
-                  return (
-                    <button
-                      key={d.key ?? 'all'}
-                      type="button"
-                      onClick={() => startTransition(() => updateParams({ decade: d.key }))}
-                      className={`relative h-8 shrink-0 rounded-full px-3 text-xs xl:text-[13px] tabular-nums transition ${
-                        active
-                          ? 'font-medium text-white'
-                          : 'text-zinc-500 hover:text-zinc-200'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="awards-chronicle-decade-pill"
-                          transition={TAB_SPRING}
-                          className="absolute inset-0 rounded-full bg-white/15"
-                        />
-                      )}
-                      <span className="relative z-10">{lang === 'zh' ? d.labelZh : d.labelEn}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* 30-Year 2:3 Poster Wall (PC 6 cols / Mobile 3 cols, ZERO backdrop-filter on cards) */}
-          {chronicleQuery.isLoading ? (
-            <div className="flex min-h-[380px] items-center justify-center">
-              <CinemaLoader />
-            </div>
-          ) : (chronicleQuery.data?.items.length ?? 0) === 0 ? (
-            <div className="rounded-2xl border border-white/[0.06] bg-[#13151B] py-20 text-center text-sm text-zinc-500">
-              {lang === 'zh' ? '当前筛选条件下暂无获奖作品' : 'No titles match the current filter'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:gap-4 lg:grid-cols-6">
-              {chronicleQuery.data!.items.map((item) => {
-                const title = lang === 'zh' ? item.titleZh || item.titleOriginal : item.titleOriginal;
-                return (
-                  <div
-                    key={`${item.ceremonyYear}-${item.categoryKey}-${item.tmdbId ?? item.titleOriginal}`}
-                    className="awards-chronicle-item group flex flex-col"
-                  >
-                    {/* Clickable year caption above poster -> jumps straight into that year's Stage */}
-                    <div className="mb-1.5 flex items-center justify-between px-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectYear(item.ceremonyYear)}
-                        className="text-xs xl:text-[13px] font-medium tabular-nums text-zinc-400 transition hover:text-[var(--award-accent-bright)]"
-                      >
-                        {item.ceremonyYear}
-                      </button>
-                      <span className="hidden text-[11px] xl:text-xs tabular-nums text-zinc-500 sm:inline">
-                        {formatCeremonyOrdinal(item.ceremonyNumber)}
-                      </span>
-                    </div>
-
-                    {/* 2:3 Poster */}
-                    <button
-                      type="button"
-                      onClick={() => openDossier(item.tmdbId, item.ceremonyYear, item.titleOriginal || item.titleZh, item.mediaType)}
-                      className="cinema-card-motion relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] text-left group-hover:-translate-y-1 group-hover:shadow-[0_18px_40px_-4px_rgba(0,0,0,0.82),0_0_26px_1px_var(--award-accent-glow-strong)]"
-                    >
-                      {item.posterUrl ? (
-                        <CinemaImage
-                          src={resolveMediaUrl(item.posterUrl, 420)}
-                          alt={title}
-                          blurhash={item.blurhash}
-                          dominantColor={item.dominantColor}
-                          className="h-full w-full"
-                          imgClassName="cinema-img-motion object-cover group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1B1E29] to-[#0E1015] p-3 text-center">
-                          <AwardBodyIcon body={awardBody} size={22} className="mb-2 text-[var(--award-accent-muted)]" />
-                          <span className="line-clamp-3 text-xs font-medium text-zinc-300">{title}</span>
-                        </div>
-                      )}
-
-                      {/* Top-right subtle watched check */}
-                      {item.isWatched && (
-                        <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-black shadow-md">
-                          <Check className="h-3 w-3 stroke-[2.5]" />
-                        </span>
-                      )}
-
-                      {/* Desktop Hover Reveal Overlay */}
-                      <div className="absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10]/95 via-[#0B0C10]/40 to-transparent p-3 opacity-0 transition-opacity duration-300 md:flex group-hover:opacity-100">
-                        <div className="truncate text-[13px] font-semibold text-white">{title}</div>
-                        <div className="mt-0.5 text-xs tabular-nums text-[var(--award-accent-bright)]">
-                          {item.winsCount}W / {item.nominationsCount}N
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* Title & compact badge below poster */}
-                    <div className="mt-2 px-0.5">
-                      <div className="truncate text-[13px] xl:text-sm font-medium text-zinc-200">{title}</div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
-                        <AwardBodyIcon body={awardBody} size={12} className="shrink-0 text-[var(--award-accent-primary)]" />
-                        <span className="truncate tabular-nums">
-                          {urlTag !== null && urlCategory === 'all'
-                            ? lang === 'zh'
-                              ? `${item.winsCount} 奖 / ${item.nominationsCount} 提`
-                              : `${item.winsCount}W / ${item.nominationsCount}N`
-                            : lang === 'zh'
-                              ? `${item.categoryNameZh} · ${item.winsCount} 奖`
-                              : `${item.winsCount}W/${item.nominationsCount}N`}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        <ChronicleFolioView
+          awardBody={awardBody}
+          category={urlCategory}
+          decade={urlDecade}
+          tag={urlTag}
+          collectionYear={urlCollectionYear}
+          lang={lang}
+          onUpdateParams={updateParams}
+          onSelectYearStage={handleSelectYear}
+          onOpenDossier={openDossier}
+        />
       )}
 
       {/* Film-Exclusive Dossier Drawer (PC Portal Right Slide / Mobile vaul Sheet) */}
@@ -1587,7 +1343,7 @@ export function AwardsPage() {
         mediaType={urlMediaType}
         tmdbId={urlFilm && Number.isFinite(urlFilm) ? urlFilm : null}
         filmTitle={urlFilm ? null : urlFilmTitle}
-        ceremonyYear={urlYear ?? activeYear}
+        ceremonyYear={urlCollectionYear ?? urlYear ?? activeYear}
         onClose={closeDossier}
         onJumpToFilm={handleJumpFromDossier}
         onJumpToCrossAward={handleJumpToCrossAward}
