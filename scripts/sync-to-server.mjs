@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -362,7 +361,7 @@ function assertCleanAppArchive(tarCmd, appTar) {
   return entries.length;
 }
 
-function main() {
+async function main() {
   const argv = new Set(process.argv.slice(2));
   const appOnly = argv.has('--app-only');
   const shouldWarm = argv.has('--warm');
@@ -417,6 +416,7 @@ function main() {
       }
 
       // 1. Consistent SQLite snapshot via VACUUM INTO
+      const { DatabaseSync } = await import('node:sqlite');
       console.log('[sync] Creating SQLite snapshot via VACUUM INTO...');
       const snapDbPath = path.join(stageDir, 'cinebox.db');
       const srcDb = new DatabaseSync(DB_PATH);
@@ -569,4 +569,4 @@ function main() {
   }
 }
 
-main();
+await main();
