@@ -57,28 +57,36 @@ function buildSubtitle(entry: AwardShowcaseEntry, lang: 'zh' | 'en'): string {
     lang === 'zh'
       ? `${entry.totalRecords.toLocaleString('en-US')} 条档案`
       : `${entry.totalRecords.toLocaleString('en-US')} records`;
+  const watchedSuffix =
+    typeof entry.watchedCount === 'number' && entry.watchedCount > 0
+      ? lang === 'zh'
+        ? ` · 已看 ${entry.watchedCount} 部获奖作`
+        : ` · ${entry.watchedCount} watched`
+      : '';
 
   if (entry.body === 'oscars') {
     const top = lang === 'zh' ? entry.topWinnerTitleZh || entry.topWinnerTitleEn : entry.topWinnerTitleEn || entry.topWinnerTitleZh;
     return top
       ? lang === 'zh'
-        ? `最新最佳影片 · 《${top}》 · ${countLabel}`
-        : `Best Picture · ${top} · ${countLabel}`
-      : countLabel;
+        ? `最新最佳影片 · 《${top}》 · ${countLabel}${watchedSuffix}`
+        : `Best Picture · ${top} · ${countLabel}${watchedSuffix}`
+      : `${countLabel}${watchedSuffix}`;
   }
 
   if (entry.body === 'golden_globes') {
     const film = lang === 'zh' ? entry.topWinnerTitleZh || entry.topWinnerTitleEn : entry.topWinnerTitleEn || entry.topWinnerTitleZh;
     const tv = lang === 'zh' ? entry.secondaryTopTitleZh || entry.secondaryTopTitleEn : entry.secondaryTopTitleEn || entry.secondaryTopTitleZh;
     if (film && tv) {
-      return lang === 'zh' ? `《${film}》 · 《${tv}》 · 奥斯卡风向标` : `${film} · ${tv} · Bellwether`;
+      return lang === 'zh'
+        ? `《${film}》 · 《${tv}》${watchedSuffix || ' · 奥斯卡前哨'}`
+        : `${film} · ${tv}${watchedSuffix || ' · Bellwether'}`;
     }
-    return lang === 'zh' ? `影剧双线荣誉 · ${countLabel}` : `Film & TV honors · ${countLabel}`;
+    return lang === 'zh' ? `影剧双线荣誉 · ${countLabel}${watchedSuffix}` : `Film & TV honors · ${countLabel}${watchedSuffix}`;
   }
 
   return lang === 'zh'
-    ? `剧情 / 喜剧 / 限定剧 · ${countLabel}`
-    : `Drama / Comedy / Limited · ${countLabel}`;
+    ? `剧情 / 喜剧 / 限定剧 · ${countLabel}${watchedSuffix}`
+    : `Drama / Comedy / Limited · ${countLabel}${watchedSuffix}`;
 }
 
 interface DiscoverAwardsTriptychProps {

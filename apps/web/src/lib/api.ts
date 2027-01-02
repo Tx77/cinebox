@@ -120,7 +120,8 @@ export const api = {
         day: params?.day,
       })}`
     ),
-  getDiscover: () => apiFetch<DiscoverPayload>('/api/discover'),
+  getDiscover: (params?: { day?: string; seed?: string }) =>
+    apiFetch<DiscoverPayload>(`/api/discover${toQueryString({ day: params?.day, seed: params?.seed })}`),
   getCatalog: (q: CatalogQuery) =>
     apiFetch<CatalogResponse>(`/api/catalog${toQueryString(q as Record<string, any>)}`),
   getCatalogCount: (q: CatalogQuery) =>

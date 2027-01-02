@@ -55,10 +55,11 @@ function preloadRoute(path: string, qc: QueryClient) {
       staleTime: 5 * 60_000,
     });
   } else if (path === '/discover') {
+    const day = getLocalDayString();
     void import('../pages/DiscoverPage');
     void qc.prefetchQuery({
-      queryKey: ['discover'],
-      queryFn: api.getDiscover,
+      queryKey: ['discover', day, ''],
+      queryFn: () => api.getDiscover({ day }),
       staleTime: 5 * 60_000,
     });
   } else if (path === '/lists') {

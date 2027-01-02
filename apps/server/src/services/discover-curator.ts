@@ -219,17 +219,41 @@ export function toMediaPreview(m: LiteDiscoverMedia): DiscoverMediaPreview {
   };
 }
 
-export function pickBackdrop(items: LiteDiscoverMedia[], used: Set<string>): LiteDiscoverMedia | null {
-  const withBd = items.filter((m) => Boolean(m.backdrop_path));
-  const fresh = withBd.find((m) => !used.has(m.backdrop_path!));
-  const picked = fresh ?? withBd[0] ?? null;
+function bayesianCanonicalScore(m: LiteDiscoverMedia): number {
+  const v = Math.max(0, m.vote_count);
+  const priorWeight = 450;
+  const priorMean = 7.2;
+  const weighted = (v / (v + priorWeight)) * m.rating + (priorWeight / (v + priorWeight)) * priorMean;
+  const popBonus = Math.log1p(Math.max(0, m.popularity)) * 0.08;
+  return weighted + popBonus;
+}
+
+export function sortCanonical(items: LiteDiscoverMedia[], totalItems: number): LiteDiscoverMedia[] {
+  const minVotes = totalItems < 60 ? 0 : 200;
+  return [...items].sort((a, b) => {
+    const aOk = a.vote_count >= minVotes ? 1 : 0;
+    const bOk = b.vote_count >= minVotes ? 1 : 0;
+    if (aOk !== bOk) return bOk - aOk;
+    return bayesianCanonicalScore(b) - bayesianCanonicalScore(a);
+  });
+}
+
+export function pickBackdrop(
+  items: LiteDiscoverMedia[],
+  used: Set<string>,
+  totalItems = 100
+): LiteDiscoverMedia | null {
+  const ranked = sortCanonical(items.filter((m) => Boolean(m.backdrop_path)), totalItems);
+  const fresh = ranked.find((m) => !used.has(m.backdrop_path!));
+  const picked = fresh ?? ranked[0] ?? null;
   if (picked?.backdrop_path) used.add(picked.backdrop_path);
   return picked;
 }
 
-function pickPosters(items: LiteDiscoverMedia[], limit = 3): string[] {
+function pickPosters(items: LiteDiscoverMedia[], limit = 3, totalItems = 100): string[] {
+  const ranked = sortCanonical(items, totalItems);
   const out: string[] = [];
-  for (const m of items) {
+  for (const m of ranked) {
     if (out.length >= limit) break;
     const url = mediaUrlFromPath(m.poster_path);
     if (url && !out.includes(url)) out.push(url);
@@ -442,10 +466,17 @@ export const SLICE_MAP = new Map(SLICE_DEFS.map((s) => [s.slug, s]));
 
 function materializeCollectionCard(
   cand: CollectionCandidate,
-  opts: { isFeatured: boolean; usedBackdrops: Set<string>; watchedIds: Set<number> | null }
+  opts: { isFeatured: boolean; usedBackdrops: Set<string>; watchedIds: Set<number> | null; totalItems: number }
 ): DiscoverCollectionCard {
-  const ordered = cand.sortBy ? [...cand.items].sort(cand.sortBy) : cand.items;
-  const bd = pickBackdrop(ordered, opts.usedBackdrops);
+  const isHiddenGem = cand.kind === 'hidden_gem';
+  const ordered = cand.sortBy
+    ? [...cand.items].sort(cand.sortBy)
+    : isHiddenGem
+      ? [...cand.items].sort((a, b) => b.rating - a.rating || b.vote_count - a.vote_count)
+      : sortCanonical(cand.items, opts.totalItems);
+  const bd = isHiddenGem
+    ? pickBackdrop(ordered, opts.usedBackdrops, 0)
+    : pickBackdrop(ordered, opts.usedBackdrops, opts.totalItems);
   const card: DiscoverCollectionCard = {
     id: cand.slug,
     slug: cand.slug,
@@ -464,7 +495,7 @@ function materializeCollectionCard(
     dominantColor: bd?.dominant_color ?? null,
     targetUrl: `/discover/collection/${cand.slug}`,
     catalogFallbackUrl: cand.catalogFallbackUrl,
-    previewPosters: pickPosters(ordered, 3),
+    previewPosters: pickPosters(ordered, 3, isHiddenGem ? 0 : opts.totalItems),
   };
   const watched = countWatched(ordered, opts.watchedIds);
   if (watched !== undefined) card.watchedCount = watched;
@@ -867,8 +898,13 @@ export function curateDiscoverPayload(
 
   const pushSpotlightFromCollection = (col: CollectionCandidate | null | undefined, labelZh?: string, labelEn?: string) => {
     if (!col || spotlights.length >= 3 || usedSpotlightTitles.has(col.slug)) return;
-    const ordered = col.sortBy ? [...col.items].sort(col.sortBy) : col.items;
-    const bd = pickBackdrop(ordered, usedBackdrops);
+    const isHiddenGem = col.kind === 'hidden_gem';
+    const ordered = col.sortBy
+      ? [...col.items].sort(col.sortBy)
+      : isHiddenGem
+        ? [...col.items].sort((a, b) => b.rating - a.rating || b.vote_count - a.vote_count)
+        : sortCanonical(col.items, totalItems);
+    const bd = pickBackdrop(ordered, usedBackdrops, isHiddenGem ? 0 : totalItems);
     usedSpotlightTitles.add(col.slug);
     spotlights.push({
       id: `col-${col.slug}`,
@@ -885,7 +921,7 @@ export function curateDiscoverPayload(
       dominantColor: bd?.dominant_color ?? null,
       targetUrl: `/discover/collection/${col.slug}`,
       catalogFallbackUrl: col.catalogFallbackUrl,
-      previewPosters: pickPosters(ordered, 3),
+      previewPosters: pickPosters(ordered, 3, isHiddenGem ? 0 : totalItems),
     });
   };
 
@@ -986,15 +1022,17 @@ export function curateDiscoverPayload(
       isFeatured: idx === 0,
       usedBackdrops,
       watchedIds,
+      totalItems,
     })
   );
 
-  // 5. Materialize Studio Stage cards (with 4-5 featured 16:9 previews per studio)
+  // 5. Materialize Studio Stage cards (canonical works first, 4-5 featured 16:9 previews per studio)
   const studios: DiscoverStudioCard[] = pickedStageStudios.map(({ name, items }) => {
     const meta = STUDIO_META.get(name);
-    const bd = pickBackdrop(items, usedBackdrops);
-    const withBd = items.filter((m) => Boolean(m.backdrop_path));
-    const orderedForPreview = withBd.length >= 4 ? withBd : items;
+    const canonical = sortCanonical(items, totalItems);
+    const bd = pickBackdrop(canonical, usedBackdrops, totalItems);
+    const withBd = canonical.filter((m) => Boolean(m.backdrop_path));
+    const orderedForPreview = withBd.length >= 4 ? withBd : canonical;
     const featuredWorks = orderedForPreview.slice(0, 5).map(toMediaPreview);
     return {
       name,
@@ -1005,25 +1043,26 @@ export function curateDiscoverPayload(
       backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
       blurhash: bd?.blurhash ?? null,
       dominantColor: bd?.dominant_color ?? null,
-      previewPosters: pickPosters(items, 3),
+      previewPosters: pickPosters(canonical, 3, totalItems),
       featuredWorks,
     };
   });
 
-  // 6. Era Rail (Pre-1990 -> 2024+, each with 4 featured 16:9 previews)
+  // 6. Era Rail (Pre-1990 -> 2024+, canonical Bayesian ranking so classics lead)
   const eras: DiscoverEraCard[] = ERA_DEFS.map((def) => {
     const matched = allItems.filter(
       (m) => m.release_year !== null && m.release_year >= def.min && m.release_year <= def.max
     );
     if (matched.length === 0) return null;
-    const bd = pickBackdrop(matched, usedBackdrops);
-    const topPool = matched.filter((m) => Boolean(m.backdrop_path)).slice(0, 14);
-    const pool = topPool.length >= 4 ? topPool : matched.slice(0, 14);
+    const canonical = sortCanonical(matched, totalItems);
+    const bd = pickBackdrop(canonical, usedBackdrops, totalItems);
+    const topPool = canonical.filter((m) => Boolean(m.backdrop_path)).slice(0, 14);
+    const pool = topPool.length >= 4 ? topPool : canonical.slice(0, 14);
     const rotated = pool
       .map((m, idx) => ({
         m,
-        // Keep high quality near the front while giving daily seed gentle rotation
-        score: (pool.length - idx) * 0.14 + m.rating * 0.65 + fnv1a01(`${curatedDay}:${seed}:era:${def.key}:${m.id}`) * 1.1,
+        // Keep canonical classics firmly near the front while giving daily seed gentle rotation
+        score: (pool.length - idx) * 0.24 + bayesianCanonicalScore(m) * 0.55 + fnv1a01(`${curatedDay}:${seed}:era:${def.key}:${m.id}`) * 0.9,
       }))
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
