@@ -55,7 +55,7 @@ function filmKeyOf(tmdbId: number | null, titleOriginal: string): string {
 }
 
 export function AwardsPage() {
-  const { lang, openTrailer, searchOpen, settingsOpen, trailerItem } = useApp();
+  const { lang, openTrailer, searchOpen, settingsOpen, trailerItem, userScope } = useApp();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [, startTransition] = useTransition();
@@ -114,7 +114,7 @@ export function AwardsPage() {
   } = useDelayedSpotlight<number>(500, 80);
 
   const ceremoniesQuery = useQuery({
-    queryKey: ['awards', 'ceremonies', awardBody],
+    queryKey: ['awards', 'ceremonies', userScope, awardBody],
     queryFn: () => api.getAwardCeremonies(awardBody),
     staleTime: 5 * 60_000,
   });
@@ -125,7 +125,7 @@ export function AwardsPage() {
     urlYear && ceremonies.some((c) => c.ceremonyYear === urlYear) ? urlYear : defaultYear;
 
   const ceremonyQuery = useQuery({
-    queryKey: ['awards', 'ceremony', awardBody, activeYear],
+    queryKey: ['awards', 'ceremony', userScope, awardBody, activeYear],
     queryFn: () => api.getAwardCeremony(activeYear, awardBody),
     enabled: ceremonies.length > 0 && viewMode === 'stage',
     staleTime: 5 * 60_000,

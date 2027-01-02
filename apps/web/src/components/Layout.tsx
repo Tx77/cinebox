@@ -2,15 +2,17 @@ import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { LayoutGroup, motion } from 'motion/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { Bookmark, Compass, Grid2x2, Layers, Search, Settings2, User } from 'lucide-react';
-import { api } from '../lib/api';
+import { Bookmark, Compass, Grid2x2, Layers, Search } from 'lucide-react';
+import { api, resolveMediaUrl } from '../lib/api';
 import { getLocalDayString } from '../lib/color';
+import { hasPreloadedRoute, markRoutePreloaded } from '../lib/routePreload';
 import { useApp } from '../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../lib/motion';
 import { CinemaLoader } from './CinemaLoader';
 import { CommandSearch } from './CommandSearch';
 import { TrailerModal } from './TrailerModal';
 import { SettingsDrawer } from './SettingsDrawer';
+import { AuthModal } from './AuthModal';
 
 const PC_NAV = [
   { to: '/', labelZh: '首页', labelEn: 'Home', end: true },
@@ -26,21 +28,21 @@ const MOBILE_TABS = [
   { to: '/lists', labelZh: '片单', labelEn: 'Lists', icon: Bookmark },
 ];
 
-const preloadedRoutes = new Set<string>();
-function preloadRoute(path: string, qc: QueryClient) {
-  if (preloadedRoutes.has(path)) return;
-  preloadedRoutes.add(path);
+function preloadRoute(path: string, qc: QueryClient, userScope: string, isLoggedIn: boolean) {
+  const key = `${userScope}:${path}`;
+  if (hasPreloadedRoute(key)) return;
+  markRoutePreloaded(key);
   if (path === '/') {
     const day = getLocalDayString();
     void qc.prefetchQuery({
-      queryKey: ['home', day, ''],
+      queryKey: ['home', userScope, day, ''],
       queryFn: () => api.getHome({ day }),
       staleTime: 5 * 60_000,
     });
   } else if (path === '/catalog') {
     void import('../pages/CatalogPage');
     void qc.prefetchInfiniteQuery({
-      queryKey: ['catalog', '', 'all', 'all', 'all', 'all', 'all', 'all', '', '', 'rating', 0, false],
+      queryKey: ['catalog', userScope, '', 'all', 'all', 'all', 'all', 'all', 'all', '', '', 'rating', 0, false],
       initialPageParam: 1,
       queryFn: ({ pageParam }) =>
         api.getCatalog({
@@ -58,22 +60,24 @@ function preloadRoute(path: string, qc: QueryClient) {
     const day = getLocalDayString();
     void import('../pages/DiscoverPage');
     void qc.prefetchQuery({
-      queryKey: ['discover', day, ''],
+      queryKey: ['discover', userScope, day, ''],
       queryFn: () => api.getDiscover({ day }),
       staleTime: 5 * 60_000,
     });
   } else if (path === '/lists') {
     void import('../pages/ListsPage');
-    void qc.prefetchQuery({
-      queryKey: ['lists'],
-      queryFn: api.getLists,
-      staleTime: 5 * 60_000,
-    });
+    if (isLoggedIn) {
+      void qc.prefetchQuery({
+        queryKey: ['lists', userScope],
+        queryFn: api.getLists,
+        staleTime: 5 * 60_000,
+      });
+    }
   }
 }
 
 export function Layout() {
-  const { lang, toggleLang, setSearchOpen, setSettingsOpen, readOnly } = useApp();
+  const { lang, toggleLang, setSearchOpen, user, userScope, canManageCatalog, openAuthModal } = useApp();
   const qc = useQueryClient();
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
@@ -125,8 +129,8 @@ export function Layout() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
-                    onMouseEnter={() => preloadRoute(item.to, qc)}
-                    onFocus={() => preloadRoute(item.to, qc)}
+                    onMouseEnter={() => preloadRoute(item.to, qc, userScope, Boolean(user))}
+                    onFocus={() => preloadRoute(item.to, qc, userScope, Boolean(user))}
                     className={({ isActive }) =>
                       `relative py-1 text-[14px] transition ${
                         isActive ? 'font-semibold text-white' : 'text-zinc-300/80 hover:text-white'
@@ -170,15 +174,29 @@ export function Layout() {
               {lang === 'zh' ? '中 / EN' : 'EN / 中'}
             </button>
 
-            {!readOnly && (
+            {user ? (
+              <Link
+                to="/profile"
+                aria-label={lang === 'zh' ? '个人影迷档案' : 'Profile'}
+                className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-white/12 font-['Outfit',sans-serif] text-[13px] font-semibold text-white transition hover:bg-white/22"
+              >
+                {user.avatarUrl ? (
+                  <img
+                    src={resolveMediaUrl(user.avatarUrl, 320) ?? ''}
+                    alt={user.displayName}
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : (
+                  <span>{(user.displayName || user.username).slice(0, 1).toUpperCase()}</span>
+                )}
+              </Link>
+            ) : (
               <button
                 type="button"
-                aria-label={lang === 'zh' ? '打开控制台' : 'Open Console'}
-                onClick={() => setSettingsOpen(true)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-zinc-100 transition hover:bg-white/20"
+                onClick={() => openAuthModal()}
+                className="rounded-full bg-white px-3.5 py-1 text-[13px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
               >
-                <Settings2 className="h-4 w-4 md:hidden" />
-                <User className="hidden h-4 w-4 md:block" />
+                {lang === 'zh' ? '登录' : 'Sign In'}
               </button>
             )}
           </div>
@@ -229,7 +247,8 @@ export function Layout() {
 
       <CommandSearch />
       <TrailerModal />
-      {!readOnly && <SettingsDrawer />}
+      <AuthModal />
+      {canManageCatalog && <SettingsDrawer />}
     </div>
   );
 }

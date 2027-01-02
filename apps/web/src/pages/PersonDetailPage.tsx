@@ -25,14 +25,15 @@ export function PersonDetailPage() {
   const { id } = useParams();
   const personId = Number(id);
   const navigate = useNavigate();
-  const { lang, toast, readOnly } = useApp();
+  const { lang, toast, user, userScope, canManageCatalog } = useApp();
+  const hasUser = Boolean(user);
   const qc = useQueryClient();
   const [onlyUnwatched, setOnlyUnwatched] = useState(false);
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [bioExpanded, setBioExpanded] = useState(false);
 
   const personQuery = useQuery({
-    queryKey: ['person', personId],
+    queryKey: ['person', userScope, personId],
     queryFn: () => api.getPersonDetail(personId),
     enabled: Number.isFinite(personId),
   });
@@ -65,7 +66,7 @@ export function PersonDetailPage() {
   const availableRoles = [...new Set(person.works.flatMap((w) => w.roles))];
   const filteredWorks = person.works.filter((w) => {
     if (roleFilter !== 'all' && !w.roles.includes(roleFilter)) return false;
-    if (!readOnly && onlyUnwatched && w.userState?.status === 'watched') return false;
+    if (hasUser && onlyUnwatched && w.userState?.status === 'watched') return false;
     return true;
   });
 
@@ -250,7 +251,7 @@ export function PersonDetailPage() {
                 </div>
               )}
 
-              {!readOnly && (
+              {hasUser && (
                 <div className="mt-4 max-w-xs">
                   <div className="mb-1 flex items-center justify-between text-xs text-zinc-300 tabular-nums">
                     <span>
@@ -266,7 +267,7 @@ export function PersonDetailPage() {
             </div>
           </div>
 
-          {!readOnly && (
+          {canManageCatalog && (
             <button
               type="button"
               disabled={syncMutation.isPending}
@@ -316,7 +317,7 @@ export function PersonDetailPage() {
           </div>
           </LayoutGroup>
 
-          {!readOnly && (
+          {hasUser && (
             <button
               type="button"
               onClick={() => setOnlyUnwatched((v) => !v)}

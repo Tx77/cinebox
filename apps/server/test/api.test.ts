@@ -10,14 +10,20 @@ import { QuotaLimitError, getTodayUtc } from '../src/services/quota.js';
 import { parseMdblistResponse, parseOmdbResponse } from '../src/services/ratings.js';
 import { STALE_REFRESH_QUOTA_RESERVE, curateTmdbVideos } from '../src/services/tmdb.js';
 import { enforceMediaCacheCap } from '../src/services/media-cache.js';
+import { authHeaders, setupAdminSession } from './helpers.js';
 
 describe('Cinebox Server Integration', () => {
   let tmpDir: string;
   let ctx: ReturnType<typeof createCineboxApp>;
+  let adminCookie: string;
+  let adminUserId: number;
 
-  before(() => {
+  before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-test-'));
     ctx = createCineboxApp({ dataDir: tmpDir });
+    const admin = await setupAdminSession(ctx);
+    adminCookie = admin.cookie;
+    adminUserId = admin.userId;
   });
 
   after(() => {
@@ -32,13 +38,16 @@ describe('Cinebox Server Integration', () => {
   });
 
   it('seeds 18 demo items and serves WebP assets', async () => {
-    const res = await ctx.app.request('/api/admin/seed-demo', { method: 'POST' });
+    const res = await ctx.app.request('/api/admin/seed-demo', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { ok: boolean; count: number };
     assert.equal(body.ok, true);
     assert.equal(body.count, 18);
 
-    const homeRes = await ctx.app.request('/api/home');
+    const homeRes = await ctx.app.request('/api/home', { headers: authHeaders(adminCookie) });
     assert.equal(homeRes.status, 200);
     const home = (await homeRes.json()) as any;
     assert.equal(home.stats.totalItems, 18);
@@ -73,12 +82,12 @@ describe('Cinebox Server Integration', () => {
     assert.equal(classicData.total, 1);
     assert.equal(classicData.items[0].titleOriginal, 'Silver Horizon');
 
-    const withSkipped = await (await ctx.app.request('/api/catalog?includeSkipped=true')).json() as any;
-    const noSkipped = await (await ctx.app.request('/api/catalog?includeSkipped=false')).json() as any;
+    const withSkipped = await (await ctx.app.request('/api/catalog?includeSkipped=true', { headers: authHeaders(adminCookie) })).json() as any;
+    const noSkipped = await (await ctx.app.request('/api/catalog?includeSkipped=false', { headers: authHeaders(adminCookie) })).json() as any;
     assert.equal(withSkipped.total, 18);
     assert.equal(noSkipped.total, 17);
 
-    const hideWatched = await (await ctx.app.request('/api/catalog?hideWatched=true')).json() as any;
+    const hideWatched = await (await ctx.app.request('/api/catalog?hideWatched=true', { headers: authHeaders(adminCookie) })).json() as any;
     assert.ok(hideWatched.total < noSkipped.total);
 
     const jpRes = await (await ctx.app.request('/api/catalog?region=jp')).json() as any;
@@ -89,11 +98,11 @@ describe('Cinebox Server Integration', () => {
     assert.ok(cnRes.total >= 1);
     assert.ok(cnRes.items.every((i: any) => ['CN', 'HK', 'TW'].includes(i.originCountry)));
 
-    const trendSec = await (await ctx.app.request('/api/catalog?section=trending&sort=popularity')).json() as any;
+    const trendSec = await (await ctx.app.request('/api/catalog?section=trending&sort=popularity', { headers: authHeaders(adminCookie) })).json() as any;
     assert.ok(trendSec.total >= 1);
     assert.ok(trendSec.items.every((i: any) => i.sourceTag === 'trending'));
 
-    const archSec = await (await ctx.app.request('/api/catalog?section=archaeology&sort=rating')).json() as any;
+    const archSec = await (await ctx.app.request('/api/catalog?section=archaeology&sort=rating', { headers: authHeaders(adminCookie) })).json() as any;
     assert.ok(archSec.total >= 1);
     assert.ok(archSec.items.every((i: any) => i.releaseYear <= 2023));
 
@@ -142,7 +151,7 @@ describe('Cinebox Server Integration', () => {
 
     const up = await ctx.app.request(`/api/media/${targetId}/state`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ status: 'watched', personalRating: 10, note: '太震撼了' }),
     });
     assert.equal(up.status, 200);
@@ -154,22 +163,25 @@ describe('Cinebox Server Integration', () => {
     // Create collection & add item
     const colRes = await ctx.app.request('/api/collections', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name: '周末必刷' }),
     });
     assert.equal(colRes.status, 201);
     const col = (await colRes.json()) as { id: number };
     const addRes = await ctx.app.request(`/api/collections/${col.id}/items`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ mediaId: targetId }),
     });
     assert.equal(addRes.status, 200);
 
-    const rand = await (await ctx.app.request('/api/lists/random?status=watchlist')).json() as any;
+    const rand = await (await ctx.app.request('/api/lists/random?status=watchlist', { headers: authHeaders(adminCookie) })).json() as any;
     assert.ok(rand.item === null || typeof rand.item.id === 'number');
 
-    const delRes = await ctx.app.request(`/api/collections/${col.id}`, { method: 'DELETE' });
+    const delRes = await ctx.app.request(`/api/collections/${col.id}`, {
+      method: 'DELETE',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(delRes.status, 200);
   });
 
@@ -241,23 +253,23 @@ describe('Cinebox Server Integration', () => {
     const sample = cat.items[0];
     await ctx.app.request(`/api/media/${sample.id}/state`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ status: 'watchlist', personalRating: 9, note: '备份测试短评' }),
     });
     const colRes = await ctx.app.request('/api/collections', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name: '备份合集', description: 'Round-trip test' }),
     });
     const col = (await colRes.json()) as { id: number };
     await ctx.app.request(`/api/collections/${col.id}/items`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ mediaId: sample.id }),
     });
 
     // Export JSON
-    const expRes = await ctx.app.request('/api/admin/export');
+    const expRes = await ctx.app.request('/api/admin/export', { headers: authHeaders(adminCookie) });
     assert.equal(expRes.status, 200);
     assert.ok((expRes.headers.get('content-disposition') ?? '').includes('cinebox-lists-'));
     const backup = (await expRes.json()) as any;
@@ -266,12 +278,12 @@ describe('Cinebox Server Integration', () => {
     assert.ok(backup.collections.some((c: any) => c.name === '备份合集'));
 
     // Wipe state + collection, then import back
-    ctx.db.prepare(`DELETE FROM user_states WHERE media_id = ?`).run(sample.id);
-    ctx.db.prepare(`DELETE FROM collections WHERE id = ?`).run(col.id);
+    ctx.db.prepare(`DELETE FROM userdata.user_states WHERE user_id = ? AND tmdb_id = ? AND media_type = ?`).run(adminUserId, sample.tmdbId, sample.mediaType);
+    ctx.db.prepare(`DELETE FROM userdata.collections WHERE id = ?`).run(col.id);
 
     const impRes = await ctx.app.request('/api/admin/import-backup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify(backup),
     });
     assert.equal(impRes.status, 200);
@@ -281,14 +293,14 @@ describe('Cinebox Server Integration', () => {
     assert.equal(impBody.restoredCollectionItems, 1);
 
     const restoredRow = ctx.db
-      .prepare(`SELECT status, personal_rating, note FROM user_states WHERE media_id = ?`)
-      .get(sample.id) as { status: string; personal_rating: number; note: string };
+      .prepare(`SELECT status, personal_rating, note FROM userdata.user_states WHERE user_id = ? AND tmdb_id = ? AND media_type = ?`)
+      .get(adminUserId, sample.tmdbId, sample.mediaType) as { status: string; personal_rating: number; note: string };
     assert.equal(restoredRow.status, 'watchlist');
     assert.equal(restoredRow.personal_rating, 9);
     assert.equal(restoredRow.note, '备份测试短评');
 
     // SQLite snapshot download check
-    const dbRes = await ctx.app.request('/api/admin/backup-db');
+    const dbRes = await ctx.app.request('/api/admin/backup-db', { headers: authHeaders(adminCookie) });
     assert.equal(dbRes.status, 200);
     const dbBuf = Buffer.from(await dbRes.arrayBuffer());
     assert.equal(dbBuf.subarray(0, 15).toString('utf8'), 'SQLite format 3');
@@ -299,11 +311,14 @@ describe('Cinebox Server Integration', () => {
     const orphanFile = path.join(posterDir, '__orphan_test__.webp');
     fs.writeFileSync(orphanFile, Buffer.from('orphan'));
 
-    const statusBefore = (await (await ctx.app.request('/api/admin/status')).json()) as any;
+    const statusBefore = (await (await ctx.app.request('/api/admin/status', { headers: authHeaders(adminCookie) })).json()) as any;
     assert.ok(statusBefore.cache.orphanFiles >= 1);
     assert.ok(Array.isArray(statusBefore.quotas));
 
-    const pruneRes = await ctx.app.request('/api/admin/cache-prune', { method: 'POST' });
+    const pruneRes = await ctx.app.request('/api/admin/cache-prune', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(pruneRes.status, 200);
     const pruneBody = (await pruneRes.json()) as any;
     assert.equal(pruneBody.removedFiles, 1);
@@ -319,36 +334,36 @@ describe('Cinebox Server Integration', () => {
     assert.equal(fs.existsSync(path.join(tmpDir, 'media', refPosterRel)), true);
   });
 
-  it('protects API when optional authPassword is enabled', async () => {
-    const patchRes = await ctx.app.request('/api/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ authPassword: 'secret-cinebox-pass' }),
-    });
-    assert.equal(patchRes.status, 200);
-
-    const unauth = await ctx.app.request('/api/home');
-    assert.equal(unauth.status, 401);
-
+  it('allows unauthenticated browsing while requiring auth for personal and admin APIs', async () => {
     const health = await ctx.app.request('/api/health');
     assert.equal(health.status, 200);
+
+    const home = await ctx.app.request('/api/home');
+    assert.equal(home.status, 200);
+
+    const unauthLists = await ctx.app.request('/api/lists');
+    assert.equal(unauthLists.status, 401);
+
+    const unauthPatch = await ctx.app.request('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defaultCopyFormat: 'zh' }),
+    });
+    assert.equal(unauthPatch.status, 401);
 
     const loginRes = await ctx.app.request('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: 'secret-cinebox-pass' }),
+      body: JSON.stringify({ username: 'admin', password: 'CineboxAdmin#2027' }),
     });
     assert.equal(loginRes.status, 200);
     const setCookie = loginRes.headers.get('set-cookie');
     assert.ok(setCookie);
 
-    const authed = await ctx.app.request('/api/home', {
+    const authedLists = await ctx.app.request('/api/lists', {
       headers: { Cookie: setCookie.split(';')[0] },
     });
-    assert.equal(authed.status, 200);
-
-    // Disable authPassword so subsequent tests run cleanly
-    ctx.configManager.update({ authPassword: '' });
+    assert.equal(authedLists.status, 200);
   });
 
   it('ships valid PWA manifest, icons, and serves static PWA assets with proper MIME types', async () => {
@@ -445,7 +460,7 @@ describe('Cinebox Server Integration', () => {
   });
 
   it('exposes expand summary, enforces LRU media cache cap, and clears non-demo cache safely', async () => {
-    const status = (await (await ctx.app.request('/api/admin/status')).json()) as any;
+    const status = (await (await ctx.app.request('/api/admin/status', { headers: authHeaders(adminCookie) })).json()) as any;
     assert.ok(status.expand);
     assert.equal(status.expand.totalTracks, 12);
     assert.ok(typeof status.expand.nextTrackLabel === 'string' && status.expand.nextTrackLabel.length > 0);
@@ -465,7 +480,10 @@ describe('Cinebox Server Integration', () => {
     const demoCheck = fs
       .readdirSync(posterDir)
       .find((f) => f.startsWith('demo_'));
-    const clearRes = await ctx.app.request('/api/admin/cache-clear', { method: 'POST' });
+    const clearRes = await ctx.app.request('/api/admin/cache-clear', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(clearRes.status, 200);
     const clearBody = (await clearRes.json()) as any;
     assert.ok(clearBody.removedFiles >= 2);
@@ -492,7 +510,11 @@ describe('Cinebox Server Integration', () => {
         ai: { enabled: true, apiKey: 'secret-ai-key-12345', baseUrl: 'https://api.example.com/v1', model: 'test-model' },
         ratings: { enabled: true, omdbApiKey: 'secret-omdb-12345', mdblistApiKey: 'secret-mdblist-12345' },
       });
-      const seedRes = await writer.app.request('/api/admin/seed-demo', { method: 'POST' });
+      const { cookie: wCookie } = await setupAdminSession(writer);
+      const seedRes = await writer.app.request('/api/admin/seed-demo', {
+        method: 'POST',
+        headers: authHeaders(wCookie),
+      });
       assert.equal(seedRes.status, 200);
       writer.db.close();
       writer = undefined;
@@ -527,10 +549,22 @@ describe('Cinebox Server Integration', () => {
         assert.equal(res.status, 200, `expected 200 for GET ${p}`);
       }
 
-      // All write and sensitive/online-pull endpoints are rejected with 403
-      const blocked: [string, string][] = [
+      // Unauthenticated personal routes return 401 in READ_ONLY_MODE
+      for (const [method, p] of [
+        ['GET', '/api/lists'],
         ['POST', '/api/media/1/state'],
         ['POST', '/api/collections'],
+      ] as const) {
+        const res = await reader.app.request(p, {
+          method,
+          headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
+          body: method === 'GET' ? undefined : JSON.stringify({}),
+        });
+        assert.equal(res.status, 401, `expected 401 for unauthenticated ${method} ${p}`);
+      }
+
+      // All catalog write and sensitive/online-pull endpoints are rejected with 403
+      const blocked: [string, string][] = [
         ['PATCH', '/api/config'],
         ['POST', '/api/admin/seed-demo'],
         ['POST', '/api/admin/sync'],
@@ -630,7 +664,10 @@ describe('Cinebox Server Integration', () => {
     assert.equal(isUpcomingRelease('2027', '2026-12-25'), false);
 
     // Demo item (id 1) must be rejected cleanly with 400
-    const res = await ctx.app.request('/api/media/1/refresh', { method: 'POST' });
+    const res = await ctx.app.request('/api/media/1/refresh', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
     assert.ok(body.error.includes('演示'));
@@ -767,14 +804,14 @@ describe('Cinebox Server Integration', () => {
 
     const badRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ doubanRating: 11.5 }),
     });
     assert.equal(badRes.status, 400);
 
     const okRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         doubanRating: 8.64,
         doubanId: 'https://movie.douban.com/subject/1292052/',
@@ -794,7 +831,7 @@ describe('Cinebox Server Integration', () => {
 
     const clearRes = await ctx.app.request(`/api/media/${mediaId}/douban`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(adminCookie, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ doubanRating: null, doubanId: '' }),
     });
     assert.equal(clearRes.status, 200);

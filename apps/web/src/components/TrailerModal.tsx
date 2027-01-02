@@ -25,7 +25,7 @@ function formatVideoType(type: string | null, lang: 'zh' | 'en'): string {
 }
 
 export function TrailerModal() {
-  const { trailerItem, closeTrailer, lang, toast } = useApp();
+  const { trailerItem, closeTrailer, lang, toast, userScope } = useApp();
   const location = useLocation();
   const [playing, setPlaying] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined);
@@ -33,7 +33,7 @@ export function TrailerModal() {
 
   const itemId = trailerItem?.item.id;
   const detailQuery = useQuery({
-    queryKey: ['media', itemId],
+    queryKey: ['media', itemId, userScope],
     queryFn: () => api.getMediaDetail(itemId!),
     enabled: Boolean(itemId),
     staleTime: 60_000,

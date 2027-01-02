@@ -13,6 +13,7 @@
     "typecheck": "pnpm --filter @cinebox/shared build && pnpm -r typecheck",
     "test": "pnpm --filter @cinebox/shared build && pnpm --filter @cinebox/server test",
     "start": "pnpm --filter @cinebox/server start",
+    "admin:init": "pnpm --filter @cinebox/server admin:init",
     "cache:warm": "node scripts/warm-media-cache.mjs",
     "cache:bios": "node scripts/warm-people-bios.mjs",
     "deploy:sync": "node scripts/sync-to-server.mjs",

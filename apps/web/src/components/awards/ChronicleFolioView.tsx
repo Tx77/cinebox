@@ -16,6 +16,7 @@ import {
   type MediaType,
 } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../../lib/api';
+import { useApp } from '../../context/AppContext';
 import { CINEMA_EASE, TAB_SPRING } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 import { CinemaLoader } from '../CinemaLoader';
@@ -407,6 +408,7 @@ export function ChronicleFolioView({
 }: ChronicleFolioViewProps) {
   const qc = useQueryClient();
   const reduceMotion = Boolean(useReducedMotion());
+  const { userScope } = useApp();
   const [, startTransition] = useTransition();
 
   const awardMeta = getAwardBodyMeta(awardBody);
@@ -466,13 +468,13 @@ export function ChronicleFolioView({
       prefetchTimerRef.current = window.setTimeout(() => {
         prefetchTimerRef.current = null;
         void qc.prefetchQuery({
-          queryKey: ['awards', 'chronicle', 'detail', awardBody, year],
+          queryKey: ['awards', 'chronicle', 'detail', userScope, awardBody, year],
           queryFn: () => api.getAwardChronicle({ body: awardBody, collectionYear: year }),
           staleTime: 2 * 60_000,
         });
       }, 120);
     },
-    [qc, awardBody]
+    [qc, awardBody, userScope]
   );
 
   const cancelPrefetch = useCallback(() => {
@@ -546,7 +548,7 @@ export function ChronicleFolioView({
 
   // Outer query (collections when category === 'all' && tag === null, else category/tag poster wall)
   const outerQuery = useQuery({
-    queryKey: ['awards', 'chronicle', awardBody, category, decade ?? 'all', tag ?? 'all'],
+    queryKey: ['awards', 'chronicle', userScope, awardBody, category, decade ?? 'all', tag ?? 'all'],
     queryFn: () =>
       api.getAwardChronicle({
         body: awardBody,
@@ -561,7 +563,7 @@ export function ChronicleFolioView({
 
   // Single-year collection detail query (only runs when drilled down)
   const detailQuery = useQuery({
-    queryKey: ['awards', 'chronicle', 'detail', awardBody, collectionYear],
+    queryKey: ['awards', 'chronicle', 'detail', userScope, awardBody, collectionYear],
     queryFn: () =>
       api.getAwardChronicle({
         body: awardBody,

@@ -6,9 +6,9 @@ import { getPrimaryScore, isUpcomingRelease, PROVIDER_MAP, type MediaCard, type 
 import { api, resolveMediaUrl } from '../lib/api';
 import { getDisplayTitles } from '../lib/clipboard';
 import { useApp } from '../context/AppContext';
-import { useUpdateMediaState } from '../hooks/useUpdateMediaState';
 import { CinemaImage } from './CinemaImage';
 import { ProviderBadge } from './ProviderBadge';
+import { QuickListPopover } from './QuickListPopover';
 
 interface MediaCardPosterProps {
   item: MediaCard;
@@ -34,12 +34,12 @@ export function MediaCardPoster({
     preferredProvider && item.providers.includes(preferredProvider)
       ? preferredProvider
       : item.providers[0];
-  const { lang, openTrailer, readOnly } = useApp();
+  const { lang, openTrailer, userScope } = useApp();
   const qc = useQueryClient();
-  const updateState = useUpdateMediaState();
   const timerRef = useRef<number | null>(null);
   const backdropPreloadTimerRef = useRef<number | null>(null);
   const [longPressed, setLongPressed] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   const { primary, secondary } = getDisplayTitles(item, lang);
   const score = getPrimaryScore(item);
@@ -49,11 +49,10 @@ export function MediaCardPoster({
   const hasTmdb = item.ratings.tmdb != null && item.ratings.tmdb > 0;
   const posterUrl = resolveMediaUrl(item.posterUrl || item.backdropUrl, 420);
   const status = item.userState?.status;
-  const inWatchlist = status === 'watchlist';
 
   const prefetch = () => {
     void qc.prefetchQuery({
-      queryKey: ['media', item.id],
+      queryKey: ['media', item.id, userScope],
       queryFn: () => api.getMediaDetail(item.id),
       staleTime: 60_000,
     });
@@ -139,82 +138,91 @@ export function MediaCardPoster({
       onTouchEnd={clearLongPress}
       onTouchMove={clearLongPress}
     >
-      <Link
-        to={`/media/${item.id}`}
-        onClick={(e) => {
-          if (longPressed) {
-            e.preventDefault();
-            setLongPressed(false);
-          }
-        }}
-        className="cinema-card-motion relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] md:group-hover:z-20 md:group-hover:-translate-y-1.5 md:group-hover:shadow-[0_24px_54px_rgba(0,0,0,0.78)]"
-      >
-        {posterUrl ? (
-          <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
-            <CinemaImage
-              src={posterUrl}
-              alt={primary}
-              blurhash={item.blurhash}
-              dominantColor={item.dominantColor}
-              className="h-full w-full"
-              imgClassName="cinema-img-motion object-cover md:group-hover:scale-[1.04]"
-              fallbackText={primary}
-            />
-          </div>
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-zinc-900 px-3 text-center text-xs text-zinc-400">
-            {primary}
-          </div>
-        )}
+      <div className="cinema-card-motion relative block aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#0B0C10] md:group-hover:z-20 md:group-hover:-translate-y-1.5 md:group-hover:shadow-[0_24px_54px_rgba(0,0,0,0.78)]">
+        <Link
+          to={`/media/${item.id}`}
+          aria-label={primary}
+          onClick={(e) => {
+            if (longPressed) {
+              e.preventDefault();
+              setLongPressed(false);
+            }
+          }}
+          className="absolute inset-0 z-0 block"
+        >
+          {posterUrl ? (
+            <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
+              <CinemaImage
+                src={posterUrl}
+                alt={primary}
+                blurhash={item.blurhash}
+                dominantColor={item.dominantColor}
+                className="h-full w-full"
+                imgClassName="cinema-img-motion object-cover md:group-hover:scale-[1.04]"
+                fallbackText={primary}
+              />
+            </div>
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-zinc-900 px-3 text-center text-xs text-zinc-400">
+              {primary}
+            </div>
+          )}
 
-        {/* Top-left rank badge (leaderboard mode) OR subtle primary platform micro-badge */}
-        {showRank ? (
-          <span
-            className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums transition-opacity duration-200 md:left-2 md:top-2 md:text-[11px] md:group-hover:opacity-0 ${
-              rank <= 3
-                ? 'bg-amber-200/95 text-[#0B0C10] shadow-sm'
-                : 'bg-[#0B0C10]/86 text-zinc-100'
-            }`}
-          >
-            #{rank}
-          </span>
-        ) : (
-          displayProvider && (
-            <ProviderBadge
-              providerKey={displayProvider}
-              variant="subtle"
-              className="pointer-events-none absolute left-1.5 top-1.5 transition-opacity duration-200 md:left-2 md:top-2 md:group-hover:opacity-0"
-            />
-          )
-        )}
+          {/* Top-left rank badge (leaderboard mode) OR subtle primary platform micro-badge */}
+          {showRank ? (
+            <span
+              className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums transition-opacity duration-200 md:left-2 md:top-2 md:text-[11px] md:group-hover:opacity-0 ${
+                rank <= 3
+                  ? 'bg-amber-200/95 text-[#0B0C10] shadow-sm'
+                  : 'bg-[#0B0C10]/86 text-zinc-100'
+              }`}
+            >
+              #{rank}
+            </span>
+          ) : (
+            displayProvider && (
+              <ProviderBadge
+                providerKey={displayProvider}
+                variant="subtle"
+                className="pointer-events-none absolute left-1.5 top-1.5 transition-opacity duration-200 md:left-2 md:top-2 md:group-hover:opacity-0"
+              />
+            )
+          )}
 
-        {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}
-        {score ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums md:hidden">
-            {score.value}
-          </span>
-        ) : upcoming ? (
-          <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 md:hidden">
-            {lang === 'zh' ? '待映' : 'Soon'}
-          </span>
-        ) : null}
+          {/* Mobile subtle score pill or upcoming micro-badge (top-right) */}
+          {score ? (
+            <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums md:hidden">
+              {score.value}
+            </span>
+          ) : upcoming ? (
+            <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B0C10]/86 px-1.5 py-0.5 text-[10px] font-medium text-zinc-100 md:hidden">
+              {lang === 'zh' ? '待映' : 'Soon'}
+            </span>
+          ) : null}
 
-        {/* Optional corner status marker */}
-        {showStatusDot && status && (
-          <div className="absolute bottom-2 right-2 md:group-hover:opacity-0 transition-opacity">
-            {statusBadge(status)}
-          </div>
-        )}
+          {/* Optional corner status marker */}
+          {showStatusDot && status && (
+            <div className="absolute bottom-2 right-2 md:group-hover:opacity-0 transition-opacity">
+              {statusBadge(status)}
+            </div>
+          )}
+        </Link>
 
-        {/* PC-only hover overlay (default state stays clean to prevent double-text) */}
-        <div className="pointer-events-none absolute inset-0 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/65 to-transparent p-3.5 opacity-0 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100">
+        {/* PC-only hover overlay (sibling outside Link so Radix Popover Trigger works natively) */}
+        <div
+          className={`pointer-events-none absolute inset-0 z-10 hidden flex-col justify-end bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/65 to-transparent p-3.5 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex ${
+            popoverOpen
+              ? 'opacity-100'
+              : 'opacity-0 md:group-hover:opacity-100'
+          }`}
+        >
           <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-white">{primary}</h3>
           {secondary && (
-            <p className="mt-0.5 truncate text-[10px] uppercase tracking-wider text-zinc-300/80">
+            <p className="mt-0.5 truncate text-[12px] uppercase tracking-wider text-zinc-300/80">
               {secondary}
             </p>
           )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-300 tabular-nums">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-zinc-300 tabular-nums">
             {hasImdb && <span>IMDb {item.ratings.imdb!.toFixed(1)}</span>}
             {hasDouban && <span>豆瓣 {item.ratings.douban!.toFixed(1)}</span>}
             {!hasImdb && !hasDouban && hasTmdb && (
@@ -234,45 +242,52 @@ export function MediaCardPoster({
               </span>
             )}
           </div>
-          <div className="mt-2.5 flex items-center gap-2">
+          <div
+            className={`mt-2.5 flex items-center gap-2 ${
+              popoverOpen ? 'pointer-events-auto' : 'pointer-events-none md:group-hover:pointer-events-auto'
+            }`}
+          >
             {item.primaryTrailerKey && (
               <button
                 type="button"
                 aria-label={lang === 'zh' ? '播放预告' : 'Play Trailer'}
                 onClick={(e) => {
-                  e.preventDefault();
                   e.stopPropagation();
                   openTrailer(item);
                 }}
-                className="cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:scale-[1.06] hover:bg-zinc-200"
+                className="cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200"
               >
                 <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
               </button>
             )}
-            {!readOnly && (
-              <button
-                type="button"
-                aria-label={inWatchlist ? '移出想看' : '加入想看'}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  updateState.mutate({
-                    mediaId: item.id,
-                    status: inWatchlist ? null : 'watchlist',
-                  });
-                }}
-                className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full border hover:scale-[1.06] ${
-                  inWatchlist
-                    ? 'border-white/50 bg-white/25 text-white'
-                    : 'border-white/25 bg-black/50 text-white hover:bg-white/15'
-                }`}
-              >
-                {inWatchlist ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-              </button>
-            )}
+            <QuickListPopover
+              item={item}
+              open={popoverOpen}
+              onOpenChange={setPopoverOpen}
+              align="start"
+              trigger={
+                <button
+                  type="button"
+                  aria-label={status ? (lang === 'zh' ? '调整片单状态' : 'Manage List') : lang === 'zh' ? '加入片单' : 'Add to List'}
+                  className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full ${
+                    status
+                      ? 'bg-white/24 text-white hover:bg-white/34'
+                      : 'bg-[#0B0C10]/82 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {status === 'watched' || status === 'watchlist' ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : status === 'watching' ? (
+                    <Tv className="h-3.5 w-3.5" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              }
+            />
           </div>
         </div>
-      </Link>
+      </div>
 
       {/* Mobile minimal caption below poster */}
       {mobileCaption && (

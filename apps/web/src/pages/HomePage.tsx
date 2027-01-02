@@ -116,7 +116,7 @@ function LandscapeRow({
 }
 
 export function HomePage() {
-  const { lang, openTrailer, setSettingsOpen, toast, readOnly, searchOpen, settingsOpen, trailerItem } =
+  const { lang, openTrailer, setSettingsOpen, toast, user, userScope, canManageCatalog, requireAuth, searchOpen, settingsOpen, trailerItem } =
     useApp();
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
@@ -139,7 +139,7 @@ export function HomePage() {
   const [top10Tab, setTop10Tab] = useState<Top10TabKey | null>(null);
 
   const homeQuery = useQuery({
-    queryKey: ['home', localDay, customSeed ?? ''],
+    queryKey: ['home', userScope, localDay, customSeed ?? ''],
     queryFn: () => api.getHome({ day: localDay, seed: customSeed }),
     placeholderData: keepPreviousData,
   });
@@ -390,15 +390,15 @@ export function HomePage() {
             {lang === 'zh' ? '欢迎来到 Cinebox 私人片库' : 'Welcome to Cinebox'}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-            {readOnly
+            {!canManageCatalog
               ? lang === 'zh'
-                ? '当前为只读展示模式，片库暂未收录影片。'
-                : 'This library is in read-only showcase mode and currently has no titles.'
+                ? '片库暂未收录影片。'
+                : 'This library currently has no titles.'
               : lang === 'zh'
                 ? '当前本地片库为空。你可以立即载入 18 部高质感演示片库体验完整交互，或打开控制台填写 TMDB API Key 与代理一键初始化真实片库。'
                 : 'Your library is currently empty. Load 18 curated demo titles to explore instantly, or open Console to configure your TMDB API Key.'}
           </p>
-          {!readOnly && (
+          {canManageCatalog && (
             <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
               <button
                 type="button"
@@ -456,12 +456,12 @@ export function HomePage() {
       ? data.recommended.anchorTitleZh || data.recommended.anchorTitleOriginal
       : data.recommended.anchorTitleOriginal || data.recommended.anchorTitleZh
     : '';
-  const recHeading = readOnly
+  const recHeading = !user
     ? lang === 'zh'
-      ? `延伸片单 · 类似《${recAnchorLabel}》`
+      ? `延伸片单 · 类似 ${recAnchorLabel}`
       : `Related Picks · Like ${recAnchorLabel}`
     : lang === 'zh'
-      ? `因为你喜欢《${recAnchorLabel}》`
+      ? `因为你喜欢 ${recAnchorLabel}`
       : `Because you liked ${recAnchorLabel}`;
 
   return (
@@ -611,25 +611,25 @@ export function HomePage() {
                     {lang === 'zh' ? '详情' : 'Details'}
                   </Link>
 
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      aria-label={heroInList ? '移出片单' : '加入想看'}
-                      onClick={() =>
+                  <button
+                    type="button"
+                    aria-label={heroInList ? '移出片单' : '加入想看'}
+                    onClick={() =>
+                      requireAuth(() =>
                         updateState.mutate({
                           mediaId: activeHero.id,
                           status: heroInList ? null : 'watchlist',
                         })
-                      }
-                      className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
-                        heroInList
-                          ? 'border-white/50 bg-white/25 text-white'
-                          : 'border-white/25 bg-[#0B0C10]/65 text-white hover:bg-white/20'
-                      }`}
-                    >
-                      {heroInList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    </button>
-                  )}
+                      )
+                    }
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                      heroInList
+                        ? 'border-white/50 bg-white/25 text-white'
+                        : 'border-white/25 bg-[#0B0C10]/65 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {heroInList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                  </button>
                 </div>
               </motion.div>
             </AnimatePresence>

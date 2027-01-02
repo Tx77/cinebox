@@ -2,12 +2,14 @@ import { Hono } from 'hono';
 import type { ConfigManager } from '../config.js';
 import type { CineboxDb } from '../db/index.js';
 import { curateDiscoverPayload, resolveDiscoverCollection } from '../services/discover-curator.js';
+import { getCurrentUserId } from './auth.js';
 
 export function createDiscoverRoutes(db: CineboxDb, configManager?: ConfigManager): Hono {
   const app = new Hono();
 
   app.get('/discover', (c) => {
     const q = c.req.query();
+    const userId = getCurrentUserId(c);
     const exclude = q.exclude
       ? q.exclude
           .split(',')
@@ -20,6 +22,7 @@ export function createDiscoverRoutes(db: CineboxDb, configManager?: ConfigManage
       rawSeed: q.seed,
       exclude,
       readOnly: configManager?.readOnly ?? false,
+      userId,
     });
     return c.json(payload);
   });
@@ -27,9 +30,11 @@ export function createDiscoverRoutes(db: CineboxDb, configManager?: ConfigManage
   app.get('/discover/collections/:slug', (c) => {
     const slug = c.req.param('slug');
     const q = c.req.query();
+    const userId = getCurrentUserId(c);
     const detail = resolveDiscoverCollection(db, slug, {
       rawDay: q.day,
       readOnly: configManager?.readOnly ?? false,
+      userId,
     });
     if (!detail) {
       return c.json({ error: 'Collection not found' }, 404);

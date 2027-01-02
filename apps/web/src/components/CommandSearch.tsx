@@ -11,7 +11,7 @@ import { MODAL_SPRING } from '../lib/motion';
 import { CinemaImage } from './CinemaImage';
 
 export function CommandSearch() {
-  const { searchOpen, setSearchOpen, lang, toast, readOnly } = useApp();
+  const { searchOpen, setSearchOpen, lang, toast, canManageCatalog, userScope } = useApp();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -28,7 +28,7 @@ export function CommandSearch() {
   const trimmed = query.trim();
 
   const localQuery = useQuery({
-    queryKey: ['search', trimmed],
+    queryKey: ['search', userScope, trimmed],
     queryFn: () => api.searchLocal(trimmed),
     enabled: searchOpen && trimmed.length > 0,
   });
@@ -36,7 +36,7 @@ export function CommandSearch() {
   const tmdbQuery = useQuery({
     queryKey: ['tmdb-search', trimmed],
     queryFn: () => api.searchTmdb(trimmed),
-    enabled: !readOnly && searchOpen && onlineMode && trimmed.length > 0,
+    enabled: canManageCatalog && searchOpen && onlineMode && trimmed.length > 0,
   });
 
   const importMutation = useMutation({
@@ -86,7 +86,7 @@ export function CommandSearch() {
               setOnlineMode(false);
             }}
             placeholder={
-              readOnly
+              !canManageCatalog
                 ? lang === 'zh' ? '搜片名或影人...' : 'Search titles or people...'
                 : lang === 'zh'
                   ? '搜片名、影人，或粘贴 TMDB 链接 / IMDb ID (tt...)'
@@ -114,7 +114,7 @@ export function CommandSearch() {
         <div className="max-h-[60vh] overflow-y-auto p-2">
           {!trimmed ? (
             <div className="px-4 py-10 text-center text-sm text-zinc-500">
-              {readOnly
+              {!canManageCatalog
                 ? lang === 'zh'
                   ? '输入关键词毫秒级搜索片库中的影片与影人。'
                   : 'Search titles and people in the library.'
@@ -233,7 +233,7 @@ export function CommandSearch() {
               )}
 
               {/* Online TMDB Search Trigger */}
-              {!readOnly && (
+              {canManageCatalog && (
               <div className="mt-1 border-t border-white/[0.08] pt-2">
                 {!onlineMode ? (
                   <button
@@ -313,7 +313,7 @@ export function CommandSearch() {
 
         <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-2 text-[11px] text-zinc-500">
           <span>
-            {readOnly
+            {!canManageCatalog
               ? lang === 'zh' ? '支持中文名、原名与影人检索' : 'Search by title or person'
               : lang === 'zh' ? '支持 TMDB 链接与 tt IMDb ID 直接检索' : 'Supports TMDB URLs & IMDb tt IDs'}
           </span>

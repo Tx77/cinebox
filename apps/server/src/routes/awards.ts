@@ -34,8 +34,9 @@ import {
   type UserStatus,
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { mediaUrlFromPath, safeJsonArray } from '../db/mapper.js';
+import { mediaUrlFromPath, safeJsonArray, safeUserId } from '../db/mapper.js';
 import { classifyAwardFilmTags, normalizeAwardText } from '../services/awards-seed.js';
+import { getCurrentUserId } from './auth.js';
 
 interface JoinedAwardRow {
   id: number;
@@ -78,9 +79,9 @@ interface JoinedAwardRow {
   rating_letterboxd: number | null;
   rating_douban: number | null;
   user_status: UserStatus | null;
-  user_progress_text: string | null;
   user_personal_rating: number | null;
   user_note: string | null;
+  user_watched_at: string | null;
   user_updated_at: string | null;
   person_id: number | null;
   p_name_zh: string | null;
@@ -88,7 +89,19 @@ interface JoinedAwardRow {
   p_profile_path: string | null;
 }
 
-const AWARD_JOIN_SQL = `
+function awardJoinSql(userId?: number | null): string {
+  const uid = safeUserId(userId);
+  const userSelect =
+    uid > 0
+      ? `u.status AS user_status, u.personal_rating AS user_personal_rating,
+         u.note AS user_note, u.watched_at AS user_watched_at, u.updated_at AS user_updated_at,`
+      : `NULL AS user_status, NULL AS user_personal_rating,
+         NULL AS user_note, NULL AS user_watched_at, NULL AS user_updated_at,`;
+  const userJoin =
+    uid > 0
+      ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = ma.tmdb_id AND u.media_type = ma.media_type`
+      : '';
+  return `
   SELECT ma.id, ma.award_body, ma.ceremony_year, ma.ceremony_number,
          ma.category_key, ma.category_name_zh, ma.category_group,
          ma.is_winner, ma.tmdb_id, ma.media_type, ma.imdb_id,
@@ -100,16 +113,15 @@ const AWARD_JOIN_SQL = `
          m.studios_json, m.poster_path, m.backdrop_path, m.blurhash, m.dominant_color,
          m.rating_tmdb, m.rating_imdb, m.imdb_votes, m.rating_rt, m.rating_rt_audience,
          m.rating_mc, m.rating_letterboxd, m.rating_douban,
-         u.status AS user_status, u.progress_text AS user_progress_text,
-         u.personal_rating AS user_personal_rating, u.note AS user_note,
-         u.updated_at AS user_updated_at,
+         ${userSelect}
          p.id AS person_id, p.name_zh AS p_name_zh, p.name_original AS p_name_original,
          p.profile_path AS p_profile_path
   FROM media_awards ma
   LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
-  LEFT JOIN user_states u ON u.media_id = m.id
+  ${userJoin}
   LEFT JOIN people p ON p.tmdb_person_id = ma.person_tmdb_id
 `;
+}
 
 function parseHighlights(raw: string | null | undefined): AwardHighlights | null {
   if (!raw) return null;
@@ -139,9 +151,9 @@ function buildUserState(r: JoinedAwardRow): UserStateInfo | null {
   if (!r.user_status) return null;
   return {
     status: r.user_status,
-    progressText: r.user_progress_text,
     personalRating: r.user_personal_rating,
     note: r.user_note,
+    watchedAt: r.user_watched_at ?? null,
     updatedAt: r.user_updated_at ?? new Date().toISOString(),
   };
 }
@@ -678,10 +690,11 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
 
     const topKeys = getAwardBodyMeta(body).topCategoryKeys;
     const topPh = topKeys.map(() => '?').join(',');
+    const userId = getCurrentUserId(c);
     const bpRows = topKeys.length > 0
       ? (db
           .prepare(
-            `${AWARD_JOIN_SQL}
+            `${awardJoinSql(userId)}
              WHERE ma.award_body = ? AND ma.category_key IN (${topPh}) AND ma.is_winner = 1`
           )
           .all(body, ...topKeys) as unknown as JoinedAwardRow[])
@@ -703,7 +716,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       const missPh = missingYears.map(() => '?').join(',');
       const fallbackRows = db
         .prepare(
-          `${AWARD_JOIN_SQL}
+          `${awardJoinSql(userId)}
            WHERE ma.award_body = ? AND ma.is_winner = 1 AND ma.ceremony_year IN (${missPh})
            ORDER BY ma.ceremony_year DESC, ma.id ASC`
         )
@@ -718,7 +731,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     if (body === 'golden_globes') {
       const bsRows = db
         .prepare(
-          `${AWARD_JOIN_SQL}
+          `${awardJoinSql(userId)}
            WHERE ma.award_body = 'golden_globes' AND ma.category_key = 'best_tv_drama' AND ma.is_winner = 1`
         )
         .all() as unknown as JoinedAwardRow[];
@@ -812,9 +825,10 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       | undefined;
     if (!cer) return c.json({ error: 'Ceremony not found' }, 404);
 
+    const userId = getCurrentUserId(c);
     const rows = db
       .prepare(
-        `${AWARD_JOIN_SQL}
+        `${awardJoinSql(userId)}
          WHERE ma.award_body = ? AND ma.ceremony_year = ?
          ORDER BY ma.is_winner DESC, ma.id ASC`
       )
@@ -1387,20 +1401,22 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
   function queryRowsByTmdbId(
     body: AwardBody,
     tmdbId: number,
-    resolvedMediaType: 'movie' | 'tv' | null
+    resolvedMediaType: 'movie' | 'tv' | null,
+    userId?: number | null
   ): JoinedAwardRow[] {
+    const sql = awardJoinSql(userId);
     return (
       resolvedMediaType !== null
         ? db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ? AND ma.tmdb_id = ? AND ma.media_type = ?
                ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
             )
             .all(body, tmdbId, resolvedMediaType)
         : db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ? AND ma.tmdb_id = ?
                ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
             )
@@ -1411,13 +1427,15 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
   function queryRowsByTitle(
     body: AwardBody,
     title: string,
-    resolvedMediaType: 'movie' | 'tv' | null
+    resolvedMediaType: 'movie' | 'tv' | null,
+    userId?: number | null
   ): JoinedAwardRow[] {
+    const sql = awardJoinSql(userId);
     const exactRows = (
       resolvedMediaType !== null
         ? db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ?
                  AND ma.media_type = ?
                  AND (LOWER(ma.film_title_en) = LOWER(?) OR LOWER(ma.film_title_zh) = LOWER(?))
@@ -1426,7 +1444,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
             .all(body, resolvedMediaType, title, title)
         : db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ?
                  AND (LOWER(ma.film_title_en) = LOWER(?) OR LOWER(ma.film_title_zh) = LOWER(?))
                ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
@@ -1442,14 +1460,14 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       resolvedMediaType !== null
         ? db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ? AND ma.media_type = ?
                ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
             )
             .all(body, resolvedMediaType)
         : db
             .prepare(
-              `${AWARD_JOIN_SQL}
+              `${sql}
                WHERE ma.award_body = ?
                ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`
             )
@@ -1475,7 +1493,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         ? rawMediaType
         : getDefaultMediaTypeForAward(body);
 
-    const allFilmRows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType);
+    const allFilmRows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType, getCurrentUserId(c));
     if (allFilmRows.length === 0) {
       return c.json({ error: 'Title not found in awards archive' }, 404);
     }
@@ -1485,6 +1503,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
   // 3b. GET /api/awards/dossier?body=emmys&year=2026&tmdbId=...&title=...&mediaType=movie|tv
   app.get('/awards/dossier', (c) => {
     const body = parseAwardBody(c.req.query('body'));
+    const userId = getCurrentUserId(c);
     const reqYear = c.req.query('year') ? Number(c.req.query('year')) : null;
     const rawMediaType = c.req.query('mediaType');
     const resolvedMediaType: 'movie' | 'tv' | null =
@@ -1495,7 +1514,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const rawTmdbId = c.req.query('tmdbId');
     const tmdbId = rawTmdbId ? Number(rawTmdbId) : NaN;
     if (Number.isFinite(tmdbId) && tmdbId > 0) {
-      const rows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType);
+      const rows = queryRowsByTmdbId(body, tmdbId, resolvedMediaType, userId);
       if (rows.length === 0) return c.json({ error: 'Title not found in awards archive' }, 404);
       return c.json(buildAwardFilmDossier(body, rows, reqYear));
     }
@@ -1503,7 +1522,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     const title = (c.req.query('title') || '').trim();
     if (!title) return c.json({ error: 'Missing tmdbId or title' }, 400);
 
-    const rows = queryRowsByTitle(body, title, resolvedMediaType);
+    const rows = queryRowsByTitle(body, title, resolvedMediaType, userId);
     if (rows.length === 0) return c.json({ error: 'Title not found in awards archive' }, 404);
     return c.json(buildAwardFilmDossier(body, rows, reqYear));
   });
@@ -1641,6 +1660,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         ? rawTag
         : null;
     const rawCollectionYear = (c.req.query('collectionYear') || '').trim();
+    const userId = getCurrentUserId(c);
     const collectionYear = /^\d{4}$/.test(rawCollectionYear) ? Number(rawCollectionYear) : null;
 
     // Fast path: single-year full collection detail (scans only one ceremony year)
@@ -1662,7 +1682,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
 
       const yearRows = db
         .prepare(
-          `${AWARD_JOIN_SQL}
+          `${awardJoinSql(userId)}
            WHERE ma.award_body = ? AND ma.ceremony_year = ?
            ORDER BY ma.is_winner DESC, ma.id ASC`
         )
@@ -1847,7 +1867,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
     // Fetch ALL awards for selected year range so each film carries accurate winsCount/nominationsCount & curatedTags
     const allRows = db
       .prepare(
-        `${AWARD_JOIN_SQL}
+        `${awardJoinSql(userId)}
          WHERE ma.award_body = ?
            AND ma.ceremony_year BETWEEN ? AND ?
          ORDER BY ma.ceremony_year DESC, ma.is_winner DESC, ma.id ASC`

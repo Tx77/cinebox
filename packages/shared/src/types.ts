@@ -6,12 +6,120 @@ export type CopyFormat = 'original_year' | 'zh' | 'imdb_id';
 export type AiPreset = 'deepseek' | 'ollama' | 'custom';
 export type RatingsProviderPreference = 'auto' | 'mdblist' | 'omdb';
 
+export type UserRole = 'admin' | 'user';
+export type RegistrationMode = 'invite_only' | 'closed' | 'open';
+
 export interface UserStateInfo {
   status: UserStatus;
-  progressText: string | null;
   personalRating: number | null;
   note: string | null;
+  watchedAt: string | null;
   updatedAt: string;
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: UserRole;
+  displayName: string;
+  bio: string | null;
+  avatarUrl: string | null;
+  bannerTmdbId: number | null;
+  bannerMediaType: MediaType | null;
+  favoriteMedia: { tmdbId: number; mediaType: MediaType }[];
+  defaultCopyFormat: CopyFormat;
+  createdAt: string;
+}
+
+export interface AuthMeResponse {
+  user: AuthUser | null;
+  authenticated: boolean;
+  catalogReadOnly: boolean;
+  readOnly: boolean;
+  registrationMode: RegistrationMode;
+  needsSetup: boolean;
+  canSetup: boolean;
+}
+
+export interface InviteCodeEntry {
+  code: string;
+  createdBy: number;
+  createdByUsername?: string | null;
+  usedBy: number | null;
+  usedByUsername?: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface UserSessionSummary {
+  id: number;
+  deviceLabel: string | null;
+  ipHint: string | null;
+  expiresAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface AdminUserSummary {
+  id: number;
+  username: string;
+  role: UserRole;
+  displayName: string;
+  createdAt: string;
+  watchedCount: number;
+  watchlistCount: number;
+  collectionsCount: number;
+}
+
+export interface ProfileStats {
+  watchedCount: number;
+  watchingCount: number;
+  watchlistCount: number;
+  skippedCount: number;
+  collectionsCount: number;
+  totalHours: number;
+  avgPersonalRating: number | null;
+  watchedThisYearCount: number;
+  currentYear: number;
+}
+
+export interface ProfileGenreStat {
+  genreKey: string;
+  labelZh: string;
+  labelEn: string;
+  count: number;
+  percent: number;
+}
+
+export interface ProfileDirectorStat {
+  id: number;
+  nameZh: string | null;
+  nameOriginal: string;
+  profileUrl: string | null;
+  watchedCount: number;
+}
+
+export interface ProfilePayload {
+  user: AuthUser;
+  bannerUrl: string | null;
+  bannerMediaTitle: string | null;
+  stats: ProfileStats;
+  favorites: MediaCard[];
+  recentDiary: MediaCard[];
+  genreSpectrum: ProfileGenreStat[];
+  topDirectors: ProfileDirectorStat[];
+  sessionsCount: number;
+}
+
+export interface ProfileUpdateInput {
+  displayName?: string;
+  bio?: string | null;
+  avatarUrl?: string | null;
+  bannerTmdbId?: number | null;
+  bannerMediaType?: MediaType | null;
+  favoriteMedia?: { tmdbId: number; mediaType: MediaType }[];
+  defaultCopyFormat?: CopyFormat;
 }
 
 export interface RatingsBundle {
@@ -106,10 +214,25 @@ export interface CollectionSummary {
   id: number;
   name: string;
   description: string | null;
+  coverTmdbId: number | null;
+  coverMediaType: MediaType | null;
+  isPinned: boolean;
+  sortOrder: number;
   itemCount: number;
   coverUrls: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CollectionDetail extends CollectionSummary {
+  items: MediaCard[];
+  stats: {
+    totalCount: number;
+    movieCount: number;
+    tvCount: number;
+    avgRating: number | null;
+    watchedCount: number;
+  };
 }
 
 export interface MediaDetail extends MediaCard {
@@ -257,6 +380,7 @@ export interface ListsPayload {
   watched: MediaCard[];
   skipped: MediaCard[];
   collections: (CollectionSummary & { items: MediaCard[] })[];
+  collectionIdsByMediaId?: Record<number, number[]>;
   counts: {
     watching: number;
     watchlist: number;
@@ -384,16 +508,18 @@ export interface BackupUserStateEntry {
   mediaType: MediaType;
   titleOriginal: string;
   status: UserStatus;
-  progressText: string | null;
   personalRating: number | null;
   note: string | null;
+  watchedAt?: string | null;
   updatedAt: string;
+  progressText?: string | null;
 }
 
 export interface BackupCollectionEntry {
   name: string;
   description: string | null;
-  items: { tmdbId: number; mediaType: MediaType }[];
+  isPinned?: boolean;
+  items: { tmdbId: number; mediaType: MediaType; sortOrder?: number }[];
 }
 
 export interface BackupPayload {

@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { CORE_REGION_COUNTRIES, REGION_MAP, YEAR_STOP_MAP, type CatalogResponse, type MediaType } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, safeUserId, type RawMediaRow } from '../db/mapper.js';
 import { resolveCuratedDay } from '../services/tonight-picker.js';
 import { TOP_RATED_MAX_ITEMS, buildTopRatedSpec } from '../services/top-rated.js';
+import { getCurrentUserId } from './auth.js';
 
 function getTotalMediaCount(db: CineboxDb): number {
   const row = db.prepare(`SELECT COUNT(*) AS total FROM media_items`).get() as { total: number };
@@ -12,7 +13,7 @@ function getTotalMediaCount(db: CineboxDb): number {
 
 function buildCatalogWhere(
   query: Record<string, string | undefined>,
-  ctx: { totalItems: number; curatedDay: string }
+  ctx: { totalItems: number; curatedDay: string; userId: number | null }
 ): {
   whereSql: string;
   params: (string | number)[];
@@ -106,14 +107,17 @@ function buildCatalogWhere(
     params.push(minRating);
   }
 
-  const includeSkipped = query.includeSkipped === 'true';
-  if (!includeSkipped) {
-    clauses.push("(u.status IS NULL OR u.status != 'skipped')");
-  }
+  const uid = safeUserId(ctx.userId);
+  if (uid > 0) {
+    const includeSkipped = query.includeSkipped === 'true';
+    if (!includeSkipped) {
+      clauses.push("(u.status IS NULL OR u.status != 'skipped')");
+    }
 
-  const hideWatched = query.hideWatched === 'true';
-  if (hideWatched) {
-    clauses.push("(u.status IS NULL OR u.status != 'watched')");
+    const hideWatched = query.hideWatched === 'true';
+    if (hideWatched) {
+      clauses.push("(u.status IS NULL OR u.status != 'watched')");
+    }
   }
 
   return { whereSql: clauses.join(' AND '), params, topSpec };
@@ -124,14 +128,20 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
 
   app.get('/catalog/count', (c) => {
     const q = c.req.query();
+    const userId = getCurrentUserId(c);
+    const uid = safeUserId(userId);
     const totalItems = getTotalMediaCount(db);
     const curatedDay = resolveCuratedDay();
-    const { whereSql, params } = buildCatalogWhere(q, { totalItems, curatedDay });
+    const { whereSql, params } = buildCatalogWhere(q, { totalItems, curatedDay, userId });
+    const joinSql =
+      uid > 0
+        ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+        : '';
     const row = db
       .prepare(
         `SELECT COUNT(*) AS cnt
          FROM media_items m
-         LEFT JOIN user_states u ON u.media_id = m.id
+         ${joinSql}
          WHERE ${whereSql}`
       )
       .get(...params) as { cnt: number };
@@ -143,9 +153,15 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
 
   app.get('/catalog', (c) => {
     const q = c.req.query();
+    const userId = getCurrentUserId(c);
+    const uid = safeUserId(userId);
     const totalItems = getTotalMediaCount(db);
     const curatedDay = resolveCuratedDay();
-    const { whereSql, params, topSpec } = buildCatalogWhere(q, { totalItems, curatedDay });
+    const { whereSql, params, topSpec } = buildCatalogWhere(q, { totalItems, curatedDay, userId });
+    const joinSql =
+      uid > 0
+        ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+        : '';
 
     const isTopRated = q.section === 'top_rated';
     const page = Math.max(1, Number(q.page || 1) || 1);
@@ -171,7 +187,7 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
       .prepare(
         `SELECT COUNT(*) AS cnt
          FROM media_items m
-         LEFT JOIN user_states u ON u.media_id = m.id
+         ${joinSql}
          WHERE ${whereSql}`
       )
       .get(...params) as { cnt: number };
@@ -183,7 +199,7 @@ export function createCatalogRoutes(db: CineboxDb): Hono {
       effectiveLimit > 0
         ? (db
             .prepare(
-              `${MEDIA_SELECT_WITH_USER}
+              `${mediaSelectWithUser(userId)}
                WHERE ${whereSql}
                ORDER BY ${orderSql}
                LIMIT ? OFFSET ?`

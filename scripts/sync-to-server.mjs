@@ -300,6 +300,7 @@ tar -xzf /tmp/cinebox-sync/cinebox-app.tar.gz -C ${rd}`
     : '';
 
   const dbSwapCmd = hasData
+    // Safety invariant: cloud sync only swaps cinebox.db and config.json; NEVER touches userdata/user_data.db*
     ? `rm -f ${rd}/data/cinebox.db-wal ${rd}/data/cinebox.db-shm
 cp -f /tmp/cinebox-sync/data/cinebox.db ${rd}/data/cinebox.db
 cp -f /tmp/cinebox-sync/data/config.json ${rd}/data/config.json

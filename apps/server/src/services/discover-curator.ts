@@ -16,7 +16,7 @@ import type {
   MediaCard,
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, safeJsonArray, safeUserId, type RawMediaRow } from '../db/mapper.js';
 import { buildAwardsShowcase } from './awards-showcase.js';
 import { sanitizeSeed } from './home-curator.js';
 import { fnv1a01, resolveCuratedDay } from './tonight-picker.js';
@@ -181,10 +181,18 @@ export function loadAllLiteMedia(db: CineboxDb): {
   return { allItems, mediaById };
 }
 
-export function loadWatchedIdSet(db: CineboxDb): Set<number> {
+export function loadWatchedIdSet(db: CineboxDb, userId: number | null | undefined): Set<number> {
+  const uid = safeUserId(userId);
+  if (uid < 0) return new Set();
   const rows = db
-    .prepare(`SELECT media_id FROM user_states WHERE status = 'watched'`)
-    .all() as { media_id: number }[];
+    .prepare(
+      `SELECT m.id AS media_id
+       FROM media_items m
+       JOIN userdata.user_states u
+         ON u.user_id = ? AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type
+       WHERE u.status = 'watched'`
+    )
+    .all(uid) as { media_id: number }[];
   return new Set(rows.map((r) => Number(r.media_id)));
 }
 
@@ -519,7 +527,7 @@ function scoreSeeded<T>(items: T[], keyFn: (item: T) => string, day: string, see
  */
 export function curateDiscoverPayload(
   db: CineboxDb,
-  opts: { rawDay?: string; rawSeed?: string; exclude?: string[]; readOnly?: boolean } = {}
+  opts: { rawDay?: string; rawSeed?: string; exclude?: string[]; readOnly?: boolean; userId?: number | null } = {}
 ): DiscoverPayload {
   const curatedDay = resolveCuratedDay(opts.rawDay);
   const { seed, isCustomSeed } = sanitizeSeed(opts.rawSeed, curatedDay);
@@ -530,6 +538,7 @@ export function curateDiscoverPayload(
       .slice(0, 12)
   );
   const readOnly = Boolean(opts.readOnly);
+  const userId = safeUserId(opts.userId) > 0 ? opts.userId! : null;
   const currentYear = Number(curatedDay.slice(0, 4));
   const currentMonth = curatedDay.slice(5, 7);
   const currentMonthNum = Number(currentMonth);
@@ -537,7 +546,7 @@ export function curateDiscoverPayload(
   const { allItems, mediaById } = loadAllLiteMedia(db);
   const totalItems = allItems.length;
   const minItemsForShelf = totalItems < 60 ? 2 : 3;
-  const watchedIds = readOnly ? null : loadWatchedIdSet(db);
+  const watchedIds = userId ? loadWatchedIdSet(db, userId) : null;
 
   // Build candidate pools for Bento collections (same predicates reused by B1 collection detail)
   const evergreenPool: CollectionCandidate[] = [];
@@ -1323,7 +1332,7 @@ export function curateDiscoverPayload(
     .slice(0, 12)
     .map((x) => x.card);
 
-  const awardsShowcase = buildAwardsShowcase(db, { readOnly });
+  const awardsShowcase = buildAwardsShowcase(db, { readOnly, userId });
 
   return {
     curatedDay,
@@ -1496,12 +1505,12 @@ function loadAwardsSummaryForItems(
   return out;
 }
 
-function hydrateIdsInOrder(db: CineboxDb, orderedIds: number[], readOnly: boolean): MediaCard[] {
+function hydrateIdsInOrder(db: CineboxDb, orderedIds: number[], userId: number | null): MediaCard[] {
   const limited = orderedIds.slice(0, COLLECTION_ITEMS_CAP);
   if (limited.length === 0) return [];
   const ph = limited.map(() => '?').join(',');
   const rawRows = db
-    .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id IN (${ph})`)
+    .prepare(`${mediaSelectWithUser(userId)} WHERE m.id IN (${ph})`)
     .all(...limited) as unknown as RawMediaRow[];
   const hydrated = hydrateMediaCards(db, rawRows);
   const byId = new Map<number, MediaCard>(hydrated.map((card) => [card.id, card]));
@@ -1509,7 +1518,7 @@ function hydrateIdsInOrder(db: CineboxDb, orderedIds: number[], readOnly: boolea
   for (const id of limited) {
     const card = byId.get(id);
     if (!card) continue;
-    out.push(readOnly ? { ...card, userState: null } : card);
+    out.push(card);
   }
   return out;
 }
@@ -1529,7 +1538,7 @@ function computeYearRange(items: LiteDiscoverMedia[]): [number, number] | null {
 export function resolveDiscoverCollection(
   db: CineboxDb,
   rawSlug: string,
-  opts: { rawDay?: string; readOnly?: boolean } = {}
+  opts: { rawDay?: string; readOnly?: boolean; userId?: number | null } = {}
 ): DiscoverCollectionDetail | null {
   let slug: string;
   try {
@@ -1800,15 +1809,16 @@ export function resolveDiscoverCollection(
     avgRating: avgOf(matched),
     yearRange: computeYearRange(matched),
   };
-  if (!readOnly) {
-    const watchedIds = loadWatchedIdSet(db);
+  const resolvedUserId = safeUserId(opts.userId) > 0 ? opts.userId! : null;
+  if (resolvedUserId) {
+    const watchedIds = loadWatchedIdSet(db, resolvedUserId);
     stats.watchedCount = countWatched(matched, watchedIds) ?? 0;
   }
 
   const items = hydrateIdsInOrder(
     db,
     ordered.map((m) => m.id),
-    readOnly
+    resolvedUserId
   );
   const awardsByMediaId = loadAwardsSummaryForItems(db, items);
 

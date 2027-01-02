@@ -71,6 +71,13 @@
 - [x] 新增懒加载专刊详情页 `DiscoverCollectionPage` 与 `CollectionChronicleTimeline`，统一 `/media/:id`、`/discover/collection/:slug`、`/people/:id` 三类详情页移动端沉浸 Hero 尺度（`min-h-[calc(100dvh-116px)]`）
 - [x] 时间轴叙事深化与全站防闪烁收口（2027-01-02）：`CinemaImage` 常驻 GPU 过渡 + `keepPreviousImage`、三大奖 `displayedYear` / 历届速览 `AnimatePresence` / 全站 `keepPreviousData` 与 `<LayoutGroup>` 隔离；`GET /api/discover?exclude=...` 放宽抽样池实现 3 张轮播整组换期；新建独立复用右侧光学时间轴缩略器 `ChronicleScrubber`（密度刻度、磁吸波浪、H5 防遮挡浮标与淡隐、`rAF` 节流）；专刊页落地三版式自动路由（A 双人创作弧线画卷 / B 年度主角 1+N 胶片带 / C 长跨度十年分章与缩略器自动展开联动）、单行吸顶轻工具栏（过滤胶囊 / 正倒序 / 「本专刊今晚抽一部」 / 视图切换）与后端轻量批量 `awardsByMediaId`（严格 `(tmdb_id, media_type)` 匹配且向后兼容旧后端）；全量 `pnpm test`（44/44）、`pnpm typecheck`、`pnpm build` 与 PC/iPad/H5 多端 E2E 通过
 
+## Phase 5.12：片单升级与极简多端个人账号 / 影迷档案（已完成，2027-01-02）
+- [x] **物理分库与权限底座**：`data/cinebox.db` + `ATTACH DATABASE ... AS userdata`（`data/user_data.db`，7 张精简表，全量 `(tmdb_id, media_type)` 业务键防重建漂移，移除 `progress_text`，`sync-to-server.mjs` 隔离不碰 `user_data.db*`）；拆分 `catalogReadOnly` 与用户角色正交权限矩阵（`READ_ONLY_MODE=true` 下登录用户可写个人片单/档案、`admin` 可管 `/api/auth/admin/*`，公共库运维严格 `403` 且跳过 `snowball_recommend` 入队）；`scrypt` + 低频滑动续期会话 + 双维限流 + CORS/CSRF 收紧 + 首启 `admin`（`ADMIN_INIT_*` / `pnpm admin:init` / 受控 `/api/auth/setup`）与历史数据无损迁移
+- [x] **按需登录流与全站 `QuickListPopover`**：移除全局 `AuthGate`，升级 `AppContext`（`userScope` / `requireAuth` 自动续接 / 切号三层原子清缓存 + `clearPreloadedRoutes()`）；落地无框暗黑 `AuthModal`、PC Radix Popover Portal + H5 无 `border-t` `vaul` 抽屉的 `QuickListPopover`（修复 `<button>` 嵌套 `<Link>` 拦截 Radix Trigger 展开的问题并优化评分单条 Toast）
+- [x] **`/lists` 片单重塑与 `/lists/collections/:id` 合集详情**：未登录零 `/api/lists` 请求暗场空态、`Outfit` 统计（条件展示在追）、5 子标签 `layoutId` 滑块、统一无框筛选条、6/3 列 `2:3` 海报墙（悬停 3 动作无 `backdrop-blur`）、按 `YYYY · MM` 分组的观影日志、0–3+ 部 Folio 拼贴合集卡、合集详情与指定合集随机抽片
+- [x] **`/profile` 影迷档案与站长邀请码管理**：后端 `/api/profile/*`（统计、四部挚爱、品味光谱、常看导演、多端会话剔除、`<= 2MB` JSON 导出/导入）；前端全出血 `.cinema-scrim-mask` 头图、移动端 2×2 里程碑、编辑弹窗、`AdminInvitesCard`（公网只读态同样可用，仅读写态 `admin` 可开 `SettingsDrawer`）
+- [x] **验证**：全量 `pnpm typecheck`、`pnpm test`（51/51）与 `pnpm build` 通过，PC `1440×900` / iPad `1024×768` / H5 `390×844` 读写与 `READ_ONLY_MODE=true` 双模式浏览器 E2E 验收通过
+
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)
 - [ ] P0：收紧源站端口（`127.0.0.1:3456` + 防火墙关 `3456`）、开启 Caddy JSON 访问日志与轮转、轻量日志统计/告警脚本、同步前保留历史 DB 快照

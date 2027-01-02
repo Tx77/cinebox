@@ -41,10 +41,15 @@ export interface RawMediaRow {
   dominant_color: string | null;
   source_tag: string | null;
   user_status?: UserStatus | null;
-  user_progress_text?: string | null;
   user_personal_rating?: number | null;
   user_note?: string | null;
+  user_watched_at?: string | null;
   user_updated_at?: string | null;
+}
+
+export function safeUserId(userId: number | null | undefined): number {
+  if (typeof userId === 'number' && Number.isSafeInteger(userId) && userId > 0) return userId;
+  return -1;
 }
 
 export function mediaUrlFromPath(rel: string | null): string | null {
@@ -67,16 +72,31 @@ export function safeJsonArray(raw: string | null | undefined): string[] {
   }
 }
 
-export const MEDIA_SELECT_WITH_USER = `
+export function mediaSelectWithUser(userId?: number | null): string {
+  const uid = safeUserId(userId);
+  if (uid < 0) {
+    return `
+  SELECT m.*,
+         NULL AS user_status,
+         NULL AS user_personal_rating,
+         NULL AS user_note,
+         NULL AS user_watched_at,
+         NULL AS user_updated_at
+  FROM media_items m
+`;
+  }
+  return `
   SELECT m.*,
          u.status AS user_status,
-         u.progress_text AS user_progress_text,
          u.personal_rating AS user_personal_rating,
          u.note AS user_note,
+         u.watched_at AS user_watched_at,
          u.updated_at AS user_updated_at
   FROM media_items m
-  LEFT JOIN user_states u ON u.media_id = m.id
+  LEFT JOIN userdata.user_states u
+    ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type
 `;
+}
 
 export function hydrateMediaCards(db: CineboxDb, rows: RawMediaRow[]): MediaCard[] {
   if (rows.length === 0) return [];
@@ -120,9 +140,9 @@ export function hydrateMediaCards(db: CineboxDb, rows: RawMediaRow[]): MediaCard
     const userState: UserStateInfo | null = r.user_status
       ? {
           status: r.user_status,
-          progressText: r.user_progress_text ?? null,
           personalRating: r.user_personal_rating ?? null,
           note: r.user_note ?? null,
+          watchedAt: r.user_watched_at ?? null,
           updatedAt: r.user_updated_at ?? new Date().toISOString(),
         }
       : null;

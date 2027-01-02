@@ -8,7 +8,7 @@ import {
   type TonightPickResponse,
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, safeUserId, type RawMediaRow } from '../db/mapper.js';
 
 const COUNTRY_NAMES_ZH: Record<string, string> = {
   CN: '中国',
@@ -381,19 +381,26 @@ function moodThresholds(totalItems: number, currentYear: number) {
   };
 }
 
-const NOT_SKIPPED_SQL = `(u.status IS NULL OR u.status != 'skipped')`;
 const RELEASED_SQL = `(m.release_date IS NULL OR m.release_date = '' OR m.release_date <= ?)`;
 const QUICK_CONDITION_SQL = `((m.media_type = 'movie' AND m.runtime_minutes BETWEEN 60 AND 115) OR (m.media_type = 'tv' AND m.runtime_minutes BETWEEN 15 AND 45))`;
 
 export function getAvailableTonightMoods(
   db: CineboxDb,
-  opts: { curatedDay: string; readOnly?: boolean; totalItems?: number }
+  opts: { curatedDay: string; readOnly?: boolean; totalItems?: number; userId?: number | null }
 ): { availableMoods: TonightMoodKey[]; totalItems: number; watchlistCount: number } {
+  const uid = safeUserId(opts.userId);
   const totalItems =
     opts.totalItems ??
     Number((db.prepare(`SELECT COUNT(*) AS cnt FROM media_items`).get() as { cnt: number }).cnt || 0);
   const currentYear = Number(opts.curatedDay.slice(0, 4));
   const { masterpieceMinVotes, hiddenGemMinVotes, recentMinYear } = moodThresholds(totalItems, currentYear);
+
+  const joinSql =
+    uid > 0
+      ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+      : '';
+  const notSkipped = uid > 0 ? `(u.status IS NULL OR u.status != 'skipped')` : '1=1';
+  const wlSum = uid > 0 ? `SUM(CASE WHEN u.status = 'watchlist' THEN 1 ELSE 0 END)` : '0';
 
   const row = db
     .prepare(
@@ -403,10 +410,10 @@ export function getAvailableTonightMoods(
          SUM(CASE WHEN m.effective_rating >= 8.0 AND m.vote_count >= ? THEN 1 ELSE 0 END) AS masterpiece_cnt,
          SUM(CASE WHEN m.effective_rating >= 7.6 AND m.vote_count BETWEEN ? AND 2500 THEN 1 ELSE 0 END) AS hidden_gem_cnt,
          SUM(CASE WHEN m.release_year >= ? AND m.effective_rating >= 6.8 THEN 1 ELSE 0 END) AS recent_cnt,
-         SUM(CASE WHEN u.status = 'watchlist' THEN 1 ELSE 0 END) AS watchlist_cnt
+         ${wlSum} AS watchlist_cnt
        FROM media_items m
-       LEFT JOIN user_states u ON u.media_id = m.id
-       WHERE ${NOT_SKIPPED_SQL} AND ${RELEASED_SQL}`
+       ${joinSql}
+       WHERE ${notSkipped} AND ${RELEASED_SQL}`
     )
     .get(masterpieceMinVotes, hiddenGemMinVotes, recentMinYear, opts.curatedDay) as {
     active_cnt: number;
@@ -424,7 +431,7 @@ export function getAvailableTonightMoods(
   if (Number(row.masterpiece_cnt || 0) >= 1) moods.push('masterpiece');
   if (Number(row.hidden_gem_cnt || 0) >= 1) moods.push('hidden_gem');
   if (Number(row.recent_cnt || 0) >= 1) moods.push('recent');
-  if (!opts.readOnly && watchlistCount > 0) moods.push('watchlist');
+  if (uid > 0 && watchlistCount > 0) moods.push('watchlist');
 
   return { availableMoods: moods, totalItems, watchlistCount };
 }
@@ -434,10 +441,17 @@ function queryMoodCandidates(
   mood: TonightMoodKey,
   totalItems: number,
   curatedDay: string,
-  limit = 120
+  limit = 120,
+  userId?: number | null
 ): LiteTonightRow[] {
+  const uid = safeUserId(userId);
   const currentYear = Number(curatedDay.slice(0, 4));
   const { masterpieceMinVotes, hiddenGemMinVotes, recentMinYear } = moodThresholds(totalItems, currentYear);
+  const joinSql =
+    uid > 0
+      ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+      : '';
+  const notSkipped = uid > 0 ? `(u.status IS NULL OR u.status != 'skipped')` : '1=1';
 
   const selectCols = `
     SELECT
@@ -465,14 +479,14 @@ function queryMoodCandidates(
       CASE WHEN m.created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END AS is_fresh_7d,
       (SELECT mg.genre_key FROM media_genres mg WHERE mg.media_id = m.id LIMIT 1) AS primary_genre
     FROM media_items m
-    LEFT JOIN user_states u ON u.media_id = m.id
+    ${joinSql}
   `;
 
   if (mood === 'all') {
     const strict = db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.backdrop_path IS NOT NULL
            AND m.effective_rating >= 7.6
@@ -485,7 +499,7 @@ function queryMoodCandidates(
     const withBackdrop = db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.backdrop_path IS NOT NULL
          ORDER BY m.effective_rating DESC, m.popularity DESC
@@ -497,7 +511,7 @@ function queryMoodCandidates(
     return db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
          ORDER BY m.effective_rating DESC, m.popularity DESC
          LIMIT ?`
@@ -509,7 +523,7 @@ function queryMoodCandidates(
     const strict = db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND ${QUICK_CONDITION_SQL}
          ORDER BY m.effective_rating DESC, m.popularity DESC
@@ -521,7 +535,7 @@ function queryMoodCandidates(
     return db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.runtime_minutes IS NOT NULL
          ORDER BY m.runtime_minutes ASC, m.effective_rating DESC
@@ -534,7 +548,7 @@ function queryMoodCandidates(
     return db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.effective_rating >= 8.0
            AND m.vote_count >= ?
@@ -548,7 +562,7 @@ function queryMoodCandidates(
     return db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.effective_rating >= 7.6
            AND m.vote_count BETWEEN ? AND 2500
@@ -562,7 +576,7 @@ function queryMoodCandidates(
     return db
       .prepare(
         `${selectCols}
-         WHERE ${NOT_SKIPPED_SQL}
+         WHERE ${notSkipped}
            AND ${RELEASED_SQL}
            AND m.release_year >= ?
            AND m.effective_rating >= 6.8
@@ -573,6 +587,7 @@ function queryMoodCandidates(
   }
 
   // watchlist (strict: never fall back to non-watchlist)
+  if (uid < 0) return [];
   return db
     .prepare(
       `${selectCols}
@@ -606,11 +621,12 @@ export function pickTonightInitialCandidate(
     usedIds: Set<number>;
     totalItems: number;
     allowFreshTag?: boolean;
+    userId?: number | null;
   }
 ): TonightInitialCandidate | null {
   if (opts.totalItems === 0) return null;
   const currentMonth = opts.curatedDay.slice(5, 7);
-  const candidates = queryMoodCandidates(db, 'all', opts.totalItems, opts.curatedDay, 80);
+  const candidates = queryMoodCandidates(db, 'all', opts.totalItems, opts.curatedDay, 80, opts.userId);
   if (candidates.length === 0) return null;
 
   const scored = candidates.map((row) => {
@@ -658,11 +674,14 @@ export function pickTonightInteractive(
     excludeIds: number[];
     curatedDay: string;
     readOnly?: boolean;
+    userId?: number | null;
   }
 ): TonightPickResponse {
+  const uid = safeUserId(opts.userId);
   const { availableMoods, totalItems } = getAvailableTonightMoods(db, {
     curatedDay: opts.curatedDay,
     readOnly: opts.readOnly,
+    userId: opts.userId,
   });
 
   const normalizedMood: TonightMoodKey =
@@ -670,12 +689,12 @@ export function pickTonightInteractive(
       ? (opts.mood as TonightMoodKey)
       : 'all';
 
-  if (opts.readOnly && normalizedMood === 'watchlist') {
+  if (uid < 0 && normalizedMood === 'watchlist') {
     return { item: null, availableMoods };
   }
 
   const currentMonth = opts.curatedDay.slice(5, 7);
-  const candidates = queryMoodCandidates(db, normalizedMood, totalItems, opts.curatedDay, 120);
+  const candidates = queryMoodCandidates(db, normalizedMood, totalItems, opts.curatedDay, 120, opts.userId);
   if (candidates.length === 0) {
     return { item: null, availableMoods };
   }
@@ -686,7 +705,7 @@ export function pickTonightInteractive(
   }
 
   const rawRow = db
-    .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id = ?`)
+    .prepare(`${mediaSelectWithUser(opts.userId)} WHERE m.id = ?`)
     .get(winner.id) as unknown as RawMediaRow | undefined;
   if (!rawRow) {
     return { item: null, availableMoods };
@@ -726,15 +745,32 @@ export function pickTonightInteractive(
 export function pickRandomFromList(
   db: CineboxDb,
   opts: {
-    status: string;
+    userId: number;
+    status?: string;
+    collectionId?: number;
     genre?: string;
     maxRuntime?: number;
     excludeIds?: number[];
   }
 ): MediaCard | null {
+  const uid = safeUserId(opts.userId);
+  if (uid < 0) return null;
   const today = resolveCuratedDay();
-  const clauses: string[] = ['u.status = ?', RELEASED_SQL];
-  const params: (string | number)[] = [opts.status, today];
+  const params: (string | number)[] = [];
+  let joinSql = '';
+  const clauses: string[] = [RELEASED_SQL];
+  params.push(today);
+
+  if (opts.collectionId && Number.isFinite(opts.collectionId)) {
+    joinSql = `JOIN userdata.collection_items ci ON ci.tmdb_id = m.tmdb_id AND ci.media_type = m.media_type
+               JOIN userdata.collections col ON col.id = ci.collection_id`;
+    clauses.push('ci.collection_id = ?', 'col.user_id = ?');
+    params.push(opts.collectionId, uid);
+  } else {
+    joinSql = `JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`;
+    clauses.push('u.status = ?');
+    params.push(opts.status || 'watchlist');
+  }
 
   if (opts.genre && opts.genre !== 'all') {
     clauses.push('EXISTS (SELECT 1 FROM media_genres mg WHERE mg.media_id = m.id AND mg.genre_key = ?)');
@@ -749,7 +785,7 @@ export function pickRandomFromList(
     .prepare(
       `SELECT m.id
        FROM media_items m
-       JOIN user_states u ON u.media_id = m.id
+       ${joinSql}
        WHERE ${clauses.join(' AND ')}
        ORDER BY m.effective_rating DESC, m.id ASC
        LIMIT 300`
@@ -760,7 +796,7 @@ export function pickRandomFromList(
   if (!winner) return null;
 
   const row = db
-    .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id = ?`)
+    .prepare(`${mediaSelectWithUser(uid)} WHERE m.id = ?`)
     .get(winner.id) as unknown as RawMediaRow | undefined;
   if (!row) return null;
   return hydrateMediaCards(db, [row])[0];

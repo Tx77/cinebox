@@ -1,9 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import type { MediaCard } from '@cinebox/shared';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AuthMeResponse, AuthUser, MediaCard, RegistrationMode } from '@cinebox/shared';
 import { api } from '../lib/api';
+import { clearPreloadedRoutes } from '../lib/routePreload';
 
 export type AppLang = 'zh' | 'en';
+export type AuthModalMode = 'login' | 'register' | 'setup';
 
 interface ToastMessage {
   id: number;
@@ -18,7 +20,23 @@ interface AppContextValue {
   setSearchOpen: (open: boolean) => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  user: AuthUser | null;
+  userScope: string;
+  authLoading: boolean;
+  catalogReadOnly: boolean;
+  canManageCatalog: boolean;
+  /** @deprecated Prefer catalogReadOnly or canManageCatalog */
   readOnly: boolean;
+  registrationMode: RegistrationMode;
+  needsSetup: boolean;
+  canSetup: boolean;
+  authModalOpen: boolean;
+  authModalMode: AuthModalMode;
+  setAuthModalMode: (mode: AuthModalMode) => void;
+  openAuthModal: (mode?: AuthModalMode) => void;
+  closeAuthModal: () => void;
+  requireAuth: (action: () => void) => void;
+  applyAuthUser: (nextUser: AuthUser | null, opts?: { runPending?: boolean; needsSetup?: boolean }) => Promise<void>;
   trailerItem: {
     item: MediaCard;
     videoKey?: string;
@@ -33,38 +51,50 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const [lang, setLangState] = useState<AppLang>(() => {
     const saved = window.localStorage.getItem('cinebox_lang');
     return saved === 'en' ? 'en' : 'zh';
   });
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpenState] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [trailerItem, setTrailerItem] = useState<AppContextValue['trailerItem']>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const pendingActionRef = useRef<(() => void) | null>(null);
 
   const authQuery = useQuery({
     queryKey: ['auth-me'],
     queryFn: api.authMe,
+    staleTime: 60_000,
     retry: false,
   });
-  const readOnly = Boolean(authQuery.data?.readOnly);
+
+  const user = authQuery.data?.user ?? null;
+  const userScope = user ? String(user.id) : 'guest';
+  const catalogReadOnly = Boolean(authQuery.data?.catalogReadOnly ?? authQuery.data?.readOnly);
+  const canManageCatalog = !catalogReadOnly && user?.role === 'admin';
+  const registrationMode: RegistrationMode = authQuery.data?.registrationMode ?? 'invite_only';
+  const needsSetup = Boolean(authQuery.data?.needsSetup);
+  const canSetup = Boolean(authQuery.data?.canSetup);
 
   const setSettingsOpen = useCallback(
     (open: boolean) => {
-      if (readOnly && open) {
+      if (!canManageCatalog && open) {
         setSettingsOpenState(false);
         return;
       }
       setSettingsOpenState(open);
     },
-    [readOnly]
+    [canManageCatalog]
   );
 
   useEffect(() => {
-    if (readOnly && settingsOpen) {
+    if (!canManageCatalog && settingsOpen) {
       setSettingsOpenState(false);
     }
-  }, [readOnly, settingsOpen]);
+  }, [canManageCatalog, settingsOpen]);
 
   const setLang = (next: AppLang) => {
     setLangState(next);
@@ -73,13 +103,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleLang = () => setLang(lang === 'zh' ? 'en' : 'zh');
 
-  const toast = (text: string) => {
+  const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev.slice(-2), { id, text }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2400);
-  };
+  }, []);
+
+  const openAuthModal = useCallback(
+    (mode?: AuthModalMode) => {
+      if (mode) {
+        setAuthModalMode(mode);
+      } else if (canSetup) {
+        setAuthModalMode('setup');
+      } else {
+        setAuthModalMode('login');
+      }
+      setAuthModalOpen(true);
+    },
+    [canSetup]
+  );
+
+  const closeAuthModal = useCallback(() => {
+    pendingActionRef.current = null;
+    setAuthModalOpen(false);
+  }, []);
+
+  const requireAuth = useCallback(
+    (action: () => void) => {
+      if (user) {
+        action();
+        return;
+      }
+      pendingActionRef.current = action;
+      openAuthModal(canSetup ? 'setup' : 'login');
+    },
+    [user, openAuthModal, canSetup]
+  );
+
+  const applyAuthUser = useCallback(
+    async (nextUser: AuthUser | null, opts?: { runPending?: boolean; needsSetup?: boolean }) => {
+      // Three-layer cache isolation: cancel in-flight -> purge non-auth queries -> update auth-me -> clear preload set
+      await qc.cancelQueries();
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth-me' });
+      qc.setQueryData<AuthMeResponse>(['auth-me'], (prev) => ({
+        user: nextUser,
+        authenticated: Boolean(nextUser),
+        catalogReadOnly: prev?.catalogReadOnly ?? false,
+        readOnly: prev?.readOnly ?? false,
+        registrationMode: prev?.registrationMode ?? 'invite_only',
+        needsSetup: opts?.needsSetup ?? false,
+        canSetup: opts?.needsSetup ? !(prev?.catalogReadOnly ?? false) : false,
+      }));
+      clearPreloadedRoutes();
+      setAuthModalOpen(false);
+
+      if (!nextUser) {
+        setSettingsOpenState(false);
+        pendingActionRef.current = null;
+        return;
+      }
+
+      if (opts?.runPending !== false && pendingActionRef.current) {
+        const fn = pendingActionRef.current;
+        pendingActionRef.current = null;
+        window.setTimeout(fn, 0);
+      } else {
+        pendingActionRef.current = null;
+      }
+    },
+    [qc]
+  );
 
   // Global keyboard shortcuts: Cmd/Ctrl+K search, Esc close overlays
   useEffect(() => {
@@ -88,14 +183,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
-        if (trailerItem) setTrailerItem(null);
+        if (authModalOpen) closeAuthModal();
+        else if (trailerItem) setTrailerItem(null);
         else if (searchOpen) setSearchOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [trailerItem, searchOpen, settingsOpen]);
+  }, [authModalOpen, closeAuthModal, trailerItem, searchOpen, settingsOpen]);
 
   return (
     <AppContext.Provider
@@ -107,7 +203,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSearchOpen,
         settingsOpen,
         setSettingsOpen,
-        readOnly,
+        user,
+        userScope,
+        authLoading: authQuery.isLoading,
+        catalogReadOnly,
+        canManageCatalog,
+        readOnly: !canManageCatalog,
+        registrationMode,
+        needsSetup,
+        canSetup,
+        authModalOpen,
+        authModalMode,
+        setAuthModalMode,
+        openAuthModal,
+        closeAuthModal,
+        requireAuth,
+        applyAuthUser,
         trailerItem,
         openTrailer: (item, videoKey, videoTitle, videoType) =>
           setTrailerItem({
@@ -126,7 +237,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="glass-panel rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white shadow-2xl"
+            className="rounded-full bg-[#181B24]/95 px-4 py-2 text-[13px] font-medium text-white shadow-[0_14px_38px_rgba(0,0,0,0.75)]"
           >
             {t.text}
           </div>

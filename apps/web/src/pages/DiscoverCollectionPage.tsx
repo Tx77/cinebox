@@ -47,11 +47,12 @@ function defaultOrderForSlug(slug: string): ChronicleSortOrder {
 
 export function DiscoverCollectionPage() {
   const { slug = '' } = useParams<{ slug: string }>();
-  const { lang, readOnly, openTrailer } = useApp();
+  const { lang, user, userScope, openTrailer } = useApp();
+  const hasUser = Boolean(user);
   const localDay = useMemo(() => getLocalDayString(), []);
 
   const query = useQuery({
-    queryKey: ['discover-collection', slug, localDay],
+    queryKey: ['discover-collection', userScope, slug, localDay],
     queryFn: () => api.getDiscoverCollection(slug, { day: localDay }),
     enabled: Boolean(slug),
     placeholderData: keepPreviousData,
@@ -115,16 +116,16 @@ export function DiscoverCollectionPage() {
         const list = awardsMap?.[item.id];
         if (!list || list.length === 0) return false;
       }
-      if (!readOnly && onlyUnwatched && item.userState?.status === 'watched') {
+      if (hasUser && onlyUnwatched && item.userState?.status === 'watched') {
         return false;
       }
       return true;
     });
-  }, [detail, hasBothMediaTypes, mediumFilter, onlyAwarded, hasAwardsData, awardsMap, readOnly, onlyUnwatched]);
+  }, [detail, hasBothMediaTypes, mediumFilter, onlyAwarded, hasAwardsData, awardsMap, hasUser, onlyUnwatched]);
 
   const drawRandomPick = useCallback(() => {
     if (filteredItems.length === 0) return;
-    const unwatchedPool = readOnly
+    const unwatchedPool = !hasUser
       ? filteredItems
       : filteredItems.filter((m) => m.userState?.status !== 'watched');
     const basePool = unwatchedPool.length > 0 ? unwatchedPool : filteredItems;
@@ -139,7 +140,7 @@ export function DiscoverCollectionPage() {
       seenPickedIdsRef.current.add(chosen.id);
       setPickedItem(chosen);
     }
-  }, [filteredItems, readOnly]);
+  }, [filteredItems, hasUser]);
 
   if (query.isLoading && !detail) {
     return <CinemaLoader fullPage />;
@@ -480,7 +481,7 @@ export function DiscoverCollectionPage() {
                   </span>
                 </>
               )}
-              {!readOnly && typeof detail.stats.watchedCount === 'number' && (
+              {hasUser && typeof detail.stats.watchedCount === 'number' && (
                 <>
                   <span className="text-zinc-500">·</span>
                   <span className="text-zinc-200">
@@ -581,7 +582,7 @@ export function DiscoverCollectionPage() {
               </button>
             )}
 
-            {!readOnly && (
+            {hasUser && (
               <button
                 type="button"
                 onClick={() => setOnlyUnwatched((v) => !v)}
@@ -598,7 +599,7 @@ export function DiscoverCollectionPage() {
               </button>
             )}
 
-            {(hasBothMediaTypes || hasAwardsData || !readOnly) && (
+            {(hasBothMediaTypes || hasAwardsData || hasUser) && (
               <span className="hidden text-[12px] text-zinc-500 tabular-nums lg:inline">
                 {filteredItems.length} {lang === 'zh' ? '部' : ''}
               </span>
@@ -712,7 +713,7 @@ export function DiscoverCollectionPage() {
                 items={filteredItems}
                 sortOrder={sortOrder}
                 awardsByMediaId={awardsMap}
-                readOnly={readOnly}
+                readOnly={!hasUser}
                 lang={lang}
               />
             </motion.div>

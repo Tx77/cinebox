@@ -31,12 +31,13 @@ const MOOD_META: Record<TonightMoodKey, { zh: string; en: string }> = {
 const BASE_MOODS: TonightMoodKey[] = ['all', 'quick', 'masterpiece', 'hidden_gem', 'recent'];
 
 export function TonightStage({ initial, curatedDay, watchlistCount }: TonightStageProps) {
-  const { lang, openTrailer, readOnly, toast } = useApp();
+  const { lang, openTrailer, user, requireAuth, toast } = useApp();
   const updateState = useUpdateMediaState();
+  const hasUser = Boolean(user);
 
   const defaultMoods = useMemo<TonightMoodKey[]>(
-    () => (!readOnly && watchlistCount > 0 ? [...BASE_MOODS, 'watchlist'] : [...BASE_MOODS]),
-    [readOnly, watchlistCount]
+    () => (hasUser && watchlistCount > 0 ? [...BASE_MOODS, 'watchlist'] : [...BASE_MOODS]),
+    [hasUser, watchlistCount]
   );
 
   const [activeMood, setActiveMood] = useState<TonightMoodKey>('all');
@@ -56,10 +57,11 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
 
   useEffect(() => {
     setAvailableMoods((prev) => {
-      if (readOnly) return prev.filter((m) => m !== 'watchlist');
+      if (!hasUser) return prev.filter((m) => m !== 'watchlist');
+      if (watchlistCount > 0 && !prev.includes('watchlist')) return [...prev, 'watchlist'];
       return prev;
     });
-  }, [readOnly]);
+  }, [hasUser, watchlistCount]);
 
   const drawNext = useCallback(
     async (mood: TonightMoodKey, isMoodSwitch = false) => {
@@ -76,7 +78,7 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
 
         if (res.availableMoods.length > 0) {
           setAvailableMoods(
-            readOnly ? res.availableMoods.filter((m) => m !== 'watchlist') : res.availableMoods
+            !hasUser ? res.availableMoods.filter((m) => m !== 'watchlist') : res.availableMoods
           );
         }
 
@@ -104,12 +106,12 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
         if (seq === reqSeqRef.current) setLoading(false);
       }
     },
-    [curatedDay, lang, readOnly, toast]
+    [curatedDay, lang, hasUser, toast]
   );
 
   const visibleMoods = useMemo(
-    () => (readOnly ? availableMoods.filter((m) => m !== 'watchlist') : availableMoods),
-    [availableMoods, readOnly]
+    () => (!hasUser ? availableMoods.filter((m) => m !== 'watchlist') : availableMoods),
+    [availableMoods, hasUser]
   );
 
   if (!initial || !currentPick) return null;
@@ -131,30 +133,32 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
       : media.taglineZh || media.overviewZhRefined || media.overviewZh || media.overviewOriginal;
 
   const handleToggleWatchlist = () => {
-    const nextStatus = inList ? null : 'watchlist';
-    // Optimistically reflect state inside TonightStage so the button flips immediately
-    setCurrentPick((prev) =>
-      prev && prev.media.id === media.id
-        ? {
-            ...prev,
-            media: {
-              ...prev.media,
-              userState: nextStatus
-                ? {
-                    status: nextStatus,
-                    progressText: null,
-                    personalRating: prev.media.userState?.personalRating ?? null,
-                    note: prev.media.userState?.note ?? null,
-                    updatedAt: new Date().toISOString(),
-                  }
-                : null,
-            },
-          }
-        : prev
-    );
-    updateState.mutate({
-      mediaId: media.id,
-      status: nextStatus,
+    requireAuth(() => {
+      const nextStatus = inList ? null : 'watchlist';
+      // Optimistically reflect state inside TonightStage so the button flips immediately
+      setCurrentPick((prev) =>
+        prev && prev.media.id === media.id
+          ? {
+              ...prev,
+              media: {
+                ...prev.media,
+                userState: nextStatus
+                  ? {
+                      status: nextStatus,
+                      personalRating: prev.media.userState?.personalRating ?? null,
+                      note: prev.media.userState?.note ?? null,
+                      watchedAt: null,
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : null,
+              },
+            }
+          : prev
+      );
+      updateState.mutate({
+        mediaId: media.id,
+        status: nextStatus,
+      });
     });
   };
 
@@ -368,20 +372,18 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
                   {lang === 'zh' ? '详情' : 'Details'}
                 </Link>
 
-                {!readOnly && (
-                  <button
-                    type="button"
-                    aria-label={inList ? '移出片单' : '加入想看'}
-                    onClick={handleToggleWatchlist}
-                    className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
-                      inList
-                        ? 'border-white/45 bg-white/20 text-white'
-                        : 'border-white/18 bg-white/[0.06] text-white hover:bg-white/[0.14]'
-                    }`}
-                  >
-                    {inList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-label={inList ? '移出片单' : '加入想看'}
+                  onClick={handleToggleWatchlist}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                    inList
+                      ? 'border-white/45 bg-white/20 text-white'
+                      : 'border-white/18 bg-white/[0.06] text-white hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {inList ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                </button>
               </div>
             </div>
           </motion.div>

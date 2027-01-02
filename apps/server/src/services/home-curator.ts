@@ -8,7 +8,7 @@ import type {
   TonightPickItem,
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, safeUserId, type RawMediaRow } from '../db/mapper.js';
 import {
   fetchTonightCredits,
   fnv1a01,
@@ -69,9 +69,36 @@ interface ArchaeologyThemeDef {
   catalogUrl: string | null;
 }
 
-const NOT_SKIPPED_SQL = `(u.status IS NULL OR u.status != 'skipped')`;
-
-const LITE_SELECT = `
+function liteSelect(userId: number | null | undefined): { sql: string; notSkipped: string } {
+  const uid = safeUserId(userId);
+  if (uid < 0) {
+    return {
+      sql: `
+  SELECT
+    m.id,
+    m.media_type,
+    m.release_year,
+    m.release_date,
+    m.original_language,
+    m.origin_country,
+    m.effective_rating,
+    m.vote_count,
+    m.popularity,
+    m.backdrop_path,
+    m.created_at,
+    m.source_tag,
+    m.is_hero_candidate,
+    NULL AS user_status,
+    CASE WHEN m.created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END AS is_fresh_7d,
+    CASE WHEN m.created_at >= datetime('now', '-3 days') THEN 1 ELSE 0 END AS is_fresh_3d,
+    (SELECT mg.genre_key FROM media_genres mg WHERE mg.media_id = m.id LIMIT 1) AS primary_genre
+  FROM media_items m
+`,
+      notSkipped: '1=1',
+    };
+  }
+  return {
+    sql: `
   SELECT
     m.id,
     m.media_type,
@@ -91,8 +118,12 @@ const LITE_SELECT = `
     CASE WHEN m.created_at >= datetime('now', '-3 days') THEN 1 ELSE 0 END AS is_fresh_3d,
     (SELECT mg.genre_key FROM media_genres mg WHERE mg.media_id = m.id LIMIT 1) AS primary_genre
   FROM media_items m
-  LEFT JOIN user_states u ON u.media_id = m.id
-`;
+  LEFT JOIN userdata.user_states u
+    ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type
+`,
+    notSkipped: `(u.status IS NULL OR u.status != 'skipped')`,
+  };
+}
 
 export function sanitizeSeed(rawSeed: string | undefined, fallbackDay: string): { seed: string; isCustomSeed: boolean } {
   if (!rawSeed) return { seed: fallbackDay, isCustomSeed: false };
@@ -161,13 +192,15 @@ function queryHeroSeatCandidates(
   whereSql: string,
   params: (string | number)[],
   excludeIds: Set<number>,
-  limit = 60
+  limit = 60,
+  userId?: number | null
 ): LiteCuratorRow[] {
+  const ls = liteSelect(userId);
   const rows = db
     .prepare(
-      `${LITE_SELECT}
+      `${ls.sql}
        WHERE m.backdrop_path IS NOT NULL
-         AND ${NOT_SKIPPED_SQL}
+         AND ${ls.notSkipped}
          AND (${whereSql})
        ORDER BY m.is_hero_candidate DESC, m.effective_rating DESC, m.popularity DESC
        LIMIT ?`
@@ -331,11 +364,17 @@ function buildArchaeologySubtitle(
  */
 export function curateHomePayload(
   db: CineboxDb,
-  opts: { rawDay?: string; rawSeed?: string; readOnly?: boolean } = {}
+  opts: { rawDay?: string; rawSeed?: string; readOnly?: boolean; userId?: number | null } = {}
 ): HomePayload {
   const curatedDay = resolveCuratedDay(opts.rawDay);
   const { seed, isCustomSeed } = sanitizeSeed(opts.rawSeed, curatedDay);
-  const readOnly = Boolean(opts.readOnly);
+  const uid = safeUserId(opts.userId);
+  const userId = uid > 0 ? uid : null;
+  const ls = liteSelect(userId);
+  const userJoinSql =
+    uid > 0
+      ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+      : '';
   const currentYear = Number(curatedDay.slice(0, 4));
   const currentMonth = curatedDay.slice(5, 7);
 
@@ -350,9 +389,11 @@ export function curateHomePayload(
     )
     .get() as { total: number; demo_cnt: number | null; recent_7d: number | null };
 
-  const watchlistRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM user_states WHERE status = 'watchlist'`)
-    .get() as { cnt: number };
+  const watchlistRow = userId
+    ? (db
+        .prepare(`SELECT COUNT(*) AS cnt FROM userdata.user_states WHERE user_id = ? AND status = 'watchlist'`)
+        .get(userId) as { cnt: number })
+    : { cnt: 0 };
 
   const totalItems = Number(statRow.total || 0);
   const demoItems = Number(statRow.demo_cnt || 0);
@@ -509,8 +550,8 @@ export function curateHomePayload(
       }
     }
 
-    if (!seat5Done && !readOnly) {
-      const wlPool = queryHeroSeatCandidates(db, "u.status = 'watchlist'", [], heroIds, 60);
+    if (!seat5Done && userId) {
+      const wlPool = queryHeroSeatCandidates(db, "u.status = 'watchlist'", [], heroIds, 60, userId);
       if (wlPool.length > 0) {
         const seat5 = pickBestHeroRow([() => wlPool], {
           curatedDay,
@@ -549,24 +590,27 @@ export function curateHomePayload(
   }
 
   // --- Watching (authoritative, does NOT filter by usedIds) ---
-  const watchingIds = (
-    db
-      .prepare(
-        `SELECT m.id
-         FROM media_items m
-         JOIN user_states u ON u.media_id = m.id
-         WHERE u.status = 'watching'
-         ORDER BY u.updated_at DESC
-         LIMIT 12`
-      )
-      .all() as { id: number }[]
-  ).map((r) => r.id);
+  const watchingIds = userId
+    ? (
+        db
+          .prepare(
+            `SELECT m.id
+             FROM media_items m
+             JOIN userdata.user_states u
+               ON u.user_id = ? AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type
+             WHERE u.status = 'watching'
+             ORDER BY u.updated_at DESC
+             LIMIT 12`
+          )
+          .all(userId) as { id: number }[]
+      ).map((r) => r.id)
+    : [];
 
   // --- Trending (16:9, soft dedup against usedIds) ---
   const trendingPool = db
     .prepare(
-      `${LITE_SELECT}
-       WHERE ${NOT_SKIPPED_SQL}
+      `${ls.sql}
+       WHERE ${ls.notSkipped}
        ORDER BY
          CASE WHEN m.release_year >= ? OR m.source_tag = 'trending' THEN 0 ELSE 1 END,
          CASE WHEN m.source_tag = 'trending' THEN 0 ELSE 1 END,
@@ -596,57 +640,65 @@ export function curateHomePayload(
     usedIds,
     totalItems,
     allowFreshTag: allowFreshArrival,
+    userId,
   });
   if (tonightCandidate) {
     usedIds.add(tonightCandidate.id);
   }
 
   // --- Top 10 Boards (anti-bias Bayesian ranking across recent / movie / tv / all_time) ---
-  const top10BoardIds = queryTop10Boards(db, { totalItems, curatedDay });
+  const top10BoardIds = queryTop10Boards(db, { totalItems, curatedDay, userId });
   const top10Ids = top10BoardIds.all_time;
 
-  // --- Recommended ("因为你喜欢《X》", rotating anchor across recent 5 watched/watching) ---
+  // --- Recommended ("因为你喜欢...", rotating anchor across recent 5 watched/watching) ---
   let recAnchor: { id: number; title_zh: string | null; title_original: string } | null = null;
   let recIds: number[] = [];
 
-  const primaryAnchors = db
-    .prepare(
-      `SELECT m.id, m.title_zh, m.title_original
-       FROM user_states u
-       JOIN media_items m ON m.id = u.media_id
-       WHERE u.status IN ('watched', 'watching')
-         AND EXISTS (
-           SELECT 1 FROM media_relations r
-           JOIN media_items tm ON tm.id = r.target_media_id
-           LEFT JOIN user_states tu ON tu.media_id = tm.id
-           WHERE r.source_media_id = m.id
-             AND (tu.status IS NULL OR tu.status != 'skipped')
-         )
-       ORDER BY u.updated_at DESC
-       LIMIT 5`
-    )
-    .all() as { id: number; title_zh: string | null; title_original: string }[];
+  const primaryAnchors = userId
+    ? (db
+        .prepare(
+          `SELECT m.id, m.title_zh, m.title_original
+           FROM userdata.user_states u
+           JOIN media_items m ON m.tmdb_id = u.tmdb_id AND m.media_type = u.media_type
+           WHERE u.user_id = ?
+             AND u.status IN ('watched', 'watching')
+             AND EXISTS (
+               SELECT 1 FROM media_relations r
+               JOIN media_items tm ON tm.id = r.target_media_id
+               LEFT JOIN userdata.user_states tu
+                 ON tu.user_id = ? AND tu.tmdb_id = tm.tmdb_id AND tu.media_type = tm.media_type
+               WHERE r.source_media_id = m.id
+                 AND (tu.status IS NULL OR tu.status != 'skipped')
+             )
+           ORDER BY u.updated_at DESC
+           LIMIT 5`
+        )
+        .all(userId, userId) as { id: number; title_zh: string | null; title_original: string }[])
+    : [];
 
-  const anchorCandidates =
-    primaryAnchors.length > 0
+  const anchorCandidates = !userId
+    ? []
+    : primaryAnchors.length > 0
       ? primaryAnchors
       : (db
           .prepare(
             `SELECT m.id, m.title_zh, m.title_original
-             FROM user_states u
-             JOIN media_items m ON m.id = u.media_id
-             WHERE u.status = 'watchlist'
+             FROM userdata.user_states u
+             JOIN media_items m ON m.tmdb_id = u.tmdb_id AND m.media_type = u.media_type
+             WHERE u.user_id = ?
+               AND u.status = 'watchlist'
                AND EXISTS (
                  SELECT 1 FROM media_relations r
                  JOIN media_items tm ON tm.id = r.target_media_id
-                 LEFT JOIN user_states tu ON tu.media_id = tm.id
+                 LEFT JOIN userdata.user_states tu
+                   ON tu.user_id = ? AND tu.tmdb_id = tm.tmdb_id AND tu.media_type = tm.media_type
                  WHERE r.source_media_id = m.id
                    AND (tu.status IS NULL OR tu.status != 'skipped')
                )
              ORDER BY u.updated_at DESC
              LIMIT 5`
           )
-          .all() as { id: number; title_zh: string | null; title_original: string }[]);
+          .all(userId, userId) as { id: number; title_zh: string | null; title_original: string }[]);
 
   if (anchorCandidates.length > 0) {
     anchorCandidates.sort(
@@ -661,9 +713,9 @@ export function curateHomePayload(
           `SELECT m.id
            FROM media_relations r
            JOIN media_items m ON m.id = r.target_media_id
-           LEFT JOIN user_states u ON u.media_id = m.id
+           ${userJoinSql}
            WHERE r.source_media_id = ?
-             AND ${NOT_SKIPPED_SQL}
+             AND ${ls.notSkipped}
            ORDER BY r.rank ASC
            LIMIT 10`
         )
@@ -687,9 +739,9 @@ export function curateHomePayload(
        FROM (
          SELECT m2.id
          FROM media_items m2
-         LEFT JOIN user_states u2 ON u2.media_id = m2.id
+         ${uid > 0 ? `LEFT JOIN userdata.user_states u2 ON u2.user_id = ${uid} AND u2.tmdb_id = m2.tmdb_id AND u2.media_type = m2.media_type` : ''}
          WHERE m2.backdrop_path IS NOT NULL
-           AND (u2.status IS NULL OR u2.status != 'skipped')
+           AND ${uid > 0 ? `(u2.status IS NULL OR u2.status != 'skipped')` : '1=1'}
            AND EXISTS (
              SELECT 1 FROM media_videos v2
              WHERE v2.media_id = m2.id AND v2.video_type IN ('Trailer', 'Teaser')
@@ -773,8 +825,8 @@ export function curateHomePayload(
           `SELECT COUNT(*) AS cnt,
                   SUM(CASE WHEN 1=1${heroNotInSql} THEN 1 ELSE 0 END) AS non_hero_cnt
            FROM media_items m
-           LEFT JOIN user_states u ON u.media_id = m.id
-           WHERE ${NOT_SKIPPED_SQL} AND (${theme.whereSql})`
+           ${userJoinSql}
+           WHERE ${ls.notSkipped} AND (${theme.whereSql})`
         )
         .get(...heroExcludeArr, ...theme.params) as { cnt: number; non_hero_cnt: number | null };
       const cnt = Number(row.cnt || 0);
@@ -798,8 +850,8 @@ export function curateHomePayload(
       .prepare(
         `SELECT COUNT(*) AS cnt
          FROM media_items m
-         LEFT JOIN user_states u ON u.media_id = m.id
-         WHERE ${NOT_SKIPPED_SQL} AND (${chosenTheme.whereSql})`
+         ${userJoinSql}
+         WHERE ${ls.notSkipped} AND (${chosenTheme.whereSql})`
       )
       .get(...chosenTheme.params) as { cnt: number };
     themeTotalCount = Number(row.cnt || 0);
@@ -809,8 +861,8 @@ export function curateHomePayload(
     totalItems > 0
       ? (db
           .prepare(
-            `${LITE_SELECT}
-             WHERE ${NOT_SKIPPED_SQL} AND (${chosenTheme.whereSql})
+            `${ls.sql}
+             WHERE ${ls.notSkipped} AND (${chosenTheme.whereSql})
              ORDER BY m.effective_rating DESC, m.popularity DESC
              LIMIT 80`
           )
@@ -851,7 +903,7 @@ export function curateHomePayload(
     const idList = Array.from(allIds);
     const placeholders = idList.map(() => '?').join(',');
     const rawRows = db
-      .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id IN (${placeholders})`)
+      .prepare(`${mediaSelectWithUser(userId)} WHERE m.id IN (${placeholders})`)
       .all(...idList) as unknown as RawMediaRow[];
     for (const card of hydrateMediaCards(db, rawRows)) {
       cardById.set(card.id, card);
@@ -927,7 +979,7 @@ export function curateHomePayload(
     items: pickCards(archPicked.map((a) => a.id)),
   };
 
-  const awardsShowcase = buildAwardsShowcase(db);
+  const awardsShowcase = buildAwardsShowcase(db, { userId });
 
   return {
     curatedDay,

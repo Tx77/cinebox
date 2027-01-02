@@ -9,14 +9,18 @@ import { runMigrations } from '../src/db/migrations.js';
 import { buildAwardDedupeKey, getAwardSeedMinYear, importAwardSeed, importOscarsSeed, needsAwardSeedImport, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
 import { pickBestEmmyTvCandidate } from '../src/services/awards-sync.js';
 import { getTodayUtc } from '../src/services/quota.js';
+import { authHeaders, setupAdminSession } from './helpers.js';
 
 describe('Oscars 30-Year Archive & Sync Integration', () => {
   let tmpDir: string;
   let ctx: ReturnType<typeof createCineboxApp>;
+  let adminCookie: string;
 
-  before(() => {
+  before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-awards-test-'));
     ctx = createCineboxApp({ dataDir: tmpDir });
+    const admin = await setupAdminSession(ctx);
+    adminCookie = admin.cookie;
 
     // Insert 2 mock media rows to test alignment by (tmdb_id, media_type) AND imdb_id fallback
     ctx.db
@@ -41,8 +45,9 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       .run();
 
     // Mark Anora watched for chronicle progress check
-    const anora = ctx.db.prepare(`SELECT id FROM media_items WHERE tmdb_id = 1064213`).get() as { id: number };
-    ctx.db.prepare(`INSERT INTO user_states (media_id, status) VALUES (?, 'watched')`).run(anora.id);
+    ctx.db
+      .prepare(`INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status) VALUES (?, 1064213, 'movie', 'watched')`)
+      .run(admin.userId);
   });
 
   after(() => {
@@ -51,7 +56,10 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
   });
 
   it('imports 1970-2026 seed idempotently and defeats SQLite NULL != NULL duplicates', async () => {
-    const res1 = await ctx.app.request('/api/admin/awards/seed', { method: 'POST' });
+    const res1 = await ctx.app.request('/api/admin/awards/seed', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(res1.status, 200);
     const body1 = (await res1.json()) as any;
     assert.equal(body1.ok, true);
@@ -154,7 +162,9 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     assert.equal(listData.ceremonies[listData.ceremonies.length - 1].ceremonyYear, 1970);
 
     // 2. Single ceremony detail (2025 / 97th)
-    const r2025 = await ctx.app.request('/api/awards/ceremonies/2025?body=oscars');
+    const r2025 = await ctx.app.request('/api/awards/ceremonies/2025?body=oscars', {
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(r2025.status, 200);
     const d2025 = (await r2025.json()) as any;
     assert.equal(d2025.ceremony.ceremonyNumber, 97);
@@ -180,7 +190,9 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     assert.ok(brodyArc.spanYears >= 20);
 
     // 4. Chronicle gallery (all, best_picture, decade, curated tag)
-    const rAll = await ctx.app.request('/api/awards/chronicle?body=oscars&category=all');
+    const rAll = await ctx.app.request('/api/awards/chronicle?body=oscars&category=all', {
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(rAll.status, 200);
     const cAll = (await rAll.json()) as any;
     assert.equal(cAll.totalCount, 57);
@@ -216,7 +228,10 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
   });
 
   it('guards awards_media_sync with TMDB quota reserve and skips awards_ai_curate gracefully when unconfigured', async () => {
-    const curateRes = await ctx.app.request('/api/admin/awards/curate', { method: 'POST' });
+    const curateRes = await ctx.app.request('/api/admin/awards/curate', {
+      method: 'POST',
+      headers: authHeaders(adminCookie),
+    });
     assert.equal(curateRes.status, 400);
     const curateBody = (await curateRes.json()) as any;
     assert.equal(curateBody.skipped, true);

@@ -19,12 +19,19 @@ import {
   resolveMediaFilePath,
   type MediaBucket,
 } from './services/media-cache.js';
-import { createAuthMiddleware, createAuthRoutes, createReadOnlyMiddleware } from './routes/auth.js';
+import {
+  createAccessControlMiddleware,
+  createAuthMiddleware,
+  createAuthRoutes,
+  createCsrfMiddleware,
+  isAllowedOrigin,
+} from './routes/auth.js';
 import { createAdminRoutes } from './routes/admin.js';
 import { createHomeRoutes } from './routes/home.js';
 import { createCatalogRoutes } from './routes/catalog.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createListsRoutes } from './routes/lists.js';
+import { createProfileRoutes } from './routes/profile.js';
 import { createPeopleRoutes } from './routes/people.js';
 import { createDiscoverRoutes } from './routes/discover.js';
 import { createSearchRoutes } from './routes/search.js';
@@ -85,22 +92,24 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   app.use(
     '/api/*',
     cors({
-      origin: (origin) => origin || null,
+      origin: (origin, c) => (origin && isAllowedOrigin(origin, c, configManager.readOnly) ? origin : null),
       credentials: true,
     })
   );
 
-  app.use('/api/*', createAuthMiddleware(configManager));
-  app.use('/api/*', createReadOnlyMiddleware(configManager));
+  app.use('/api/*', createCsrfMiddleware(configManager));
+  app.use('/api/*', createAuthMiddleware(db));
+  app.use('/api/*', createAccessControlMiddleware(configManager));
 
   // Mount API routes
   const api = new Hono();
-  api.route('/', createAuthRoutes(configManager));
+  api.route('/', createAuthRoutes(db, configManager));
   api.route('/', createAdminRoutes(db, configManager, tmdb, ai, jobWorker, ratings, quota, awardsSync));
   api.route('/', createHomeRoutes(db, configManager));
   api.route('/', createCatalogRoutes(db));
   api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager, ratings));
   api.route('/', createListsRoutes(db));
+  api.route('/', createProfileRoutes(db));
   api.route('/', createDiscoverRoutes(db, configManager));
   api.route('/', createAwardsRoutes(db));
   api.route('/', createPeopleRoutes(db, tmdb, configManager));

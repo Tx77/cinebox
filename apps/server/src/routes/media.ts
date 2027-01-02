@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { computeEffectiveRating, type CreditPerson, type MediaDetail, type MediaVideo, type TvEpisode, type TvSeasonDetail, type TvSeasonSummary } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
 import type { AiService } from '../services/ai.js';
 import type { JobWorker } from '../services/job-worker.js';
@@ -10,13 +10,15 @@ import type { ConfigManager } from '../config.js';
 import type { RatingsService } from '../services/ratings.js';
 import { getExpectedRelativePath } from '../services/media-cache.js';
 import { QuotaLimitError } from '../services/quota.js';
+import { resolveCuratedDay } from '../services/tonight-picker.js';
 import { getMediaAwardBadges } from './awards.js';
+import { getCurrentUser, getCurrentUserId } from './auth.js';
 
 const stateSchema = z.object({
   status: z.enum(['watching', 'watchlist', 'watched', 'skipped']).nullable(),
-  progressText: z.string().max(80).nullable().optional(),
   personalRating: z.number().int().min(1).max(10).nullable().optional(),
   note: z.string().max(600).nullable().optional(),
+  watchedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 });
 
 const doubanPatchSchema = z.object({
@@ -37,9 +39,10 @@ export function createMediaRoutes(
   app.get('/media/:id', (c) => {
     const id = Number(c.req.param('id'));
     if (!Number.isFinite(id)) return c.json({ error: 'Invalid media id' }, 400);
+    const userId = getCurrentUserId(c);
 
     const row = db
-      .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id = ?`)
+      .prepare(`${mediaSelectWithUser(userId)} WHERE m.id = ?`)
       .get(id) as unknown as RawMediaRow | undefined;
     if (!row) return c.json({ error: 'Media not found' }, 404);
 
@@ -92,7 +95,7 @@ export function createMediaRoutes(
     // Similar items (prefer explicit media_relations, fallback to shared genres)
     let simRows = db
       .prepare(
-        `${MEDIA_SELECT_WITH_USER}
+        `${mediaSelectWithUser(userId)}
          JOIN media_relations r ON r.target_media_id = m.id
          WHERE r.source_media_id = ?
          ORDER BY r.rank ASC
@@ -105,7 +108,7 @@ export function createMediaRoutes(
       const gp = card.genres.map(() => '?').join(',');
       const fallback = db
         .prepare(
-          `${MEDIA_SELECT_WITH_USER}
+          `${mediaSelectWithUser(userId)}
            WHERE m.id != ?
              AND EXISTS (SELECT 1 FROM media_genres mg WHERE mg.media_id = m.id AND mg.genre_key IN (${gp}))
            ORDER BY COALESCE(m.rating_imdb, m.rating_tmdb, 0) DESC, m.popularity DESC
@@ -139,9 +142,16 @@ export function createMediaRoutes(
       hasCachedEpisodes: Boolean(s.episodes_json),
     }));
 
-    const colRows = db
-      .prepare(`SELECT collection_id FROM collection_items WHERE media_id = ?`)
-      .all(id) as { collection_id: number }[];
+    const colRows = userId
+      ? (db
+          .prepare(
+            `SELECT ci.collection_id
+             FROM userdata.collection_items ci
+             JOIN userdata.collections col ON col.id = ci.collection_id
+             WHERE col.user_id = ? AND ci.tmdb_id = ? AND ci.media_type = ?`
+          )
+          .all(userId, card.tmdbId, card.mediaType) as { collection_id: number }[])
+      : [];
 
     const detail: MediaDetail = {
       ...card,
@@ -164,7 +174,9 @@ export function createMediaRoutes(
   app.get('/media/:id/seasons/:season', async (c) => {
     const mediaId = Number(c.req.param('id'));
     const seasonNumber = Number(c.req.param('season'));
-    const forceRefresh = !configManager.readOnly && c.req.query('refresh') === 'true';
+    const user = getCurrentUser(c);
+    const forceRefresh =
+      !configManager.readOnly && user?.role === 'admin' && c.req.query('refresh') === 'true';
     if (!Number.isFinite(mediaId) || !Number.isFinite(seasonNumber)) {
       return c.json({ error: 'Invalid parameters' }, 400);
     }
@@ -259,10 +271,15 @@ export function createMediaRoutes(
   });
 
   app.post('/media/:id/state', async (c) => {
+    const user = getCurrentUser(c);
+    if (!user) return c.json({ error: '请先登录', authRequired: true }, 401);
+
     const mediaId = Number(c.req.param('id'));
     if (!Number.isFinite(mediaId)) return c.json({ error: 'Invalid media id' }, 400);
 
-    const exists = db.prepare(`SELECT id FROM media_items WHERE id = ?`).get(mediaId);
+    const exists = db
+      .prepare(`SELECT id, tmdb_id, media_type FROM media_items WHERE id = ?`)
+      .get(mediaId) as { id: number; tmdb_id: number; media_type: 'movie' | 'tv' } | undefined;
     if (!exists) return c.json({ error: 'Media not found' }, 404);
 
     const body = await c.req.json().catch(() => null);
@@ -271,37 +288,61 @@ export function createMediaRoutes(
       return c.json({ error: 'Invalid state payload', details: parsed.error.flatten() }, 400);
     }
 
-    const { status, progressText, personalRating, note } = parsed.data;
+    const { status, personalRating, note, watchedAt } = parsed.data;
     if (status === null) {
-      db.prepare(`DELETE FROM user_states WHERE media_id = ?`).run(mediaId);
+      db.prepare(
+        `DELETE FROM userdata.user_states WHERE user_id = ? AND tmdb_id = ? AND media_type = ?`
+      ).run(user.id, exists.tmdb_id, exists.media_type);
       return c.json({ mediaId, userState: null });
     }
 
     const prev = db
-      .prepare(`SELECT progress_text, personal_rating, note FROM user_states WHERE media_id = ?`)
-      .get(mediaId) as { progress_text: string | null; personal_rating: number | null; note: string | null } | undefined;
+      .prepare(
+        `SELECT status, personal_rating, note, watched_at
+         FROM userdata.user_states
+         WHERE user_id = ? AND tmdb_id = ? AND media_type = ?`
+      )
+      .get(user.id, exists.tmdb_id, exists.media_type) as
+      | { status: string; personal_rating: number | null; note: string | null; watched_at: string | null }
+      | undefined;
 
-    const nextProgress = progressText === undefined ? prev?.progress_text ?? null : progressText;
     const nextRating = personalRating === undefined ? prev?.personal_rating ?? null : personalRating;
     const nextNote = note === undefined ? prev?.note ?? null : note;
 
+    // watched_at rules: set automatically on first switch to watched; preserve on note/rating edits; clear when leaving watched
+    let nextWatchedAt: string | null = null;
+    if (status === 'watched') {
+      if (watchedAt !== undefined) {
+        nextWatchedAt = watchedAt;
+      } else if (prev?.status === 'watched') {
+        nextWatchedAt = prev.watched_at ?? resolveCuratedDay();
+      } else {
+        nextWatchedAt = resolveCuratedDay();
+      }
+    }
+
     db.prepare(
-      `INSERT INTO user_states (media_id, status, progress_text, personal_rating, note, updated_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(media_id) DO UPDATE SET
+      `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
          status = excluded.status,
-         progress_text = excluded.progress_text,
          personal_rating = excluded.personal_rating,
          note = excluded.note,
+         watched_at = excluded.watched_at,
          updated_at = datetime('now')`
-    ).run(mediaId, status, nextProgress, nextRating, nextNote);
+    ).run(user.id, exists.tmdb_id, exists.media_type, status, nextRating, nextNote, nextWatchedAt);
 
     const updated = db
-      .prepare(`SELECT status, progress_text, personal_rating, note, updated_at FROM user_states WHERE media_id = ?`)
-      .get(mediaId) as any;
+      .prepare(
+        `SELECT status, personal_rating, note, watched_at, updated_at
+         FROM userdata.user_states
+         WHERE user_id = ? AND tmdb_id = ? AND media_type = ?`
+      )
+      .get(user.id, exists.tmdb_id, exists.media_type) as any;
 
-    // Trigger depth=1 snowball recommendation sync silently in the background when user engages
+    // Trigger depth=1 snowball recommendation sync ONLY when catalog is writable (zero cinebox.db writes in READ_ONLY_MODE)
     if (
+      !configManager.readOnly &&
       (status === 'watching' || status === 'watchlist' || status === 'watched') &&
       configManager.get().tmdbApiKey
     ) {
@@ -312,9 +353,9 @@ export function createMediaRoutes(
       mediaId,
       userState: {
         status: updated.status,
-        progressText: updated.progress_text,
         personalRating: updated.personal_rating,
         note: updated.note,
+        watchedAt: updated.watched_at,
         updatedAt: updated.updated_at,
       },
     });

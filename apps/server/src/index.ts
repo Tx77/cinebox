@@ -11,8 +11,10 @@ import {
   needsAwardSeedImport,
 } from './services/awards-seed.js';
 import { isInAwardWindow } from './services/awards-sync.js';
+import { ensureEnvAdminInitialized } from './services/auth.js';
 
 const { app, db, configManager, tmdb, jobWorker, quota, awardsSync } = createCineboxApp();
+await ensureEnvAdminInitialized(db);
 const port = configManager.get().port;
 
 if (configManager.readOnly) {

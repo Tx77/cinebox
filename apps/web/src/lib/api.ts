@@ -1,6 +1,9 @@
 import type {
+  AdminUserSummary,
   AppConfigPublic,
   AppConfigUpdate,
+  AuthMeResponse,
+  AuthUser,
   AwardBody,
   AwardCeremonyDetail,
   AwardCeremonySummary,
@@ -10,22 +13,30 @@ import type {
   BackupPayload,
   CatalogQuery,
   CatalogResponse,
+  CollectionDetail,
+  CollectionSummary,
   DiscoverCollectionDetail,
   DiscoverPayload,
   HomePayload,
+  InviteCodeEntry,
   LanInfoPayload,
   ListsPayload,
   MediaCacheStats,
   MediaCard,
   MediaDetail,
+  MediaType,
   PersonDetail,
   PersonSummary,
+  ProfilePayload,
+  ProfileUpdateInput,
+  RegistrationMode,
   SearchResponse,
   SyncStatusPayload,
   TmdbSearchResult,
   TonightMoodKey,
   TonightPickResponse,
   TvSeasonDetail,
+  UserSessionSummary,
   UserStatus,
 } from '@cinebox/shared';
 
@@ -103,11 +114,21 @@ function toQueryString(params: Record<string, string | number | boolean | undefi
 
 export const api = {
   health: () => apiFetch<{ ok: boolean }>('/api/health'),
-  authMe: () => apiFetch<{ authEnabled: boolean; authenticated: boolean; readOnly: boolean }>('/api/auth/me'),
-  login: (password: string) =>
-    apiFetch<{ ok: boolean; authenticated: boolean }>('/api/auth/login', {
+  authMe: () => apiFetch<AuthMeResponse>('/api/auth/me'),
+  authSetup: (payload: { username: string; password: string; displayName?: string; setupToken?: string }) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/auth/setup', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(payload),
+    }),
+  authRegister: (payload: { username: string; password: string; displayName?: string; inviteCode?: string }) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  login: (username: string, password: string) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
@@ -145,9 +166,9 @@ export const api = {
     id: number,
     payload: {
       status: UserStatus | null;
-      progressText?: string | null;
       personalRating?: number | null;
       note?: string | null;
+      watchedAt?: string | null;
     }
   ) =>
     apiFetch<{ mediaId: number; userState: MediaCard['userState'] }>(`/api/media/${id}/state`, {
@@ -156,19 +177,42 @@ export const api = {
     }),
 
   getLists: () => apiFetch<ListsPayload>('/api/lists'),
-  getRandomFromList: (q: { status?: string; genre?: string; maxRuntime?: number; exclude?: number[] }) =>
+  getRandomFromList: (q: {
+    status?: string;
+    collectionId?: number;
+    genre?: string;
+    maxRuntime?: number;
+    exclude?: number[];
+  }) =>
     apiFetch<{ item: MediaCard | null }>(
       `/api/lists/random${toQueryString({
         status: q.status,
+        collectionId: q.collectionId,
         genre: q.genre,
         maxRuntime: q.maxRuntime,
         exclude: q.exclude && q.exclude.length > 0 ? q.exclude.join(',') : undefined,
       })}`
     ),
-  createCollection: (name: string, description?: string) =>
-    apiFetch<{ id: number; name: string }>('/api/collections', {
+  getCollectionDetail: (id: number) => apiFetch<CollectionDetail>(`/api/collections/${id}`),
+  createCollection: (name: string, description?: string, opts?: { isPinned?: boolean }) =>
+    apiFetch<CollectionSummary>('/api/collections', {
       method: 'POST',
-      body: JSON.stringify({ name, description }),
+      body: JSON.stringify({ name, description, isPinned: opts?.isPinned }),
+    }),
+  updateCollection: (
+    id: number,
+    payload: {
+      name?: string;
+      description?: string | null;
+      coverTmdbId?: number | null;
+      coverMediaType?: MediaType | null;
+      isPinned?: boolean;
+      sortOrder?: number;
+    }
+  ) =>
+    apiFetch<CollectionSummary>(`/api/collections/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
   deleteCollection: (id: number) =>
     apiFetch<{ ok: boolean }>(`/api/collections/${id}`, { method: 'DELETE' }),
@@ -180,6 +224,51 @@ export const api = {
   removeFromCollection: (collectionId: number, mediaId: number) =>
     apiFetch<{ ok: boolean }>(`/api/collections/${collectionId}/items/${mediaId}`, {
       method: 'DELETE',
+    }),
+
+  getProfile: () => apiFetch<ProfilePayload>('/api/profile'),
+  updateProfile: (payload: ProfileUpdateInput) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getProfileSessions: () => apiFetch<{ items: UserSessionSummary[] }>('/api/profile/sessions'),
+  revokeProfileSession: (id: number | 'others') =>
+    apiFetch<{ ok: boolean; removedCount: number; revokedCurrent: boolean }>(
+      `/api/profile/sessions/${id}`,
+      { method: 'DELETE' }
+    ),
+  getProfileExportUrl: () => `${getApiBase()}/api/profile/export`,
+  importProfile: (payload: BackupPayload) =>
+    apiFetch<{
+      ok: boolean;
+      restoredStates: number;
+      restoredCollections: number;
+      skippedCollections: number;
+      restoredCollectionItems: number;
+    }>('/api/profile/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAdminInvites: () =>
+    apiFetch<{ registrationMode: RegistrationMode; items: InviteCodeEntry[] }>(
+      '/api/auth/admin/invites'
+    ),
+  createAdminInvite: (expiresInDays?: number) =>
+    apiFetch<{ ok: boolean; invite: InviteCodeEntry }>('/api/auth/admin/invites', {
+      method: 'POST',
+      body: JSON.stringify({ expiresInDays }),
+    }),
+  deleteAdminInvite: (code: string) =>
+    apiFetch<{ ok: boolean }>(`/api/auth/admin/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
+  getAdminUsers: () => apiFetch<{ items: AdminUserSummary[] }>('/api/auth/admin/users'),
+  updateAuthSettings: (registrationMode: RegistrationMode) =>
+    apiFetch<{ ok: boolean; registrationMode: RegistrationMode }>('/api/auth/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ registrationMode }),
     }),
 
   getPeople: (q?: string) =>

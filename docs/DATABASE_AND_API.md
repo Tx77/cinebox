@@ -1,10 +1,13 @@
 # Cinebox 数据库表结构与 REST API 契约
 
-## 1. 数据库设计（SQLite / `node:sqlite`）
+## 1. 数据库设计（SQLite / `node:sqlite` 物理分库）
 
-文件位置：`data/cinebox.db`（开启 `WAL`、`foreign_keys = ON`、`busy_timeout = 5000`）。
+采用**公共片库 + 个人用户库物理分库**架构，两者均开启 `WAL`、`foreign_keys = ON`、`busy_timeout = 5000`：
+- 公共片库：`data/cinebox.db`（`main`）
+- 个人用户库：`data/user_data.db`（启动时执行 `ATTACH DATABASE ... AS userdata`，全部影片引用使用稳定的 `(tmdb_id, media_type)` 业务键，杜绝本地重建片库导致自增 `media_id` 漂移）
+- 同步隔离：`scripts/sync-to-server.mjs` 仅打包/覆盖 `cinebox.db` 与脱敏 `config.json`，**永不触碰云端 `data/user_data.db` / `-wal` / `-shm`**。
 
-### 核心表
+### 公共片库核心表（`data/cinebox.db` / `main`）
 | 表名 | 用途 |
 | --- | --- |
 | `media_items` | 电影与剧集主表（双语标题、原名、简介、AI 精修字段、`studios_json` 出品方/首播台、多源评分与预计算 `effective_rating`、分级/地区/连载状态、本地图片与远端路径、`blurhash`、`dominant_color`、`popularity`、`vote_count`、`source_tag`） |
@@ -16,8 +19,6 @@
 | `media_videos` | YouTube 官方预告与花絮 `(media_id, youtube_key, title, video_type, language, published_at)` |
 | `media_relations` | 相似/推荐关系 `(source_media_id, target_tmdb_id, target_media_type, target_media_id, relation_type, rank)` |
 | `tv_seasons` | 剧集分季信息与按需缓存的 `episodes_json` |
-| `user_states` | 单用户状态机 `(media_id, status, progress_text, personal_rating, note, updated_at)`，`status IN ('watching','watchlist','watched','skipped')` |
-| `collections` / `collection_items` | 自定义主题片单合集 |
 | `jobs` | Phase 2 持久化优先级任务队列（AI 精修 / 雪球扩充 / 多源评分补全） |
 | `api_usage` | 每日外部 API 配额账本与 429 熔断冷静期 `(provider, day_utc, request_count, blocked_until, last_error)` |
 | `expand_cursors` | 安全分批扩库轮巡游标 `(track_key, next_page, last_run_at, items_added)` |
@@ -26,6 +27,19 @@
 | `media_awards` | 获奖与提名明细（含非空确定性 `dedupe_key`、`media_type` 联合关联 `media_items(tmdb_id, media_type)`，及可选 `track` / `network` / `season_number`），`UNIQUE(award_body, ceremony_year, category_key, dedupe_key)` |
 | `award_film_notes` | 作品届次级策展授奖词 `(award_body, ceremony_year, tmdb_id, media_type, citation_zh, llm_model, updated_at)` |
 | `media_fts` | FTS5 虚表（`tokenize=trigram`），索引片名/原文片名/导演/演员；搜索词去空格 `< 3` 字符自动回退 `LIKE` |
+
+> 旧版 `main.user_states`、`main.collections`、`main.collection_items` 仅保留只读留底作为历史回滚保险，首启 `admin` 初始化时幂等迁移至 `userdata.*`，业务代码不再读写。
+
+### 个人用户独立分库（`data/user_data.db` / `userdata`）
+| 表名 | 用途 |
+| --- | --- |
+| `users` | 多端用户账号（`username` UNIQUE COLLATE NOCASE、`scrypt` `password_hash`、`role` `admin`/`user`、`display_name`、`bio`、`avatar_url`、`banner_tmdb_id`/`banner_media_type`、`favorite_media_json`、`default_copy_format`） |
+| `user_sessions` | 多端登录会话（整数 `id` 对外暴露，仅存 `SHA-256` `token_hash` 永不出库；30 天有效期，距 `last_seen_at > 1h` 低频滑动续期） |
+| `invite_codes` | 一次性受邀注册邀请码（`code`、`created_by`、`used_by`、`expires_at`） |
+| `auth_settings` | 账号与迁移配置（`registration_mode`: `invite_only`/`closed`/`open`、`legacy_migrated_at`；与 `config.json` 解耦防推云覆盖） |
+| `user_states` | 个人片单状态机 `(user_id, tmdb_id, media_type)` 复合主键，`status IN ('watching','watchlist','watched','skipped')`、`personal_rating`（1–10 整数）、`note`、`watched_at`（`YYYY-MM-DD`，已移除 `progress_text`） |
+| `collections` | 自定义合集（`user_id`、`name`、`description`、`cover_tmdb_id`/`cover_media_type`、`is_pinned`、`sort_order`；单用户上限 100） |
+| `collection_items` | 合集条目 `(collection_id, tmdb_id, media_type)` 复合主键与 `sort_order` |
 
 ### 核心覆盖索引（大容量支撑）
 - `idx_media_effective_rating ON media_items(effective_rating DESC, popularity DESC)`
@@ -56,7 +70,12 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 
 ## 2. REST API 契约
 
-所有接口前缀为 `/api`，返回 JSON；启用 `authPassword` 后，除 `/api/health`、`/api/auth/*` 外均要求有效 Cookie 会话。
+所有接口前缀为 `/api`，返回 JSON。**浏览第一优先级，公共片库 GET 默认免登畅逛**；权限矩阵将 `catalogReadOnly`（环境变量 `READ_ONLY_MODE=true`）与用户角色（`guest` / `user` / `admin`）正交拆分：
+- **公共片库只读**（`/api/health`、`/api/home*`、`/api/catalog*`、`/api/discover*`、`/api/awards*`、`/api/media/:id`、`/api/people*`、`/api/search`）：免登允许。
+- **个人数据读写**（`POST /api/media/:id/state`、`/api/lists*`、`/api/collections*`、`/api/profile*`）：需登录（未登录 `401`），仅读写本人 `userdata`，**`READ_ONLY_MODE=true` 下仍允许**。
+- **站长账号运营**（`/api/auth/admin/*`）：需 `admin`（未登录 `401`、普通用户 `403`），仅写 `user_data.db`，**`READ_ONLY_MODE=true` 下仍允许**。
+- **公共片库运维**（`/api/admin/*`、`/api/tmdb/*`、`PATCH /api/config`、`/api/media/:id/refine|ratings|douban|refresh`、`/api/people/:id/sync`）：仅 `!catalogReadOnly && admin` 允许，**`READ_ONLY_MODE=true` 下严格 `403`**。
+- **CORS / CSRF 防护**：仅允许同源、本地开发源（非只读态）或显式 `ALLOWED_ORIGINS`，非 `GET`/`HEAD` 校验同源 `Origin` / `Referer` + `HttpOnly; SameSite=Lax` Cookie（HTTPS / `X-Forwarded-Proto: https` 自动附加 `Secure`）。
 
 ### 发现与筛选
 - `GET /api/home` — 首页「今日放映大厅」聚合接口（只读，兼容 `READ_ONLY_MODE`）：
@@ -78,15 +97,25 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 ### 详情与个人状态
 - `GET /api/media/:id` — 返回完整详情、双语简介、`studios`（出品方/首播台）、AI 精修信息（`llmModel`/`refinedAt`）、多源评分、演职员、预告片、相似推荐、剧集季概览、所属合集与个人状态。
 - `GET /api/media/:id/seasons/:season` — 读取缓存或按需向 TMDB 拉取剧集分季选集。
-- `POST /api/media/:id/state` — Body: `{ status: 'watching'|'watchlist'|'watched'|'skipped'|null, progressText?: string, personalRating?: number|null, note?: string }`（标记 `watching`/`watchlist`/`watched` 且已配 TMDB Key 时自动入队 `P1` 相似推荐雪球）。
+- `POST /api/media/:id/state` — 需登录。Body: `{ status: 'watching'|'watchlist'|'watched'|'skipped'|null, personalRating?: number|null, note?: string|null, watchedAt?: 'YYYY-MM-DD'|null }`（首次切至 `watched` 自动写入 `watchedAt`，改短评/评分不覆盖，切离清空；仅 `!catalogReadOnly` 且已配 TMDB Key 时入队 `P1` 相似推荐雪球，`READ_ONLY_MODE=true` 下跳过确保 `cinebox.db` 零写入）。
 - `POST /api/media/:id/refine` — 对单部影片立即执行 OpenAI 兼容 AI 文案精修（更新 `tagline_zh` / `overview_zh_refined` / `media_vibe_tags`）。
 - `POST /api/media/:id/ratings` — 对单部真实影片立即从 MDBList / OMDb 刷新 IMDb / 烂番茄 / Metacritic 评分并同步更新 `effective_rating` 与 `ratings_updated_at`。
 
-### 片单与合集
-- `GET /api/lists` — 按状态返回 `watching` / `watchlist` / `watched` / `skipped` 与 `collections`（含各组计数与卡片）。
-- `GET /api/lists/random` — Query: `status` (默认 `watchlist`), `genre?`, `maxRuntime?`, `exclude?`（逗号分隔 ID，复用 `services/tonight-picker.ts` 无撞车抽样逻辑，无 `ORDER BY RANDOM()`）— 返回 `{ item }`。
-- `GET /api/collections` / `POST /api/collections` / `DELETE /api/collections/:id`
+### 片单与合集（需登录）
+- `GET /api/lists` — 按状态返回 `watching` / `watchlist` / `watched`（按 `watched_at DESC` 排序）/ `skipped`、`collections`（含 `isPinned`/`sortOrder`/`coverUrls`/`itemCount`/`items`）、`collectionIdsByMediaId` 与各组 `counts`。
+- `GET /api/lists/random` — Query: `status` (默认 `watchlist`), `collectionId?`（按当前用户合集范围抽取）, `genre?`, `maxRuntime?`, `exclude?`（逗号分隔 ID，复用 `services/tonight-picker.ts` 无撞车抽样逻辑，无 `ORDER BY RANDOM()`）— 返回 `{ item }`。
+- `GET /api/collections` / `POST /api/collections`（单用户上限 100）/ `DELETE /api/collections/:id`
+- `GET /api/collections/:id` — 返回 `CollectionDetail`（含 `items` 与 `stats: { totalCount, movieCount, tvCount, avgRating, watchedCount }`）。
+- `PUT /api/collections/:id` — 编辑合集 `name`、`description`、`coverTmdbId`/`coverMediaType`（成对校验或置空恢复自动拼贴）、`isPinned`、`sortOrder`。
 - `POST /api/collections/:id/items`（`{ mediaId }`）/ `DELETE /api/collections/:id/items/:mediaId`
+
+### 个人影迷档案与多端会话（`/api/profile/*`，需登录）
+- `GET /api/profile` — 返回 `ProfilePayload`（`user`、`bannerUrl`/`bannerMediaTitle`、`stats`: 已看/在追/想看/已跳过/合集/银幕小时/个人均分/本年已看、`favorites` 最多 4 部、`recentDiary` 最近 12 条、`genreSpectrum` Top 6 归一化类型占比、`topDirectors` Top 6 常看导演、`sessionsCount`）。
+- `PUT /api/profile` — 更新 `displayName`、`bio`、`avatarUrl`（仅允许 `null` 或 `/media/...` 且禁含 `..`）、`bannerTmdbId`/`bannerMediaType`、`favoriteMedia`（最多 4 部去重）、`defaultCopyFormat`。
+- `GET /api/profile/sessions` — 返回当前用户有效设备会话列表（含 `isCurrent`，永不返回 `token_hash`）。
+- `DELETE /api/profile/sessions/:id` — 踢出指定设备会话；支持 `:id = 'others'` 一键退出其他全部设备。
+- `GET /api/profile/export` — 导出个人片单与合集 JSON（含 `watchedAt`/`isPinned`/`sortOrder`）。
+- `POST /api/profile/import` — 导入个人备份 JSON 并合并写入本人 `userdata`（严格校验字节数 `<= 2MB`，超限返回 `413`）。
 
 ### 三大奖项典藏（`body=oscars|emmys|golden_globes`）
 - `GET /api/awards/ceremonies?body=` — 返回已入库届次摘要列表（供时间轴与历届速览使用；`body` 兼容 `'golden-globes'`）。
@@ -129,10 +158,15 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `POST /api/admin/seed-demo` / `POST /api/admin/clear-demo` — 载入/清除 18 部演示片库。
 - `GET /api/admin/lan-info` — 返回局域网 IP、访问 URL 列表与内联 SVG 二维码。
 
-### 可选鉴权
-- `GET /api/auth/me` — 返回 `{ authEnabled, authenticated, readOnly }`。
-- `POST /api/auth/login` — Body: `{ password }`，校验通过设置 HttpOnly Cookie。
-- `POST /api/auth/logout` — 清除会话 Cookie。
+### 多端个人账号、邀请码与站长认证（`/api/auth/*`）
+- `GET /api/auth/me` — 返回 `{ user, authenticated, catalogReadOnly, readOnly, registrationMode, needsSetup, canSetup }`。
+- `POST /api/auth/setup` — 事务内校验 `users` 为空后创建首个 `admin` 并幂等迁移旧 `main.user_states`/`main.collections`；`READ_ONLY_MODE=true` 下必须携带合法 `ADMIN_SETUP_TOKEN`（否则 `403`）。
+- `POST /api/auth/register` — 受 `registrationMode`（默认 `invite_only`）与 IP+用户名双维内存限流约束；`scrypt` 哈希密码并签发 30 天 HttpOnly 会话。
+- `POST /api/auth/login` — Body: `{ username, password }`，校验通过设置 HttpOnly Cookie（带 IP+用户名限流）。
+- `POST /api/auth/logout` — 删除服务端会话并清除 Cookie。
+- `GET /api/auth/admin/invites` / `POST /api/auth/admin/invites`（可选 `expiresInDays`）/ `DELETE /api/auth/admin/invites/:code` — 站长管理一次性邀请码（只读态可用）。
+- `GET /api/auth/admin/users` — 站长查看已注册账号及个人统计（只读态可用）。
+- `PATCH /api/auth/admin/settings` — 站长切换 `registrationMode`（`invite_only` | `closed` | `open`，只读态可用）。
 
 ### 本地静态与按需缓存
 - `GET /media/*` — 直接输出 `data/media/` 下的 WebP 资源并带强缓存头；若请求路径匹配数据库中的远端路径且本地尚未缓存，自动通过分流代理拉取转码落盘（Pull-through Cache）。

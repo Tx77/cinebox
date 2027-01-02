@@ -20,7 +20,7 @@ export function MediaCardLandscape({
   showEpisodeBadge = false,
   className = '',
 }: MediaCardLandscapeProps) {
-  const { lang, openTrailer, readOnly } = useApp();
+  const { lang, openTrailer, userScope, requireAuth } = useApp();
   const qc = useQueryClient();
   const updateState = useUpdateMediaState();
   const { primary } = getDisplayTitles(item, lang);
@@ -32,7 +32,7 @@ export function MediaCardLandscape({
 
   const prefetch = () => {
     void qc.prefetchQuery({
-      queryKey: ['media', item.id],
+      queryKey: ['media', item.id, userScope],
       queryFn: () => api.getMediaDetail(item.id),
       staleTime: 60_000,
     });
@@ -69,9 +69,7 @@ export function MediaCardLandscape({
 
           {showEpisodeBadge && item.episodeStatus ? (
             <span className="absolute right-2.5 top-2.5 rounded-full bg-[#0B0C10]/86 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100">
-              {item.userState?.progressText
-                ? `${item.userState.progressText} · ${item.episodeStatus}`
-                : item.episodeStatus}
+              {item.episodeStatus}
             </span>
           ) : upcoming && item.releaseDate ? (
             <span className="absolute right-2.5 top-2.5 rounded-full bg-[#0B0C10]/86 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums transition-opacity duration-200 group-hover:opacity-0">
@@ -102,27 +100,27 @@ export function MediaCardLandscape({
                     <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                   </button>
                 )}
-                {!readOnly && (
-                  <button
-                    type="button"
-                    aria-label={inList ? '移除想看' : '加入想看'}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
+                <button
+                  type="button"
+                  aria-label={inList ? '移除想看' : '加入想看'}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    requireAuth(() =>
                       updateState.mutate({
                         mediaId: item.id,
                         status: inList ? null : 'watchlist',
-                      });
-                    }}
-                    className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full border hover:scale-[1.06] ${
-                      inList
-                        ? 'border-white/50 bg-white/20 text-white'
-                        : 'border-white/25 bg-black/50 text-white hover:bg-white/20'
-                    }`}
-                  >
-                    {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  </button>
-                )}
+                      })
+                    );
+                  }}
+                  className={`cinema-card-motion flex h-8 w-8 items-center justify-center rounded-full ${
+                    inList
+                      ? 'bg-white/24 text-white'
+                      : 'bg-[#0B0C10]/82 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                </button>
               </div>
               {score && (
                 <span className="rounded-md bg-[#0B0C10]/86 px-2 py-0.5 text-[11px] font-medium text-zinc-100 tabular-nums">

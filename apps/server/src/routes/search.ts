@@ -2,8 +2,9 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { PersonSummary, SearchResponse } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, safeUserId, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
+import { getCurrentUserId } from './auth.js';
 
 const importSchema = z.object({
   tmdbId: z.number().int().positive(),
@@ -24,6 +25,8 @@ export function createSearchRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
       const empty: SearchResponse = { query: '', media: [], people: [] };
       return c.json(empty);
     }
+    const userId = getCurrentUserId(c);
+    const uid = safeUserId(userId);
 
     const compact = raw.replace(/\s+/g, '');
     let mediaRows: RawMediaRow[] = [];
@@ -33,7 +36,7 @@ export function createSearchRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
       try {
         mediaRows = db
           .prepare(
-            `${MEDIA_SELECT_WITH_USER}
+            `${mediaSelectWithUser(userId)}
              JOIN media_fts f ON f.media_id = m.id
              WHERE media_fts MATCH ?
              ORDER BY m.popularity DESC
@@ -49,7 +52,7 @@ export function createSearchRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
       const like = `%${raw}%`;
       mediaRows = db
         .prepare(
-          `${MEDIA_SELECT_WITH_USER}
+          `${mediaSelectWithUser(userId)}
            WHERE m.title_zh LIKE ?
               OR m.title_original LIKE ?
               OR m.imdb_id LIKE ?
@@ -65,15 +68,24 @@ export function createSearchRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
     }
 
     const like = `%${raw}%`;
+    const userSelect =
+      uid > 0
+        ? `COUNT(DISTINCT CASE WHEN u.status = 'watched' THEN mc.media_id END) AS watched_count,
+           COUNT(DISTINCT CASE WHEN u.status = 'watchlist' THEN mc.media_id END) AS watchlist_count`
+        : `0 AS watched_count, 0 AS watchlist_count`;
+    const userJoin =
+      uid > 0
+        ? `LEFT JOIN media_items m ON m.id = mc.media_id
+           LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+        : '';
     const personRows = db
       .prepare(
         `SELECT p.id, p.tmdb_person_id, p.name_zh, p.name_original, p.profile_path, p.known_for_role,
                 COUNT(DISTINCT mc.media_id) AS works_count,
-                COUNT(DISTINCT CASE WHEN u.status = 'watched' THEN mc.media_id END) AS watched_count,
-                COUNT(DISTINCT CASE WHEN u.status = 'watchlist' THEN mc.media_id END) AS watchlist_count
+                ${userSelect}
          FROM people p
          LEFT JOIN media_credits mc ON mc.person_id = p.id
-         LEFT JOIN user_states u ON u.media_id = mc.media_id
+         ${userJoin}
          WHERE p.name_zh LIKE ? OR p.name_original LIKE ?
          GROUP BY p.id
          ORDER BY works_count DESC
@@ -113,16 +125,18 @@ export function createSearchRoutes(db: CineboxDb, tmdb: TmdbService): Hono {
   });
 
   app.post('/tmdb/import', async (c) => {
+    const userId = getCurrentUserId(c);
     const parsed = importSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid import payload' }, 400);
     try {
       const mediaId = await tmdb.importFromTmdb(
         parsed.data.tmdbId,
         parsed.data.mediaType,
-        parsed.data.initialStatus
+        parsed.data.initialStatus,
+        userId
       );
       const row = db
-        .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id = ?`)
+        .prepare(`${mediaSelectWithUser(userId)} WHERE m.id = ?`)
         .get(mediaId) as unknown as RawMediaRow | undefined;
       return c.json({
         ok: true,

@@ -47,21 +47,21 @@ const QUOTA_LABEL: Record<string, string> = {
 };
 
 export function SettingsDrawer() {
-  const { settingsOpen, setSettingsOpen, toast, lang, readOnly } = useApp();
+  const { settingsOpen, setSettingsOpen, toast, lang, canManageCatalog } = useApp();
   const { canInstall, isStandalone, promptInstall } = usePwaInstall();
   const qc = useQueryClient();
 
   const configQuery = useQuery({
     queryKey: ['config'],
     queryFn: api.getConfig,
-    enabled: settingsOpen && !readOnly,
+    enabled: settingsOpen && canManageCatalog,
     retry: 1,
   });
 
   const statusQuery = useQuery({
     queryKey: ['admin-status'],
     queryFn: api.getAdminStatus,
-    enabled: settingsOpen && !readOnly,
+    enabled: settingsOpen && canManageCatalog,
     retry: 1,
     refetchInterval: (q) => {
       const data = q.state.data;
@@ -73,7 +73,7 @@ export function SettingsDrawer() {
   const lanQuery = useQuery({
     queryKey: ['lan-info'],
     queryFn: api.getLanInfo,
-    enabled: settingsOpen && !readOnly,
+    enabled: settingsOpen && canManageCatalog,
     retry: 1,
   });
 
@@ -356,7 +356,7 @@ export function SettingsDrawer() {
   const task = status?.task;
   const pct = task && task.total > 0 ? Math.min(100, Math.round((task.current / task.total) * 100)) : 0;
 
-  if (readOnly) return null;
+  if (!canManageCatalog) return null;
 
   return (
     <AnimatePresence>

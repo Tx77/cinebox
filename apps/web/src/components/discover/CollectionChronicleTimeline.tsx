@@ -248,6 +248,7 @@ function ActionButtons({
   compact?: boolean;
 }) {
   const { openTrailer } = useApp();
+  const { requireAuth } = useApp();
   const updateState = useUpdateMediaState();
   const isWatchlist = item.userState?.status === 'watchlist';
   const isWatched = item.userState?.status === 'watched';
@@ -277,10 +278,12 @@ function ActionButtons({
           type="button"
           disabled={updateState.isPending}
           onClick={() =>
-            updateState.mutate({
-              mediaId: item.id,
-              status: isWatchlist ? null : isWatched ? 'watched' : 'watchlist',
-            })
+            requireAuth(() =>
+              updateState.mutate({
+                mediaId: item.id,
+                status: isWatchlist ? null : isWatched ? 'watched' : 'watchlist',
+              })
+            )
           }
           className={`inline-flex items-center gap-1.5 rounded-full font-medium transition disabled:opacity-60 ${btnPad} ${
             isWatched

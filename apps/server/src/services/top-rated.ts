@@ -1,5 +1,6 @@
 import type { MediaType, Top10TabKey } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
+import { safeUserId } from '../db/mapper.js';
 
 export const TOP_RATED_MAX_ITEMS = 100;
 
@@ -123,15 +124,20 @@ export function buildTopRatedSpec({
 
 function querySingleTop10Board(
   db: CineboxDb,
-  opts: TopRatedSpecInput
+  opts: TopRatedSpecInput & { userId?: number | null }
 ): number[] {
-  const notSkipped = `(u.status IS NULL OR u.status != 'skipped')`;
+  const uid = safeUserId(opts.userId);
+  const joinSql =
+    uid > 0
+      ? `LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+      : '';
+  const notSkipped = uid > 0 ? `(u.status IS NULL OR u.status != 'skipped')` : '1=1';
   const primarySpec = buildTopRatedSpec(opts);
   const rows = db
     .prepare(
       `SELECT m.id
        FROM media_items m
-       LEFT JOIN user_states u ON u.media_id = m.id
+       ${joinSql}
        WHERE ${notSkipped}
          AND (${primarySpec.whereSql})
        ORDER BY ${primarySpec.orderSql}
@@ -162,7 +168,7 @@ function querySingleTop10Board(
     .prepare(
       `SELECT m.id
        FROM media_items m
-       LEFT JOIN user_states u ON u.media_id = m.id
+       ${joinSql}
        WHERE ${notSkipped}
          AND (${relaxedClauses.join(' AND ')})
        ORDER BY (
@@ -181,7 +187,7 @@ function querySingleTop10Board(
  */
 export function queryTop10Boards(
   db: CineboxDb,
-  opts: { totalItems: number; curatedDay: string }
+  opts: { totalItems: number; curatedDay: string; userId?: number | null }
 ): Record<Top10TabKey, number[]> {
   return {
     recent: querySingleTop10Board(db, {
@@ -189,24 +195,28 @@ export function queryTop10Boards(
       type: 'all',
       topScope: 'recent',
       curatedDay: opts.curatedDay,
+      userId: opts.userId,
     }),
     movie: querySingleTop10Board(db, {
       totalItems: opts.totalItems,
       type: 'movie',
       topScope: 'all',
       curatedDay: opts.curatedDay,
+      userId: opts.userId,
     }),
     tv: querySingleTop10Board(db, {
       totalItems: opts.totalItems,
       type: 'tv',
       topScope: 'all',
       curatedDay: opts.curatedDay,
+      userId: opts.userId,
     }),
     all_time: querySingleTop10Board(db, {
       totalItems: opts.totalItems,
       type: 'all',
       topScope: 'all',
       curatedDay: opts.curatedDay,
+      userId: opts.userId,
     }),
   };
 }

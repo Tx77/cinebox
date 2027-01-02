@@ -1,33 +1,37 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UserStatus } from '@cinebox/shared';
-import { api } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { useApp } from '../context/AppContext';
 
 export function useUpdateMediaState() {
   const qc = useQueryClient();
-  const { toast, lang } = useApp();
+  const { toast, lang, openAuthModal } = useApp();
 
   return useMutation({
     mutationFn: (vars: {
       mediaId: number;
       status: UserStatus | null;
-      progressText?: string | null;
       personalRating?: number | null;
       note?: string | null;
+      watchedAt?: string | null;
       silent?: boolean;
     }) =>
       api.updateMediaState(vars.mediaId, {
         status: vars.status,
-        progressText: vars.progressText,
         personalRating: vars.personalRating,
         note: vars.note,
+        watchedAt: vars.watchedAt,
       }),
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ['home'] });
       void qc.invalidateQueries({ queryKey: ['catalog'] });
       void qc.invalidateQueries({ queryKey: ['media', vars.mediaId] });
       void qc.invalidateQueries({ queryKey: ['lists'] });
+      void qc.invalidateQueries({ queryKey: ['collections'] });
+      void qc.invalidateQueries({ queryKey: ['profile'] });
+      void qc.invalidateQueries({ queryKey: ['discover'] });
       void qc.invalidateQueries({ queryKey: ['discover-collection'] });
+      void qc.invalidateQueries({ queryKey: ['awards'] });
       void qc.invalidateQueries({ queryKey: ['people'] });
       void qc.invalidateQueries({ queryKey: ['person'] });
 
@@ -40,6 +44,10 @@ export function useUpdateMediaState() {
       }
     },
     onError: (err) => {
+      if (err instanceof ApiError && err.authRequired) {
+        openAuthModal('login');
+        return;
+      }
       toast(err instanceof Error ? err.message : '更新失败');
     },
   });

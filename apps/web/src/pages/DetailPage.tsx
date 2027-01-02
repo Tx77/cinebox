@@ -227,14 +227,13 @@ export function DetailPage() {
   const mediaId = Number(id);
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { lang, openTrailer, toast, readOnly, setSettingsOpen } = useApp();
+  const { lang, openTrailer, toast, user, userScope, canManageCatalog, requireAuth, setSettingsOpen } = useApp();
   const updateState = useUpdateMediaState();
 
   const [tab, setTab] = useState<DetailTab>('overview');
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [noteDraft, setNoteDraft] = useState('');
   const [ratingDraft, setRatingDraft] = useState<number | null>(null);
-  const [progressDraft, setProgressDraft] = useState('');
   const [colMenuOpen, setColMenuOpen] = useState(false);
   const [showRawOverview, setShowRawOverview] = useState(false);
 
@@ -310,7 +309,7 @@ export function DetailPage() {
   });
 
   const detailQuery = useQuery({
-    queryKey: ['media', mediaId],
+    queryKey: ['media', mediaId, userScope],
     queryFn: () => api.getMediaDetail(mediaId),
     enabled: Number.isFinite(mediaId),
     placeholderData: () => {
@@ -320,15 +319,15 @@ export function DetailPage() {
   });
 
   const configQuery = useQuery({
-    queryKey: ['config'],
+    queryKey: ['config', userScope],
     queryFn: api.getConfig,
     staleTime: 60_000,
   });
 
   const collectionsQuery = useQuery({
-    queryKey: ['collections'],
+    queryKey: ['collections', userScope],
     queryFn: async () => (await api.getLists()).collections,
-    enabled: colMenuOpen,
+    enabled: colMenuOpen && Boolean(user),
   });
 
   const seasonQuery = useQuery({
@@ -622,19 +621,19 @@ export function DetailPage() {
                   letterboxd: letterboxdUrl,
                 }}
                 lang={lang}
-                readOnly={readOnly}
+                readOnly={!canManageCatalog}
                 hasMultiSourceKey={Boolean(
                   configQuery.data?.ratings?.hasOmdbApiKey ||
                     configQuery.data?.ratings?.hasMdblistApiKey
                 )}
                 savingDouban={doubanMutation.isPending}
                 onSaveDouban={
-                  readOnly ? undefined : (payload) => doubanMutation.mutateAsync(payload).then(() => undefined)
+                  !canManageCatalog ? undefined : (payload) => doubanMutation.mutateAsync(payload).then(() => undefined)
                 }
-                onOpenSettings={readOnly ? undefined : () => setSettingsOpen(true)}
+                onOpenSettings={!canManageCatalog ? undefined : () => setSettingsOpen(true)}
                 actionsSlot={
                   <>
-                    {!readOnly &&
+                    {canManageCatalog &&
                       !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
                       configQuery.data?.hasTmdbApiKey && (
                         <button
@@ -649,7 +648,7 @@ export function DetailPage() {
                             : lang === 'zh' ? '同步最新资料' : 'Sync Metadata'}
                         </button>
                       )}
-                    {!readOnly &&
+                    {canManageCatalog &&
                       !(item.tmdbId >= 910001 && item.tmdbId <= 910099) &&
                       (configQuery.data?.ratings?.hasOmdbApiKey || configQuery.data?.ratings?.hasMdblistApiKey) && (
                         <button
@@ -696,7 +695,7 @@ export function DetailPage() {
                       )}
                     </>
                   )}
-                  {!readOnly && configQuery.data?.ai.enabled && (
+                  {canManageCatalog && configQuery.data?.ai.enabled && (
                     <button
                       type="button"
                       disabled={refineMutation.isPending}
@@ -737,72 +736,70 @@ export function DetailPage() {
                 {lang === 'zh' ? '播放预告' : 'Play Trailer'}
               </button>
 
-              {!readOnly && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => toggleStatus('watchlist')}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                      currentStatus === 'watchlist'
-                        ? 'border-white/50 bg-white/20 text-white'
-                        : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                    }`}
-                  >
-                    {currentStatus === 'watchlist' ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {lang === 'zh' ? '想看' : 'Watchlist'}
-                  </button>
+              <button
+                type="button"
+                onClick={() => requireAuth(() => toggleStatus('watchlist'))}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                  currentStatus === 'watchlist'
+                    ? 'border-white/50 bg-white/20 text-white'
+                    : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                }`}
+              >
+                {currentStatus === 'watchlist' ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                {lang === 'zh' ? '想看' : 'Watchlist'}
+              </button>
 
-                  {item.mediaType === 'tv' && (
-                    <button
-                      type="button"
-                      onClick={() => toggleStatus('watching')}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                        currentStatus === 'watching'
-                          ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
-                          : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                      }`}
-                    >
-                      <Tv className="h-4 w-4" />
-                      {lang === 'zh' ? '在追' : 'Watching'}
-                    </button>
-                  )}
+              {item.mediaType === 'tv' && (
+                <button
+                  type="button"
+                  onClick={() => requireAuth(() => toggleStatus('watching'))}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                    currentStatus === 'watching'
+                      ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
+                      : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                  }`}
+                >
+                  <Tv className="h-4 w-4" />
+                  {lang === 'zh' ? '在追' : 'Watching'}
+                </button>
+              )}
 
-                  <button
-                    type="button"
-                    onClick={() => toggleStatus('watched')}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
-                      currentStatus === 'watched'
-                        ? 'border-emerald-300/60 bg-emerald-400/20 text-emerald-100'
-                        : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
-                    }`}
-                  >
-                    <Check className="h-4 w-4" />
-                    {lang === 'zh' ? '已看' : 'Watched'}
-                  </button>
+              <button
+                type="button"
+                onClick={() => requireAuth(() => toggleStatus('watched'))}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-medium transition ${
+                  currentStatus === 'watched'
+                    ? 'border-emerald-300/60 bg-emerald-400/20 text-emerald-100'
+                    : 'border-white/20 bg-white/[0.07] text-zinc-100 hover:bg-white/15'
+                }`}
+              >
+                <Check className="h-4 w-4" />
+                {lang === 'zh' ? '已看' : 'Watched'}
+              </button>
 
-                  <button
-                    type="button"
-                    title={lang === 'zh' ? '跳过' : 'Skip'}
-                    onClick={() => toggleStatus('skipped')}
-                    className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
-                      currentStatus === 'skipped'
-                        ? 'border-zinc-400 bg-zinc-700 text-white'
-                        : 'border-white/15 bg-white/[0.05] text-zinc-300 hover:bg-white/15 hover:text-white'
-                    }`}
-                  >
-                    <EyeOff className="h-4 w-4" />
-                  </button>
+              <button
+                type="button"
+                title={lang === 'zh' ? '跳过' : 'Skip'}
+                onClick={() => requireAuth(() => toggleStatus('skipped'))}
+                className={`flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                  currentStatus === 'skipped'
+                    ? 'border-zinc-400 bg-zinc-700 text-white'
+                    : 'border-white/15 bg-white/[0.05] text-zinc-300 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <EyeOff className="h-4 w-4" />
+              </button>
 
-                  <div className="relative">
-                    <button
-                      type="button"
-                      title={lang === 'zh' ? '加入合集' : 'Add to Collection'}
-                      onClick={() => setColMenuOpen((v) => !v)}
-                      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                    >
-                      <FolderPlus className="h-4 w-4" />
-                    </button>
-                    {colMenuOpen && (
+              <div className="relative">
+                <button
+                  type="button"
+                  title={lang === 'zh' ? '加入合集' : 'Add to Collection'}
+                  onClick={() => requireAuth(() => setColMenuOpen((v) => !v))}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                >
+                  <FolderPlus className="h-4 w-4" />
+                </button>
+                {colMenuOpen && user && (
                       <div className="glass-panel absolute left-0 top-12 z-30 w-52 rounded-2xl border border-white/15 p-2 shadow-2xl">
                         <div className="px-2.5 py-1 text-[11px] text-zinc-400">
                           {lang === 'zh' ? '加入自定义合集' : 'Collections'}
@@ -827,8 +824,6 @@ export function DetailPage() {
                       </div>
                     )}
                   </div>
-                </>
-              )}
 
               <button
                 type="button"
@@ -952,7 +947,7 @@ export function DetailPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {!readOnly && (
+                    {canManageCatalog && (
                       <button
                         type="button"
                         disabled={refreshSeasonMutation.isPending}
@@ -989,8 +984,6 @@ export function DetailPage() {
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {visibleEpisodes.map((ep) => {
                       const epCode = `E${String(ep.episodeNumber).padStart(2, '0')}`;
-                      const progressTag = `看到 S${String(selectedSeason).padStart(2, '0')}${epCode}`;
-                      const isCurrent = item.userState?.progressText === progressTag;
                       const stillSrc = resolveMediaUrl(ep.stillUrl || item.backdropUrl, 420);
                       return (
                         <div
@@ -1039,28 +1032,6 @@ export function DetailPage() {
                                 {ep.overview || (lang === 'zh' ? '暂无单集简介' : 'No episode overview available')}
                               </p>
                             </div>
-
-                            {!readOnly && (
-                              <div className="flex justify-end">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateState.mutate({
-                                      mediaId: item.id,
-                                      status: 'watching',
-                                      progressText: progressTag,
-                                    })
-                                  }
-                                  className={`rounded-full border px-3 py-1 text-[11px] transition ${
-                                    isCurrent
-                                      ? 'border-sky-300/60 bg-sky-400/20 text-sky-100'
-                                      : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/15'
-                                  }`}
-                                >
-                                  {isCurrent ? '当前看到这里' : '看到这集'}
-                                </button>
-                              </div>
-                            )}
                           </div>
                         </div>
                       );
@@ -1145,31 +1116,18 @@ export function DetailPage() {
           )}
 
           {/* Lightweight Personal Rating & Note Box */}
-          {tab === 'overview' && (!readOnly ? (
-            <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl border border-white/[0.08] bg-[#13151B] p-5">
+          {tab === 'overview' && (user ? (
+            <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl bg-[#13151B] p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-white">
                   {lang === 'zh' ? '我的评分与短评' : 'Personal Rating & Note'}
                 </h2>
                 {item.userState?.personalRating && (
-                  <span className="text-xs font-semibold text-amber-300 tabular-nums">
-                    当前 {item.userState.personalRating} / 10
+                  <span className="font-['Outfit',sans-serif] text-[13px] font-semibold text-[#E8CF9C] tabular-nums">
+                    {item.userState.personalRating} / 10
                   </span>
                 )}
               </div>
-
-              {item.mediaType === 'tv' && (
-                <div className="mb-3">
-                  <input
-                    value={progressDraft}
-                    onChange={(e) => setProgressDraft(e.target.value)}
-                    placeholder={
-                      item.userState?.progressText || (lang === 'zh' ? '追剧进度，如 看到 S02E04' : 'Progress, e.g. S02E04')
-                    }
-                    className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
-                  />
-                </div>
-              )}
 
               <div className="mb-3 flex flex-wrap gap-1.5">
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
@@ -1179,8 +1137,8 @@ export function DetailPage() {
                       key={n}
                       type="button"
                       onClick={() => setRatingDraft(n)}
-                      className={`h-8 w-8 rounded-lg text-xs font-semibold tabular-nums transition ${
-                        active ? 'bg-white text-black' : 'bg-white/[0.06] text-zinc-300 hover:bg-white/15'
+                      className={`h-8 w-8 rounded-lg font-['Outfit',sans-serif] text-[13px] font-semibold tabular-nums transition ${
+                        active ? 'bg-[#E8CF9C] text-[#0B0C10]' : 'bg-white/[0.06] text-zinc-300 hover:bg-white/15'
                       }`}
                     >
                       {n}
@@ -1196,7 +1154,7 @@ export function DetailPage() {
                 placeholder={
                   item.userState?.note || (lang === 'zh' ? '记一两句观后感（可选）...' : 'Write a short note...')
                 }
-                className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+                className="w-full rounded-xl bg-black/40 px-3 py-2 text-base text-white placeholder-zinc-500 outline-none focus:bg-black/60 md:text-[13px]"
               />
               <button
                 type="button"
@@ -1206,33 +1164,35 @@ export function DetailPage() {
                     status: currentStatus ?? (item.mediaType === 'tv' ? 'watching' : 'watched'),
                     personalRating: ratingDraft ?? item.userState?.personalRating ?? null,
                     note: noteDraft || item.userState?.note || null,
-                    progressText: progressDraft || item.userState?.progressText || null,
                   });
                   setNoteDraft('');
-                  setProgressDraft('');
                 }}
-                className="mt-3 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200"
+                className="mt-3 rounded-full bg-white px-4 py-1.5 text-[13px] font-semibold text-[#0B0C10] hover:bg-zinc-200"
               >
                 {lang === 'zh' ? '保存记录' : 'Save Note'}
               </button>
             </motion.section>
-          ) : (item.userState?.personalRating || item.userState?.note) ? (
-            <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl border border-white/[0.08] bg-[#13151B] p-5">
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-white">
-                  {lang === 'zh' ? '站长评分与短评' : 'Curator Rating & Note'}
-                </h2>
-                {item.userState?.personalRating && (
-                  <span className="text-xs font-semibold text-amber-300 tabular-nums">
-                    ★ {item.userState.personalRating} / 10
-                  </span>
-                )}
+          ) : (
+            <motion.section {...sectionRevealProps} className="max-w-2xl rounded-2xl bg-[#13151B] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    {lang === 'zh' ? '记录个人评分与短评' : 'Personal Rating & Note'}
+                  </h2>
+                  <p className="mt-1 text-[13px] text-zinc-400">
+                    {lang === 'zh' ? '登录后可保存个人 1–10 分评分、观影日期与短评。' : 'Sign in to save personal ratings and notes.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => requireAuth(() => {})}
+                  className="rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-[#0B0C10] transition hover:bg-zinc-200"
+                >
+                  {lang === 'zh' ? '登录后记录' : 'Sign In'}
+                </button>
               </div>
-              {item.userState?.note && (
-                <p className="text-xs leading-relaxed text-zinc-300">{item.userState.note}</p>
-              )}
             </motion.section>
-          ) : null)}
+          ))}
 
           {(tab === 'overview' || tab === 'similar') && item.similar.length > 0 && (
             <motion.section {...(tab === 'overview' ? sectionRevealProps : {})}>

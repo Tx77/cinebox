@@ -707,10 +707,12 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
   const cleanTitle = (filmTitle ?? '').trim();
   const open = hasTmdb || cleanTitle.length > 0;
 
+  const { user, userScope } = useApp();
   const dossierQuery = useQuery({
     queryKey: [
       'awards',
       'film',
+      userScope,
       awardBody,
       mediaType ?? 'default',
       hasTmdb ? tmdbId : `title:${cleanTitle.toLowerCase()}`,

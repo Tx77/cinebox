@@ -7,11 +7,11 @@ import { useApp } from '../context/AppContext';
 import { CinemaImage } from '../components/CinemaImage';
 
 export function PeoplePage() {
-  const { lang, readOnly } = useApp();
+  const { lang, user, userScope } = useApp();
   const [q, setQ] = useState('');
 
   const peopleQuery = useQuery({
-    queryKey: ['people', q],
+    queryKey: ['people', userScope, q],
     queryFn: () => api.getPeople(q),
   });
 
@@ -59,7 +59,7 @@ export function PeoplePage() {
               <div className="truncate text-sm font-semibold text-white">{p.nameZh || p.nameOriginal}</div>
               <div className="truncate text-[11px] text-zinc-400">{p.nameOriginal}</div>
               <div className="mt-1.5 text-[11px] text-zinc-500 tabular-nums">
-                {readOnly
+                {!user
                   ? lang === 'zh' ? `收录 ${p.worksCount} 部` : `${p.worksCount} works`
                   : lang === 'zh'
                     ? `已看 ${p.watchedCount} / ${p.worksCount} 部`

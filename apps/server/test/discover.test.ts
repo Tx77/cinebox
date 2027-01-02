@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DiscoverCollectionDetail, DiscoverPayload } from '@cinebox/shared';
 import { createCineboxApp } from '../src/app.js';
+import { authHeaders, setupAdminSession } from './helpers.js';
 
 const BANNED_AI_TERMS = [
   '群雄逐鹿',
@@ -33,7 +34,7 @@ function utcOffsetDay(offsetDays: number, now = new Date()): string {
   return new Date(base).toISOString().slice(0, 10);
 }
 
-function seedRichFixture(ctx: ReturnType<typeof createCineboxApp>, curatedDay: string): void {
+function seedRichFixture(ctx: ReturnType<typeof createCineboxApp>, curatedDay: string, userId = 1): void {
   const db = ctx.db;
   const currentYear = Number(curatedDay.slice(0, 4));
   const currentMonth = curatedDay.slice(5, 7);
@@ -55,7 +56,8 @@ function seedRichFixture(ctx: ReturnType<typeof createCineboxApp>, curatedDay: s
     VALUES (?, ?, ?, ?, ?)
   `);
   const insertState = db.prepare(`
-    INSERT OR REPLACE INTO user_states (media_id, status) VALUES (?, ?)
+    INSERT OR REPLACE INTO userdata.user_states (user_id, tmdb_id, media_type, status)
+    SELECT ?, tmdb_id, media_type, ? FROM media_items WHERE id = ?
   `);
   const insertCeremony = db.prepare(`
     INSERT OR IGNORE INTO award_ceremonies (award_body, ceremony_number, ceremony_year, status, synced_at)
@@ -140,7 +142,7 @@ function seedRichFixture(ctx: ReturnType<typeof createCineboxApp>, curatedDay: s
     insertGenre.run(mediaId, 'drama');
 
     if (i <= 10 || i === 13 || i === 14) {
-      insertState.run(mediaId, 'watched');
+      insertState.run(userId, 'watched', mediaId);
     }
   }
 
@@ -282,11 +284,12 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
   it('curates large fixture deterministically with seed reshuffling, anti-collision, vibe backfill, duos soft dedup, studio merge, and readOnly gating', async () => {
     const today = shanghaiDay();
     const { ctx, dir } = createTempApp();
-    seedRichFixture(ctx, today);
+    const { cookie, userId } = await setupAdminSession(ctx);
+    seedRichFixture(ctx, today, userId);
 
     // 1. Determinism
-    const r1 = (await (await ctx.app.request(`/api/discover?day=${today}`)).json()) as DiscoverPayload;
-    const r2 = (await (await ctx.app.request(`/api/discover?day=${today}`)).json()) as DiscoverPayload;
+    const r1 = (await (await ctx.app.request(`/api/discover?day=${today}`, { headers: authHeaders(cookie) })).json()) as DiscoverPayload;
+    const r2 = (await (await ctx.app.request(`/api/discover?day=${today}`, { headers: authHeaders(cookie) })).json()) as DiscoverPayload;
     assert.equal(r1.curatedDay, today);
     assert.equal(r1.seed, today);
     assert.equal(r1.isCustomSeed, false);
@@ -401,7 +404,11 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
 
   it('supports demo small-library fallback cleanly without crashing', async () => {
     const { ctx } = createTempApp();
-    const seedRes = await ctx.app.request('/api/admin/seed-demo', { method: 'POST' });
+    const { cookie } = await setupAdminSession(ctx);
+    const seedRes = await ctx.app.request('/api/admin/seed-demo', {
+      method: 'POST',
+      headers: authHeaders(cookie),
+    });
     assert.equal(seedRes.status, 200);
 
     const res = await ctx.app.request('/api/discover');
@@ -422,7 +429,8 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
     const today = shanghaiDay();
     const mm = today.slice(5, 7);
     const { ctx, dir } = createTempApp();
-    seedRichFixture(ctx, today);
+    const { cookie, userId } = await setupAdminSession(ctx);
+    seedRichFixture(ctx, today, userId);
 
     // Seed vibe tag so vibe-* slug is also covered
     const insertVibe = ctx.db.prepare(`INSERT OR IGNORE INTO media_vibe_tags (media_id, tag) VALUES (?, ?)`);
@@ -430,13 +438,13 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
       insertVibe.run(id, '冷峻夜色');
     }
 
-    const overview = (await (await ctx.app.request(`/api/discover?day=${today}`)).json()) as DiscoverPayload;
+    const overview = (await (await ctx.app.request(`/api/discover?day=${today}`, { headers: authHeaders(cookie) })).json()) as DiscoverPayload;
     assert.ok(overview.duos.length >= 1);
     const sampleDuo = overview.duos[0];
 
     // 1. Every collection card count on /api/discover MUST equal collection detail stats.totalCount
     for (const card of overview.collections) {
-      const res = await ctx.app.request(`/api/discover/collections/${encodeURIComponent(card.slug)}?day=${today}`);
+      const res = await ctx.app.request(`/api/discover/collections/${encodeURIComponent(card.slug)}?day=${today}`, { headers: authHeaders(cookie) });
       assert.equal(res.status, 200, `slug ${card.slug} should return 200`);
       const detail = (await res.json()) as DiscoverCollectionDetail;
       assert.equal(detail.stats.totalCount, card.count, `count mismatch for ${card.slug}`);
@@ -462,7 +470,7 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
     ];
 
     for (const tc of cases) {
-      const res = await ctx.app.request(`/api/discover/collections/${tc.slug}?day=${today}`);
+      const res = await ctx.app.request(`/api/discover/collections/${tc.slug}?day=${today}`, { headers: authHeaders(cookie) });
       assert.equal(res.status, 200, `expected 200 for ${tc.slug}`);
       const detail = (await res.json()) as DiscoverCollectionDetail;
       assert.equal(detail.defaultView, tc.expectedView, `wrong defaultView for ${tc.slug}`);

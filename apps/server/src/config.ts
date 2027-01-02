@@ -179,17 +179,18 @@ export class ConfigManager {
     return this.config;
   }
 
-  getPublic(): AppConfigPublic {
+  getPublic(opts?: { includeAdminSecrets?: boolean }): AppConfigPublic {
     const c = this.config;
-    if (this.readOnly) {
+    const hideSecrets = this.readOnly || opts?.includeAdminSecrets === false;
+    if (hideSecrets) {
       return {
-        readOnly: true,
+        readOnly: this.readOnly,
         port: c.port,
         hasTmdbApiKey: false,
         tmdbApiKeyMasked: '',
         proxyUrl: '',
         watchRegions: c.watchRegions,
-        authEnabled: Boolean(c.authPassword),
+        authEnabled: false,
         defaultCopyFormat: c.defaultCopyFormat,
         customLinks: c.customLinks,
         ai: {

@@ -1,10 +1,11 @@
 import { Hono } from 'hono';
 import type { PersonDetail, PersonSummary } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, type RawMediaRow } from '../db/mapper.js';
+import { hydrateMediaCards, mediaSelectWithUser, mediaUrlFromPath, safeUserId, type RawMediaRow } from '../db/mapper.js';
 import type { TmdbService } from '../services/tmdb.js';
 import type { ConfigManager } from '../config.js';
 import { getPersonAwardSummaries } from './awards.js';
+import { getCurrentUserId } from './auth.js';
 
 export function createPeopleRoutes(
   db: CineboxDb,
@@ -15,6 +16,8 @@ export function createPeopleRoutes(
 
   app.get('/people', (c) => {
     const q = (c.req.query('q') || '').trim();
+    const userId = getCurrentUserId(c);
+    const uid = safeUserId(userId);
     const params: (string | number)[] = [];
     let where = '';
     if (q) {
@@ -22,15 +25,25 @@ export function createPeopleRoutes(
       params.push(`%${q}%`, `%${q}%`);
     }
 
+    const userSelect =
+      uid > 0
+        ? `COUNT(DISTINCT CASE WHEN u.status = 'watched' THEN mc.media_id END) AS watched_count,
+           COUNT(DISTINCT CASE WHEN u.status = 'watchlist' THEN mc.media_id END) AS watchlist_count`
+        : `0 AS watched_count, 0 AS watchlist_count`;
+    const userJoin =
+      uid > 0
+        ? `LEFT JOIN media_items m ON m.id = mc.media_id
+           LEFT JOIN userdata.user_states u ON u.user_id = ${uid} AND u.tmdb_id = m.tmdb_id AND u.media_type = m.media_type`
+        : '';
+
     const rows = db
       .prepare(
         `SELECT p.id, p.tmdb_person_id, p.name_zh, p.name_original, p.profile_path, p.known_for_role,
                 COUNT(DISTINCT mc.media_id) AS works_count,
-                COUNT(DISTINCT CASE WHEN u.status = 'watched' THEN mc.media_id END) AS watched_count,
-                COUNT(DISTINCT CASE WHEN u.status = 'watchlist' THEN mc.media_id END) AS watchlist_count
+                ${userSelect}
          FROM people p
          LEFT JOIN media_credits mc ON mc.person_id = p.id
-         LEFT JOIN user_states u ON u.media_id = mc.media_id
+         ${userJoin}
          ${where}
          GROUP BY p.id
          ORDER BY works_count DESC, p.id ASC
@@ -69,9 +82,10 @@ export function createPeopleRoutes(
       }
     }
 
+    const userId = getCurrentUserId(c);
     const workRows = db
       .prepare(
-        `${MEDIA_SELECT_WITH_USER}
+        `${mediaSelectWithUser(userId)}
          JOIN media_credits mc ON mc.media_id = m.id
          WHERE mc.person_id = ?
          GROUP BY m.id

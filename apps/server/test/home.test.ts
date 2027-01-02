@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { HomePayload, TonightPickResponse } from '@cinebox/shared';
 import { createCineboxApp } from '../src/app.js';
+import { authHeaders, setupAdminSession } from './helpers.js';
 
 function shanghaiDay(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -90,18 +91,26 @@ describe('Home Curation Engine & Tonight Picker', () => {
 
   it('curates the 18-item demo DB deterministically with seed reshuffling, day validation, cold-start guard, and no-repeat picking', async () => {
     const { ctx } = createTempApp();
-    const seedRes = await ctx.app.request('/api/admin/seed-demo', { method: 'POST' });
+    const { cookie, userId } = await setupAdminSession(ctx);
+    const seedRes = await ctx.app.request('/api/admin/seed-demo', {
+      method: 'POST',
+      headers: authHeaders(cookie),
+    });
     assert.equal(seedRes.status, 200);
 
     const today = shanghaiDay();
     const skippedRow = ctx.db
-      .prepare(`SELECT media_id FROM user_states WHERE status = 'skipped' LIMIT 1`)
-      .get() as { media_id: number };
+      .prepare(
+        `SELECT m.id AS media_id FROM userdata.user_states u
+         JOIN media_items m ON m.tmdb_id = u.tmdb_id AND m.media_type = u.media_type
+         WHERE u.user_id = ? AND u.status = 'skipped' LIMIT 1`
+      )
+      .get(userId) as { media_id: number };
     assert.ok(skippedRow, 'demo seed should include 1 skipped item');
 
     // 1. Same-day determinism
-    const h1 = (await (await ctx.app.request(`/api/home?day=${today}`)).json()) as HomePayload;
-    const h2 = (await (await ctx.app.request(`/api/home?day=${today}`)).json()) as HomePayload;
+    const h1 = (await (await ctx.app.request(`/api/home?day=${today}`, { headers: authHeaders(cookie) })).json()) as HomePayload;
+    const h2 = (await (await ctx.app.request(`/api/home?day=${today}`, { headers: authHeaders(cookie) })).json()) as HomePayload;
     assert.equal(h1.curatedDay, today);
     assert.equal(h1.isCustomSeed, false);
     assert.equal(h1.seed, today);
@@ -186,7 +195,7 @@ describe('Home Curation Engine & Tonight Picker', () => {
     for (let i = 0; i < 5; i++) {
       const qs = new URLSearchParams({ mood: 'all', day: today });
       if (pickedAll.length > 0) qs.set('exclude', pickedAll.join(','));
-      const res = (await (await ctx.app.request(`/api/home/tonight?${qs.toString()}`)).json()) as TonightPickResponse;
+      const res = (await (await ctx.app.request(`/api/home/tonight?${qs.toString()}`, { headers: authHeaders(cookie) })).json()) as TonightPickResponse;
       lastMoods = res.availableMoods;
       assert.ok(res.item, `expected pick on draw ${i + 1}`);
       assert.ok(res.item.credits.length <= 3);
@@ -203,13 +212,13 @@ describe('Home Curation Engine & Tonight Picker', () => {
     for (let i = 0; i < 3; i++) {
       const qs = new URLSearchParams({ mood: 'watchlist', day: today });
       if (wlPicked.length > 0) qs.set('exclude', wlPicked.join(','));
-      const res = (await (await ctx.app.request(`/api/home/tonight?${qs.toString()}`)).json()) as TonightPickResponse;
+      const res = (await (await ctx.app.request(`/api/home/tonight?${qs.toString()}`, { headers: authHeaders(cookie) })).json()) as TonightPickResponse;
       assert.ok(res.item);
       assert.equal(wlPicked.includes(res.item.media.id), false);
       wlPicked.push(res.item.media.id);
     }
     const wlReset = (await (
-      await ctx.app.request(`/api/home/tonight?mood=watchlist&day=${today}&exclude=${wlPicked.join(',')}`)
+      await ctx.app.request(`/api/home/tonight?mood=watchlist&day=${today}&exclude=${wlPicked.join(',')}`, { headers: authHeaders(cookie) })
     ).json()) as TonightPickResponse;
     assert.ok(wlReset.item);
     assert.notEqual(wlReset.item.media.id, wlPicked[wlPicked.length - 1], 'reset must avoid immediately previous pick');
@@ -219,13 +228,13 @@ describe('Home Curation Engine & Tonight Picker', () => {
     for (let i = 0; i < 3; i++) {
       const qs = new URLSearchParams({ status: 'watchlist' });
       if (randPicked.length > 0) qs.set('exclude', randPicked.join(','));
-      const res = (await (await ctx.app.request(`/api/lists/random?${qs.toString()}`)).json()) as { item: { id: number } | null };
+      const res = (await (await ctx.app.request(`/api/lists/random?${qs.toString()}`, { headers: authHeaders(cookie) })).json()) as { item: { id: number } | null };
       assert.ok(res.item);
       assert.equal(randPicked.includes(res.item.id), false);
       randPicked.push(res.item.id);
     }
     const randReset = (await (
-      await ctx.app.request(`/api/lists/random?status=watchlist&exclude=${randPicked.join(',')}`)
+      await ctx.app.request(`/api/lists/random?status=watchlist&exclude=${randPicked.join(',')}`, { headers: authHeaders(cookie) })
     ).json()) as { item: { id: number } | null };
     assert.ok(randReset.item);
     assert.notEqual(randReset.item.id, randPicked[randPicked.length - 1]);
@@ -235,7 +244,11 @@ describe('Home Curation Engine & Tonight Picker', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cinebox-home-ro-'));
     tempDirs.push(dir);
     const writer = createCineboxApp({ dataDir: dir });
-    const seedRes = await writer.app.request('/api/admin/seed-demo', { method: 'POST' });
+    const { cookie: wCookie } = await setupAdminSession(writer);
+    const seedRes = await writer.app.request('/api/admin/seed-demo', {
+      method: 'POST',
+      headers: authHeaders(wCookie),
+    });
     assert.equal(seedRes.status, 200);
     writer.db.close();
 
@@ -419,16 +432,21 @@ describe('Home Curation Engine & Tonight Picker', () => {
       )
       .run(futureYear, futureDate);
     const upcomingId = Number(res.lastInsertRowid);
-    ctx.db.prepare(`INSERT INTO user_states (media_id, status) VALUES (?, 'watchlist')`).run(upcomingId);
+    const { cookie, userId } = await setupAdminSession(ctx);
+    ctx.db
+      .prepare(
+        `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status) VALUES (?, 777001, 'movie', 'watchlist')`
+      )
+      .run(userId);
 
-    const tonightAll = (await (await ctx.app.request(`/api/home/tonight?mood=all&day=${today}`)).json()) as TonightPickResponse;
+    const tonightAll = (await (await ctx.app.request(`/api/home/tonight?mood=all&day=${today}`, { headers: authHeaders(cookie) })).json()) as TonightPickResponse;
     assert.equal(tonightAll.item, null);
     assert.deepEqual(tonightAll.availableMoods, []);
 
-    const tonightWl = (await (await ctx.app.request(`/api/home/tonight?mood=watchlist&day=${today}`)).json()) as TonightPickResponse;
+    const tonightWl = (await (await ctx.app.request(`/api/home/tonight?mood=watchlist&day=${today}`, { headers: authHeaders(cookie) })).json()) as TonightPickResponse;
     assert.equal(tonightWl.item, null);
 
-    const listRand = (await (await ctx.app.request('/api/lists/random?status=watchlist')).json()) as { item: { id: number } | null };
+    const listRand = (await (await ctx.app.request('/api/lists/random?status=watchlist', { headers: authHeaders(cookie) })).json()) as { item: { id: number } | null };
     assert.equal(listRand.item, null);
   });
 

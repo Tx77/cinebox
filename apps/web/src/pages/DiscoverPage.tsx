@@ -21,7 +21,7 @@ function makeSeed(): string {
 }
 
 export function DiscoverPage() {
-  const { lang } = useApp();
+  const { lang, userScope } = useApp();
   const [searchParams] = useSearchParams();
   const focusParam = searchParams.get('focus');
 
@@ -29,7 +29,7 @@ export function DiscoverPage() {
   const [shuffleState, setShuffleState] = useState<{ seed: string; exclude: string[] } | null>(null);
 
   const discoverQuery = useQuery({
-    queryKey: ['discover', localDay, shuffleState?.seed ?? ''],
+    queryKey: ['discover', userScope, localDay, shuffleState?.seed ?? ''],
     queryFn: () =>
       api.getDiscover({
         day: localDay,

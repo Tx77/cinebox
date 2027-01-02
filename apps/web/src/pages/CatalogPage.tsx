@@ -30,7 +30,7 @@ interface CatalogPageProps {
 const FEATURED_GENRES = GENRE_DEFS.slice(0, 10);
 
 export function CatalogPage({ presetType }: CatalogPageProps) {
-  const { lang, openTrailer, toast, readOnly } = useApp();
+  const { lang, openTrailer, toast, user, userScope, requireAuth } = useApp();
   const updateState = useUpdateMediaState();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -83,7 +83,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   }, [section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched, presetType, setSearchParams]);
 
   const catalogQuery = useInfiniteQuery({
-    queryKey: ['catalog', section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched],
+    queryKey: ['catalog', userScope, section, topScope, type, genre, region, yearStop, provider, studio, vibe, sort, minRating, hideWatched],
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
       api.getCatalog({
@@ -108,7 +108,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
   });
 
   const countQuery = useQuery({
-    queryKey: ['catalog-count', section, topScope, type, genre, region, yearStop, provider, studio, vibe, minRating, hideWatched],
+    queryKey: ['catalog-count', userScope, section, topScope, type, genre, region, yearStop, provider, studio, vibe, minRating, hideWatched],
     queryFn: () =>
       api.getCatalogCount({
         section: section || undefined,
@@ -314,7 +314,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
             ]}
           />
 
-          {!readOnly && (
+          {Boolean(user) && (
             <button
               type="button"
               onClick={() => setHideWatched((v) => !v)}
@@ -600,7 +600,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                 />
               </div>
 
-              {!readOnly && (
+              {Boolean(user) && (
                 <label className="flex items-center justify-between text-xs text-zinc-300">
                   <span>{lang === 'zh' ? '隐藏已看作品' : 'Hide Watched'}</span>
                   <input
@@ -653,30 +653,28 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               >
                 <Play className="h-4 w-4 fill-current" /> 播放预告
               </button>
-              {!readOnly && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateState.mutate({ mediaId: longPressItem.id, status: 'watchlist' });
-                      setLongPressItem(null);
-                    }}
-                    className="rounded-xl border border-white/15 bg-white/10 py-2.5 text-white"
-                  >
-                    加入想看
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateState.mutate({ mediaId: longPressItem.id, status: 'watched' });
-                      setLongPressItem(null);
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-zinc-100"
-                  >
-                    <Check className="h-4 w-4" /> 标记已看
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = longPressItem;
+                  setLongPressItem(null);
+                  requireAuth(() => updateState.mutate({ mediaId: target.id, status: 'watchlist' }));
+                }}
+                className="rounded-xl border border-white/15 bg-white/10 py-2.5 text-white"
+              >
+                加入想看
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = longPressItem;
+                  setLongPressItem(null);
+                  requireAuth(() => updateState.mutate({ mediaId: target.id, status: 'watched' }));
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2.5 text-zinc-100"
+              >
+                <Check className="h-4 w-4" /> 标记已看
+              </button>
               <button
                 type="button"
                 onClick={async () => {

@@ -22,6 +22,7 @@ import type { QuotaGuard } from '../services/quota.js';
 import { parseAwardBody } from '@cinebox/shared';
 import type { AwardsSyncService } from '../services/awards-sync.js';
 import { importAwardSeed } from '../services/awards-seed.js';
+import { getCurrentUser } from './auth.js';
 
 const configPatchSchema = z.object({
   tmdbApiKey: z.string().optional(),
@@ -145,7 +146,8 @@ export function createAdminRoutes(
   });
 
   app.get('/config', (c) => {
-    return c.json(configManager.getPublic());
+    const user = getCurrentUser(c);
+    return c.json(configManager.getPublic({ includeAdminSecrets: user?.role === 'admin' }));
   });
 
   app.patch('/config', async (c) => {
@@ -316,26 +318,32 @@ export function createAdminRoutes(
   });
 
   app.get('/admin/export', (c) => {
+    const user = getCurrentUser(c);
+    if (!user) return c.json({ error: '请先登录', authRequired: true }, 401);
+
     const stateRows = db
       .prepare(
-        `SELECT m.tmdb_id, m.media_type, m.title_original,
-                u.status, u.progress_text, u.personal_rating, u.note, u.updated_at
-         FROM user_states u
-         JOIN media_items m ON m.id = u.media_id
+        `SELECT u.tmdb_id, u.media_type, COALESCE(m.title_original, '') AS title_original,
+                u.status, u.personal_rating, u.note, u.watched_at, u.updated_at
+         FROM userdata.user_states u
+         LEFT JOIN media_items m ON m.tmdb_id = u.tmdb_id AND m.media_type = u.media_type
+         WHERE u.user_id = ?
          ORDER BY u.updated_at DESC`
       )
-      .all() as any[];
+      .all(user.id) as any[];
 
     const colRows = db
-      .prepare(`SELECT id, name, description FROM collections ORDER BY updated_at DESC`)
-      .all() as { id: number; name: string; description: string | null }[];
+      .prepare(
+        `SELECT id, name, description, is_pinned FROM userdata.collections
+         WHERE user_id = ? ORDER BY is_pinned DESC, sort_order ASC, updated_at DESC`
+      )
+      .all(user.id) as { id: number; name: string; description: string | null; is_pinned: number }[];
 
     const getColItems = db.prepare(
-      `SELECT m.tmdb_id, m.media_type
-       FROM collection_items ci
-       JOIN media_items m ON m.id = ci.media_id
+      `SELECT ci.tmdb_id, ci.media_type, ci.sort_order
+       FROM userdata.collection_items ci
        WHERE ci.collection_id = ?
-       ORDER BY ci.added_at DESC`
+       ORDER BY ci.sort_order ASC, ci.added_at DESC`
     );
 
     const payload: BackupPayload = {
@@ -346,17 +354,26 @@ export function createAdminRoutes(
         mediaType: r.media_type,
         titleOriginal: r.title_original,
         status: r.status,
-        progressText: r.progress_text ?? null,
         personalRating: r.personal_rating ?? null,
         note: r.note ?? null,
+        watchedAt: r.watched_at ?? null,
         updatedAt: r.updated_at,
       })),
       collections: colRows.map((col) => {
-        const items = getColItems.all(col.id) as { tmdb_id: number; media_type: 'movie' | 'tv' }[];
+        const items = getColItems.all(col.id) as {
+          tmdb_id: number;
+          media_type: 'movie' | 'tv';
+          sort_order: number;
+        }[];
         return {
           name: col.name,
           description: col.description ?? null,
-          items: items.map((i) => ({ tmdbId: Number(i.tmdb_id), mediaType: i.media_type })),
+          isPinned: Boolean(col.is_pinned),
+          items: items.map((i) => ({
+            tmdbId: Number(i.tmdb_id),
+            mediaType: i.media_type,
+            sortOrder: Number(i.sort_order || 0),
+          })),
         };
       }),
     };
@@ -369,6 +386,9 @@ export function createAdminRoutes(
   });
 
   app.post('/admin/import-backup', async (c) => {
+    const user = getCurrentUser(c);
+    if (!user) return c.json({ error: '请先登录', authRequired: true }, 401);
+
     const parsed = backupPayloadSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ error: '备份文件格式不正确', details: parsed.error.flatten() }, 400);
@@ -376,59 +396,59 @@ export function createAdminRoutes(
 
     const data = parsed.data;
     const summary = withTransaction(db, () => {
-      const findMedia = db.prepare(`SELECT id FROM media_items WHERE tmdb_id = ? AND media_type = ?`);
       const upsertState = db.prepare(
-        `INSERT INTO user_states (media_id, status, progress_text, personal_rating, note, updated_at)
-         VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
-         ON CONFLICT(media_id) DO UPDATE SET
+        `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+         ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
            status = excluded.status,
-           progress_text = excluded.progress_text,
            personal_rating = excluded.personal_rating,
            note = excluded.note,
+           watched_at = excluded.watched_at,
            updated_at = excluded.updated_at`
       );
 
       let restoredStates = 0;
       let skippedStates = 0;
       for (const s of data.userStates) {
-        const m = findMedia.get(s.tmdbId, s.mediaType) as { id: number } | undefined;
-        if (!m) {
-          skippedStates++;
-          continue;
-        }
+        const watchedAt =
+          s.status === 'watched'
+            ? (s.updatedAt && /^\d{4}-\d{2}-\d{2}/.test(s.updatedAt) ? s.updatedAt.slice(0, 10) : null)
+            : null;
         upsertState.run(
-          m.id,
+          user.id,
+          s.tmdbId,
+          s.mediaType,
           s.status,
-          s.progressText ?? null,
           s.personalRating ?? null,
           s.note ?? null,
+          watchedAt,
           s.updatedAt ?? null
         );
         restoredStates++;
       }
 
-      const findCol = db.prepare(`SELECT id FROM collections WHERE name = ? LIMIT 1`);
-      const insertCol = db.prepare(`INSERT INTO collections (name, description) VALUES (?, ?)`);
+      const findCol = db.prepare(`SELECT id FROM userdata.collections WHERE user_id = ? AND name = ? LIMIT 1`);
+      const insertCol = db.prepare(
+        `INSERT INTO userdata.collections (user_id, name, description) VALUES (?, ?, ?)`
+      );
       const insertColItem = db.prepare(
-        `INSERT OR IGNORE INTO collection_items (collection_id, media_id) VALUES (?, ?)`
+        `INSERT OR IGNORE INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, ?, ?, 0)`
       );
 
       let restoredCollections = 0;
       let restoredCollectionItems = 0;
       for (const col of data.collections) {
-        const existing = findCol.get(col.name) as { id: number } | undefined;
+        const existing = findCol.get(user.id, col.name) as { id: number } | undefined;
         let colId: number;
         if (existing) {
           colId = existing.id;
         } else {
-          const ins = insertCol.run(col.name, col.description ?? null);
+          const ins = insertCol.run(user.id, col.name, col.description ?? null);
           colId = Number(ins.lastInsertRowid);
           restoredCollections++;
         }
         for (const item of col.items) {
-          const m = findMedia.get(item.tmdbId, item.mediaType) as { id: number } | undefined;
-          if (!m) continue;
-          const res = insertColItem.run(colId, m.id);
+          const res = insertColItem.run(colId, item.tmdbId, item.mediaType);
           if (Number(res.changes ?? 0) > 0) restoredCollectionItems++;
         }
       }
@@ -482,7 +502,8 @@ export function createAdminRoutes(
   });
 
   app.post('/admin/seed-demo', async (c) => {
-    const count = await seedDemoLibrary(db, configManager.mediaDir);
+    const user = getCurrentUser(c);
+    const count = await seedDemoLibrary(db, configManager.mediaDir, user?.id ?? null);
     return c.json({ ok: true, count });
   });
 

@@ -40,7 +40,6 @@ interface DemoItemDef {
   trailerTitle: string;
   userState?: {
     status: 'watching' | 'watchlist' | 'watched' | 'skipped';
-    progressText?: string;
     personalRating?: number;
     note?: string;
   };
@@ -109,7 +108,7 @@ const DEMO_ITEMS: DemoItemDef[] = [
     voteCount: 2890, popularity: 94.0, hero: true, sourceTag: 'trending',
     palette: ['#162630', '#314c59', '#0b1115'], motif: 'lighthouse',
     trailerKey: '6ZfuNTqbHE8', trailerTitle: '第二季先导预告',
-    userState: { status: 'watching', progressText: '看到 S02E04' },
+    userState: { status: 'watching' },
     seasons: [
       { seasonNumber: 1, name: '第一季', episodeCount: 8, airDate: '2024-10-12' },
       { seasonNumber: 2, name: '第二季', episodeCount: 8, airDate: '2026-09-05' },
@@ -164,7 +163,7 @@ const DEMO_ITEMS: DemoItemDef[] = [
     voteCount: 2560, popularity: 83.2, sourceTag: 'trending',
     palette: ['#0f2d2e', '#265c52', '#091114'], motif: 'fjord',
     trailerKey: '8g18jFHCLXk', trailerTitle: '第一季正式预告',
-    userState: { status: 'watching', progressText: '看到 S01E06' },
+    userState: { status: 'watching' },
     seasons: [{ seasonNumber: 1, name: '第一季', episodeCount: 8, airDate: '2025-12-01' }],
     directorIdx: 0, castIdxs: [3, 4], similarTmdbIds: [910002, 910003],
   },
@@ -493,7 +492,11 @@ function makeProfileSvg(name: string, palette: [string, string]): string {
   </svg>`;
 }
 
-export async function seedDemoLibrary(db: CineboxDb, mediaDir: string): Promise<number> {
+export async function seedDemoLibrary(
+  db: CineboxDb,
+  mediaDir: string,
+  userId?: number | null
+): Promise<number> {
   const demoDir = path.join(mediaDir, 'demo');
   fs.mkdirSync(demoDir, { recursive: true });
 
@@ -617,9 +620,13 @@ export async function seedDemoLibrary(db: CineboxDb, mediaDir: string): Promise<
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(media_id, season_number) DO UPDATE SET episode_count = excluded.episode_count`
     );
+    const targetUserId =
+      userId && Number.isSafeInteger(userId) && userId > 0
+        ? userId
+        : ((db.prepare(`SELECT id FROM userdata.users ORDER BY id ASC LIMIT 1`).get() as { id: number } | undefined)?.id ?? null);
     const upsertState = db.prepare(
-      `INSERT OR IGNORE INTO user_states (media_id, status, progress_text, personal_rating, note)
-       VALUES (?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO userdata.user_states (user_id, tmdb_id, media_type, status, personal_rating, note, watched_at)
+       VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? = 'watched' THEN date('now') ELSE NULL END)`
     );
 
     DEMO_ITEMS.forEach((item, idx) => {
@@ -691,13 +698,15 @@ export async function seedDemoLibrary(db: CineboxDb, mediaDir: string): Promise<
         }
       }
 
-      if (item.userState) {
+      if (item.userState && targetUserId) {
         upsertState.run(
-          id,
+          targetUserId,
+          item.tmdbId,
+          item.mediaType,
           item.userState.status,
-          item.userState.progressText ?? null,
           item.userState.personalRating ?? null,
-          item.userState.note ?? null
+          item.userState.note ?? null,
+          item.userState.status
         );
       }
 
@@ -720,17 +729,25 @@ export async function seedDemoLibrary(db: CineboxDb, mediaDir: string): Promise<
       });
     }
 
-    // Create a starter collection if none exist
-    const colCount = (db.prepare(`SELECT COUNT(*) AS cnt FROM collections`).get() as { cnt: number }).cnt;
-    if (colCount === 0) {
-      const res = db
-        .prepare(`INSERT INTO collections (name, description) VALUES (?, ?)`)
-        .run('雨夜科幻片单', '适合关灯戴耳机看的冷峻科幻与悬疑精选');
-      const colId = Number(res.lastInsertRowid);
-      const insertColItem = db.prepare(`INSERT OR IGNORE INTO collection_items (collection_id, media_id) VALUES (?, ?)`);
-      for (const tid of [910001, 910002, 910004, 910017]) {
-        const target = tmdbToLocal.get(tid);
-        if (target) insertColItem.run(colId, target.id);
+    // Create a starter collection if none exist for the target user
+    if (targetUserId) {
+      const colCount = (
+        db.prepare(`SELECT COUNT(*) AS cnt FROM userdata.collections WHERE user_id = ?`).get(targetUserId) as {
+          cnt: number;
+        }
+      ).cnt;
+      if (colCount === 0) {
+        const res = db
+          .prepare(`INSERT INTO userdata.collections (user_id, name, description) VALUES (?, ?, ?)`)
+          .run(targetUserId, '雨夜科幻片单', '适合关灯戴耳机看的冷峻科幻与悬疑精选');
+        const colId = Number(res.lastInsertRowid);
+        const insertColItem = db.prepare(
+          `INSERT OR IGNORE INTO userdata.collection_items (collection_id, tmdb_id, media_type, sort_order) VALUES (?, ?, ?, ?)`
+        );
+        [910001, 910002, 910004, 910017].forEach((tid, idx) => {
+          const target = tmdbToLocal.get(tid);
+          if (target) insertColItem.run(colId, tid, target.mediaType, idx);
+        });
       }
     }
 
@@ -753,7 +770,7 @@ export function clearDemoLibrary(db: CineboxDb, mediaDir: string): number {
 
     const res = db.prepare(`DELETE FROM media_items WHERE tmdb_id BETWEEN 910001 AND 910099`).run();
     db.prepare(`DELETE FROM people WHERE tmdb_person_id BETWEEN 900101 AND 900199`).run();
-    db.prepare(`DELETE FROM collections WHERE name = '雨夜科幻片单'`).run();
+    db.prepare(`DELETE FROM userdata.collections WHERE name = '雨夜科幻片单'`).run();
     db.prepare(`INSERT INTO sync_logs (action, status, message, items_added) VALUES ('clear-demo', 'ok', '已清除演示片库', 0)`).run();
     return Number(res.changes);
   });

@@ -1028,19 +1028,31 @@ export class TmdbService {
     return storedEpisodes.map(({ stillRemote: _r, ...rest }) => rest);
   }
 
-  async importFromTmdb(tmdbId: number, mediaType: MediaType, initialStatus?: UserStatus): Promise<number> {
+  async importFromTmdb(
+    tmdbId: number,
+    mediaType: MediaType,
+    initialStatus?: UserStatus,
+    userId?: number | null
+  ): Promise<number> {
     const mediaId = await this.syncMediaDetail(tmdbId, mediaType, 'manual', {
       cacheImages: true,
       interactive: true,
     });
-    if (initialStatus) {
+    if (initialStatus && userId && Number.isSafeInteger(userId) && userId > 0) {
       this.db
         .prepare(
-          `INSERT INTO user_states (media_id, status, updated_at)
-           VALUES (?, ?, datetime('now'))
-           ON CONFLICT(media_id) DO UPDATE SET status = excluded.status, updated_at = datetime('now')`
+          `INSERT INTO userdata.user_states (user_id, tmdb_id, media_type, status, watched_at, updated_at)
+           VALUES (?, ?, ?, ?, CASE WHEN ? = 'watched' THEN date('now') ELSE NULL END, datetime('now'))
+           ON CONFLICT(user_id, tmdb_id, media_type) DO UPDATE SET
+             status = excluded.status,
+             watched_at = CASE
+               WHEN excluded.status = 'watched' AND userdata.user_states.status != 'watched' THEN date('now')
+               WHEN excluded.status != 'watched' THEN NULL
+               ELSE userdata.user_states.watched_at
+             END,
+             updated_at = datetime('now')`
         )
-        .run(mediaId, initialStatus);
+        .run(userId, tmdbId, mediaType, initialStatus, initialStatus);
     }
     this.logSync('import', 'ok', `手动入库 ${mediaType}:${tmdbId}`, 1);
     return mediaId;
@@ -1529,9 +1541,8 @@ export class TmdbService {
     try {
       const watchingRows = this.db
         .prepare(
-          `SELECT m.tmdb_id, m.media_type FROM user_states u
-           JOIN media_items m ON m.id = u.media_id
-           WHERE u.status = 'watching' AND m.media_type = 'tv'`
+          `SELECT DISTINCT tmdb_id, media_type FROM userdata.user_states
+           WHERE status = 'watching' AND media_type = 'tv'`
         )
         .all() as { tmdb_id: number; media_type: MediaType }[];
 

@@ -254,17 +254,17 @@ function countGlobeOscarOverlap(db: CineboxDb, year: number): number {
   return Number(row?.cnt || 0);
 }
 
-function loadWatchedAwardCounts(db: CineboxDb): Map<AwardBody, number> {
+function loadWatchedAwardCounts(db: CineboxDb, userId: number): Map<AwardBody, number> {
   const rows = db
     .prepare(
-      `SELECT ma.award_body AS body, COUNT(DISTINCT m.id) AS cnt
+      `SELECT ma.award_body AS body, COUNT(DISTINCT ma.tmdb_id || ':' || ma.media_type) AS cnt
        FROM media_awards ma
-       JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
-       JOIN user_states u ON u.media_id = m.id AND u.status = 'watched'
+       JOIN userdata.user_states u
+         ON u.user_id = ? AND u.tmdb_id = ma.tmdb_id AND u.media_type = ma.media_type AND u.status = 'watched'
        WHERE ma.tmdb_id IS NOT NULL AND ma.is_winner = 1
        GROUP BY ma.award_body`
     )
-    .all() as { body: AwardBody; cnt: number }[];
+    .all(userId) as { body: AwardBody; cnt: number }[];
   const map = new Map<AwardBody, number>();
   for (const r of rows) {
     map.set(r.body, Number(r.cnt || 0));
@@ -278,10 +278,11 @@ function loadWatchedAwardCounts(db: CineboxDb): Map<AwardBody, number> {
  */
 export function buildAwardsShowcase(
   db: CineboxDb,
-  opts: { readOnly?: boolean } = {}
+  opts: { readOnly?: boolean; userId?: number | null } = {}
 ): AwardShowcaseEntry[] {
   const out: AwardShowcaseEntry[] = [];
-  const watchedCounts = opts.readOnly ? null : loadWatchedAwardCounts(db);
+  const uid = opts.userId && Number.isSafeInteger(opts.userId) && opts.userId > 0 ? opts.userId : null;
+  const watchedCounts = uid ? loadWatchedAwardCounts(db, uid) : null;
 
   for (const body of SHOWCASE_ORDER) {
     const stats = db
