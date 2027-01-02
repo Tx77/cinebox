@@ -1653,7 +1653,7 @@ export class TmdbService {
            AND ma.tmdb_id IS NOT NULL AND ma.tmdb_id > 0
            AND m.id IS NULL
          GROUP BY ma.tmdb_id, ma.media_type
-         ORDER BY body_rank ASC, has_win DESC, latest_year DESC, award_rows DESC, ma.tmdb_id ASC
+         ORDER BY has_win DESC, body_rank ASC, latest_year DESC, award_rows DESC, ma.tmdb_id ASC
          LIMIT ?`
       )
       .all(safeLimit) as {

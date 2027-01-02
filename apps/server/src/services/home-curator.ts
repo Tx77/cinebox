@@ -758,6 +758,11 @@ export function curateHomePayload(
   // --- Archaeology (daily rotating compliant theme, soft dedup) ---
   let chosenTheme: ArchaeologyThemeDef = CLASSIC_ARCHIVE_FALLBACK;
   let themeTotalCount = 0;
+  const heroExcludeArr = Array.from(heroIds);
+  const heroNotInSql =
+    heroExcludeArr.length > 0
+      ? ` AND m.id NOT IN (${heroExcludeArr.map(() => '?').join(',')})`
+      : '';
 
   if (totalItems >= 40) {
     const allThemes = buildArchaeologyThemes(currentMonth);
@@ -765,14 +770,16 @@ export function curateHomePayload(
     for (const theme of allThemes) {
       const row = db
         .prepare(
-          `SELECT COUNT(*) AS cnt
+          `SELECT COUNT(*) AS cnt,
+                  SUM(CASE WHEN 1=1${heroNotInSql} THEN 1 ELSE 0 END) AS non_hero_cnt
            FROM media_items m
            LEFT JOIN user_states u ON u.media_id = m.id
            WHERE ${NOT_SKIPPED_SQL} AND (${theme.whereSql})`
         )
-        .get(...theme.params) as { cnt: number };
+        .get(...heroExcludeArr, ...theme.params) as { cnt: number; non_hero_cnt: number | null };
       const cnt = Number(row.cnt || 0);
-      if (cnt >= 6) qualified.push({ theme, count: cnt });
+      const nonHeroCnt = Number(row.non_hero_cnt ?? cnt);
+      if (nonHeroCnt >= 6) qualified.push({ theme, count: cnt });
     }
     if (qualified.length > 0) {
       qualified.sort(
@@ -810,8 +817,11 @@ export function curateHomePayload(
           .all(...chosenTheme.params) as unknown as LiteCuratorRow[])
       : [];
 
+  const nonHeroArchPool = archPool.filter((row) => !heroIds.has(row.id));
+  const effectiveArchPool = nonHeroArchPool.length >= 6 ? nonHeroArchPool : archPool;
+
   const archPicked = pickWithSoftDedup(
-    archPool.map((row) => ({
+    effectiveArchPool.map((row) => ({
       item: row,
       score:
         0.4 * normRating(row.effective_rating) +

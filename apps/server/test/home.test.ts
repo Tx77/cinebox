@@ -473,15 +473,15 @@ describe('Home Curation Engine & Tonight Picker', () => {
         40 + i
       );
     }
-    // 15 recent movies (released within last 2 years)
+    // 15 recent movies (released within last 2 years, strictly in the past year-round)
     for (let i = 0; i < 15; i++) {
       insert.run(
         620001 + i,
         'movie',
         `近期佳作 ${i + 1}`,
         `Recent Hit ${i + 1}`,
-        currentYear - (i % 2),
-        `${currentYear - (i % 2)}-01-15`,
+        currentYear - 1 - (i % 2),
+        `${currentYear - 1 - (i % 2)}-06-15`,
         Number((7.9 + (i % 9) * 0.1).toFixed(1)),
         Number((7.9 + (i % 9) * 0.1).toFixed(1)),
         2000 + i * 150,
@@ -495,7 +495,7 @@ describe('Home Curation Engine & Tonight Picker', () => {
       '小样本虚高片',
       'Low Vote Hype',
       currentYear,
-      `${currentYear}-01-01`,
+      today,
       9.8,
       9.8,
       54,
