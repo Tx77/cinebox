@@ -349,6 +349,7 @@ export const OSCAR_CATEGORIES: AwardCategoryDef[] = [
     nameEn: 'Best Original Song',
     group: 'craft',
     order: 15,
+    allowMultiplePerTitle: true,
     wikidataQids: ['Q112243'],
   },
   {

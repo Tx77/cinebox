@@ -533,6 +533,25 @@ export class TmdbService {
     return detail.backdrop_path || null;
   }
 
+  private pickBestPoster(detail: any): string | null {
+    const posters: any[] = detail.images?.posters ?? [];
+    const valid = posters.filter((p) => p?.file_path);
+    if (valid.length === 0) return null;
+    const langRank = (lang: string | null | undefined) => {
+      if (lang === 'zh') return 0;
+      if (lang === 'en') return 1;
+      if (lang === null || lang === undefined) return 2;
+      return 3;
+    };
+    valid.sort((a, b) => {
+      const rA = langRank(a.iso_639_1);
+      const rB = langRank(b.iso_639_1);
+      if (rA !== rB) return rA - rB;
+      return (b.vote_average || 0) - (a.vote_average || 0) || (b.vote_count || 0) - (a.vote_count || 0);
+    });
+    return valid[0].file_path || null;
+  }
+
   private formatEpisodeStatus(detail: any): string | null {
     if (!detail.last_episode_to_air) {
       if (detail.status === 'Ended') return '已完结';
@@ -606,8 +625,8 @@ export class TmdbService {
         : null;
     const episodeStatus = isMovie ? null : this.formatEpisodeStatus(zh);
 
-    const backdropRemote = this.pickBestBackdrop(zh);
-    const posterRemote = zh.poster_path || null;
+    const backdropRemote = this.pickBestBackdrop(zh) || en?.backdrop_path || null;
+    const posterRemote = zh.poster_path || en?.poster_path || this.pickBestPoster(zh);
 
     let backdropLocal: string | null = backdropRemote ? getExpectedRelativePath(backdropRemote, 'backdrop') : null;
     let posterLocal: string | null = posterRemote ? getExpectedRelativePath(posterRemote, 'poster') : null;

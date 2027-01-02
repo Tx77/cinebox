@@ -109,7 +109,7 @@ export function buildAwardDedupeKey(input: {
       ? `p:${input.personTmdbId}`
       : `n:${normalizeAwardText(input.recipientName || '')}`;
     const notePart =
-      awardBody !== 'oscars' && input.characterOrNote
+      (awardBody !== 'oscars' || catKeyLower === 'best_original_song') && input.characterOrNote
         ? `:e:${normalizeAwardText(input.characterOrNote)}`
         : '';
     return `${filmPart}:${personPart}${notePart}`;
