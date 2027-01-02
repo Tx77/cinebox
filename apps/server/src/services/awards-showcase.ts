@@ -254,12 +254,34 @@ function countGlobeOscarOverlap(db: CineboxDb, year: number): number {
   return Number(row?.cnt || 0);
 }
 
+function loadWatchedAwardCounts(db: CineboxDb): Map<AwardBody, number> {
+  const rows = db
+    .prepare(
+      `SELECT ma.award_body AS body, COUNT(DISTINCT m.id) AS cnt
+       FROM media_awards ma
+       JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
+       JOIN user_states u ON u.media_id = m.id AND u.status = 'watched'
+       WHERE ma.tmdb_id IS NOT NULL AND ma.is_winner = 1
+       GROUP BY ma.award_body`
+    )
+    .all() as { body: AwardBody; cnt: number }[];
+  const map = new Map<AwardBody, number>();
+  for (const r of rows) {
+    map.set(r.body, Number(r.cnt || 0));
+  }
+  return map;
+}
+
 /**
  * Shared aggregator returning compact preview cards for all available award bodies
  * (oscars -> golden_globes -> emmys). Reused by both /api/discover and /api/home.
  */
-export function buildAwardsShowcase(db: CineboxDb): AwardShowcaseEntry[] {
+export function buildAwardsShowcase(
+  db: CineboxDb,
+  opts: { readOnly?: boolean } = {}
+): AwardShowcaseEntry[] {
   const out: AwardShowcaseEntry[] = [];
+  const watchedCounts = opts.readOnly ? null : loadWatchedAwardCounts(db);
 
   for (const body of SHOWCASE_ORDER) {
     const stats = db
@@ -390,7 +412,7 @@ export function buildAwardsShowcase(db: CineboxDb): AwardShowcaseEntry[] {
       ceremonyRangeLabelEn = `${formatCeremonyOrdinal(minN)}–${formatCeremonyOrdinal(maxN)} · Film & TV`;
       const overlapCount = countGlobeOscarOverlap(db, chosen.ceremony_year);
       if (overlapCount > 0) {
-        headlineZh = `影剧双线群雄逐鹿 · ${overlapCount} 部赢家同年命中奥斯卡`;
+        headlineZh = `影剧双线并进 · ${overlapCount} 部赢家同年获奥斯卡`;
         headlineEn = `Film & TV dual stage · ${overlapCount} winners also won Oscars`;
       } else {
         headlineZh = '电影与剧集双线荣誉 · 颁奖季前哨档案';
@@ -403,7 +425,7 @@ export function buildAwardsShowcase(db: CineboxDb): AwardShowcaseEntry[] {
       headlineEn = `Drama, Comedy & Limited series landscape · ${totalRecords.toLocaleString('en-US')} archive records`;
     }
 
-    out.push({
+    const entry: AwardShowcaseEntry = {
       body,
       ceremonyRangeLabelZh,
       ceremonyRangeLabelEn,
@@ -423,7 +445,11 @@ export function buildAwardsShowcase(db: CineboxDb): AwardShowcaseEntry[] {
       heroBlurhash: heroRow?.blurhash ?? null,
       heroDominantColor: heroRow?.dominant_color ?? null,
       featuredWinners,
-    });
+    };
+    if (watchedCounts) {
+      entry.watchedCount = watchedCounts.get(body) ?? 0;
+    }
+    out.push(entry);
   }
 
   return out;

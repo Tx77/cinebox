@@ -493,8 +493,50 @@ export interface LanInfoPayload {
   qrSvg: string;
 }
 
+export type DiscoverCollectionKind =
+  | 'evergreen'
+  | 'vibe'
+  | 'slice'
+  | 'hidden_gem'
+  | 'anniversary'
+  | 'awards_cross';
+
+export interface DiscoverMediaPreview {
+  id: number;
+  mediaType: MediaType;
+  titleZh: string | null;
+  titleOriginal: string;
+  releaseYear: number | null;
+  rating: number | null;
+  backdropUrl: string | null;
+  posterUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+}
+
+export interface DiscoverStudioSummary {
+  name: string;
+  taglineZh: string | null;
+  taglineEn: string | null;
+  count: number;
+  avgRating: number | null;
+}
+
+export interface DiscoverDuoCard {
+  id: string;
+  director: { id: number; nameZh: string | null; nameOriginal: string; profileUrl: string | null };
+  actor: { id: number; nameZh: string | null; nameOriginal: string; profileUrl: string | null };
+  worksCount: number;
+  avgRating: number | null;
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  works: DiscoverMediaPreview[];
+}
+
 export interface DiscoverSpotlight {
   id: string;
+  slug?: string;
   kickerZh: string;
   kickerEn: string;
   titleZh: string;
@@ -506,21 +548,29 @@ export interface DiscoverSpotlight {
   blurhash: string | null;
   dominantColor: string | null;
   targetUrl: string;
+  catalogFallbackUrl?: string | null;
   previewPosters: string[];
 }
 
 export interface DiscoverCollectionCard {
   id: string;
+  slug: string;
+  kind?: DiscoverCollectionKind;
+  isFeatured?: boolean;
   kickerZh: string;
   kickerEn: string;
   titleZh: string;
   titleEn: string;
+  subtitleZh?: string | null;
+  subtitleEn?: string | null;
   count: number;
   avgRating: number | null;
+  watchedCount?: number;
   backdropUrl: string | null;
   blurhash: string | null;
   dominantColor: string | null;
   targetUrl: string;
+  catalogFallbackUrl?: string | null;
   previewPosters: string[];
 }
 
@@ -534,6 +584,7 @@ export interface DiscoverStudioCard {
   blurhash: string | null;
   dominantColor: string | null;
   previewPosters: string[];
+  featuredWorks: DiscoverMediaPreview[];
 }
 
 export interface DiscoverDirectorCard {
@@ -548,6 +599,7 @@ export interface DiscoverDirectorCard {
   blurhash: string | null;
   dominantColor: string | null;
   topTitles: string[];
+  topWorks?: { id: number; title: string }[];
   previewPosters: string[];
 }
 
@@ -570,13 +622,19 @@ export interface DiscoverEraCard {
   backdropUrl: string | null;
   blurhash: string | null;
   dominantColor: string | null;
+  featuredWorks: DiscoverMediaPreview[];
 }
 
 export interface DiscoverPayload {
+  curatedDay: string;
+  seed: string;
+  isCustomSeed: boolean;
   spotlights: DiscoverSpotlight[];
   collections: DiscoverCollectionCard[];
   studios: DiscoverStudioCard[];
+  allStudios: DiscoverStudioSummary[];
   directors: DiscoverDirectorCard[];
+  duos: DiscoverDuoCard[];
   actors: DiscoverActorCard[];
   eras: DiscoverEraCard[];
   awardsShowcase?: AwardShowcaseEntry[];
@@ -982,6 +1040,7 @@ export interface AwardShowcaseEntry {
   latestCeremonyNumber: number;
   latestYear: number;
   totalRecords: number;
+  watchedCount?: number;
   topWinnerTitleZh: string | null;
   topWinnerTitleEn: string | null;
   secondaryTopTitleZh: string | null;

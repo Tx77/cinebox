@@ -327,7 +327,7 @@ apps/web/src/
 
 | 里程碑 | 内容 | 状态 | Commit | 验收摘要 |
 | --- | --- | --- | --- | --- |
-| **A1** | 后端动态引擎 + 共享 DTO + `idx_credits_role_media` 索引 + 清理旧文案 | 待开始 | — | — |
+| **A1** | 后端动态引擎 + 共享 DTO + `idx_credits_role_media` 索引 + 清理旧文案 | 已完成 | 待回填 | 43/43 测试通过；4,801 部库+索引实测 warm 85.48ms（<100ms）、22/22 零撞图、94KB、零 AI 套话 |
 | **A2** | `/discover` 主页重塑 + 5 新组件 + 全部厂牌抽屉 + H5 `vaul` 搭档抽屉 | 待开始 | — | — |
 | **B1** | 后端专刊详情接口 `GET /api/discover/collections/:slug` | 待开始 | — | — |
 | **B2** | 专刊页 `DiscoverCollectionPage` + 编年史时间轴 + 全链路终验 | 待开始 | — | — |

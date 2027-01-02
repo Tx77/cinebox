@@ -101,7 +101,7 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
   api.route('/', createCatalogRoutes(db));
   api.route('/', createMediaRoutes(db, tmdb, ai, jobWorker, configManager, ratings));
   api.route('/', createListsRoutes(db));
-  api.route('/', createDiscoverRoutes(db));
+  api.route('/', createDiscoverRoutes(db, configManager));
   api.route('/', createAwardsRoutes(db));
   api.route('/', createPeopleRoutes(db, tmdb, configManager));
   api.route('/', createSearchRoutes(db, tmdb));

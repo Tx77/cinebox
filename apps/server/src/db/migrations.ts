@@ -208,6 +208,8 @@ export function runMigrations(db: CineboxDb): void {
     CREATE INDEX IF NOT EXISTS idx_vibe_tag_media ON media_vibe_tags(tag, media_id);
     CREATE INDEX IF NOT EXISTS idx_user_states_status ON user_states(status);
     CREATE INDEX IF NOT EXISTS idx_credits_person ON media_credits(person_id);
+    CREATE INDEX IF NOT EXISTS idx_credits_role_media
+      ON media_credits(role_type, media_id, display_order, person_id);
     CREATE INDEX IF NOT EXISTS idx_relations_target ON media_relations(target_tmdb_id, target_media_type);
   `);
 

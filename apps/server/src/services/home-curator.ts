@@ -94,7 +94,7 @@ const LITE_SELECT = `
   LEFT JOIN user_states u ON u.media_id = m.id
 `;
 
-function sanitizeSeed(rawSeed: string | undefined, fallbackDay: string): { seed: string; isCustomSeed: boolean } {
+export function sanitizeSeed(rawSeed: string | undefined, fallbackDay: string): { seed: string; isCustomSeed: boolean } {
   if (!rawSeed) return { seed: fallbackDay, isCustomSeed: false };
   const cleaned = rawSeed.trim().replace(/[\u0000-\u001f]/g, '').slice(0, 32);
   if (!cleaned || cleaned === fallbackDay) {

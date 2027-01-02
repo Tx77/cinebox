@@ -1,0 +1,1244 @@
+import type {
+  DiscoverActorCard,
+  DiscoverCollectionCard,
+  DiscoverCollectionKind,
+  DiscoverDirectorCard,
+  DiscoverDuoCard,
+  DiscoverEraCard,
+  DiscoverMediaPreview,
+  DiscoverPayload,
+  DiscoverSpotlight,
+  DiscoverStudioCard,
+  DiscoverStudioSummary,
+} from '@cinebox/shared';
+import type { CineboxDb } from '../db/index.js';
+import { mediaUrlFromPath, safeJsonArray } from '../db/mapper.js';
+import { buildAwardsShowcase } from './awards-showcase.js';
+import { sanitizeSeed } from './home-curator.js';
+import { fnv1a01, resolveCuratedDay } from './tonight-picker.js';
+
+export interface LiteDiscoverMedia {
+  id: number;
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title_zh: string | null;
+  title_original: string;
+  release_year: number | null;
+  release_date: string | null;
+  runtime_minutes: number | null;
+  origin_country: string | null;
+  source_tag: string | null;
+  rating: number;
+  vote_count: number;
+  popularity: number;
+  backdrop_path: string | null;
+  poster_path: string | null;
+  blurhash: string | null;
+  dominant_color: string | null;
+  studios: string[];
+  genres: string[];
+}
+
+export interface StudioMetaDef {
+  taglineZh: string;
+  taglineEn: string;
+  priority: number;
+}
+
+export const STUDIO_META = new Map<string, StudioMetaDef>([
+  ['HBO', { taglineZh: '精品剧集厂牌', taglineEn: 'Prestige Television', priority: 100 }],
+  ['Marvel Studios', { taglineZh: '漫威电影宇宙', taglineEn: 'Cinematic Universe', priority: 98 }],
+  ['Studio Ghibli', { taglineZh: '手绘动画工作室', taglineEn: 'Hand-Drawn Animation', priority: 96 }],
+  ['A24', { taglineZh: '独立作者电影厂牌', taglineEn: 'Independent Auteur Cinema', priority: 95 }],
+  ['Syncopy', { taglineZh: '诺兰制片厂牌', taglineEn: "Christopher Nolan's Banner", priority: 94 }],
+  ['Pixar', { taglineZh: '动画电影工作室', taglineEn: 'Animated Storytelling', priority: 92 }],
+  ['Apple TV+', { taglineZh: '电影级原创剧集', taglineEn: 'Original Series', priority: 90 }],
+  ['Netflix', { taglineZh: '全球流媒体原创', taglineEn: 'Global Streaming Originals', priority: 86 }],
+  ['Disney+', { taglineZh: '动画与幻想原创', taglineEn: 'Worlds of Imagination', priority: 84 }],
+  ['Warner Bros. Pictures', { taglineZh: '好莱坞经典制片厂', taglineEn: 'Classic Hollywood Studio', priority: 82 }],
+  ['Paramount Pictures', { taglineZh: '经典银幕与院线', taglineEn: 'Iconic Cinema', priority: 80 }],
+  ['Legendary Pictures', { taglineZh: '大银幕视效与类型片', taglineEn: 'Epic Blockbusters', priority: 78 }],
+  ['Prime Video', { taglineZh: '原创剧集与类型片', taglineEn: 'Bold Originals', priority: 76 }],
+  ['TOHO', { taglineZh: '日本老牌电影公司', taglineEn: 'Japanese Cinema Icon', priority: 74 }],
+  ['Universal Pictures', { taglineZh: '类型片代表制片厂', taglineEn: 'Genre Defining Films', priority: 72 }],
+  ['Columbia Pictures', { taglineZh: '跨世代商业与文艺', taglineEn: 'Enduring Stories', priority: 70 }],
+  ['Lightstorm Entertainment', { taglineZh: '卡梅隆制片厂牌', taglineEn: "James Cameron's Studio", priority: 68 }],
+  ['Warner Bros. Television', { taglineZh: '长寿口碑剧集工场', taglineEn: 'Classic TV Studio', priority: 64 }],
+  ['Searchlight Pictures', { taglineZh: '颁奖季作者与口碑片', taglineEn: 'Awards Season Cinema', priority: 62 }],
+  ['DreamWorks Animation', { taglineZh: '喜剧与冒险动画', taglineEn: 'Animated Adventures', priority: 60 }],
+]);
+
+// Generic corporate co-producers that clutter a studio curation wall
+export const IGNORED_STUDIOS = new Set([
+  'Kevin Feige Productions',
+  'Pascal Pictures',
+  '101 Studios',
+  'Bosque Ranch Productions',
+  'MTV Entertainment Studios',
+  'Pony Canyon',
+  'Nippon Television Network Corporation',
+]);
+
+export function normalizeStudioName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === 'Apple TV') return 'Apple TV+';
+  return trimmed;
+}
+
+export const EUROPEAN_COUNTRIES = new Set([
+  'FR', 'DE', 'IT', 'ES', 'SE', 'NO', 'DK', 'IE', 'IS', 'NL', 'BE', 'PL', 'CH', 'AT', 'CZ', 'FI', 'GB',
+]);
+
+export interface EraDef {
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  min: number;
+  max: number;
+}
+
+export const ERA_DEFS: EraDef[] = [
+  { key: 'pre1990', labelZh: 'Pre-1990', labelEn: 'Pre-1990', subtitleZh: '1990 年以前', subtitleEn: 'Before 1990', min: 1900, max: 1989 },
+  { key: '1990s', labelZh: '1990s', labelEn: '1990s', subtitleZh: '胶片与作者年代', subtitleEn: '1990 – 1999', min: 1990, max: 1999 },
+  { key: '2000s', labelZh: '2000s', labelEn: '2000s', subtitleZh: '千禧十年代表作', subtitleEn: '2000 – 2009', min: 2000, max: 2009 },
+  { key: '2010s', labelZh: '2010s', labelEn: '2010s', subtitleZh: '视效与作者并行', subtitleEn: '2010 – 2019', min: 2010, max: 2019 },
+  { key: '2020s', labelZh: '2020s', labelEn: '2020s', subtitleZh: '2020 – 2023', subtitleEn: '2020 – 2023', min: 2020, max: 2023 },
+  { key: '2025', labelZh: '2024+', labelEn: '2024+', subtitleZh: '2024 – 至今', subtitleEn: '2024 – Now', min: 2024, max: 2099 },
+];
+
+export interface CollectionCandidate {
+  slug: string;
+  kind: DiscoverCollectionKind;
+  kickerZh: string;
+  kickerEn: string;
+  titleZh: string;
+  titleEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  catalogFallbackUrl: string | null;
+  items: LiteDiscoverMedia[];
+  sortBy?: (a: LiteDiscoverMedia, b: LiteDiscoverMedia) => number;
+}
+
+export function loadAllLiteMedia(db: CineboxDb): {
+  allItems: LiteDiscoverMedia[];
+  mediaById: Map<number, LiteDiscoverMedia>;
+} {
+  const rawItems = db
+    .prepare(
+      `SELECT id, tmdb_id, media_type, title_zh, title_original, release_year, release_date,
+              runtime_minutes, origin_country, source_tag,
+              effective_rating AS rating,
+              vote_count, popularity, backdrop_path, poster_path, blurhash, dominant_color, studios_json
+       FROM media_items
+       ORDER BY effective_rating DESC, popularity DESC`
+    )
+    .all() as any[];
+
+  const genreRows = db
+    .prepare(`SELECT media_id, genre_key FROM media_genres`)
+    .all() as { media_id: number; genre_key: string }[];
+  const genresMap = new Map<number, string[]>();
+  for (const g of genreRows) {
+    const arr = genresMap.get(g.media_id);
+    if (arr) arr.push(g.genre_key);
+    else genresMap.set(g.media_id, [g.genre_key]);
+  }
+
+  const mediaById = new Map<number, LiteDiscoverMedia>();
+  const allItems: LiteDiscoverMedia[] = rawItems.map((r) => {
+    const m: LiteDiscoverMedia = {
+      id: r.id,
+      tmdb_id: Number(r.tmdb_id),
+      media_type: r.media_type,
+      title_zh: r.title_zh,
+      title_original: r.title_original,
+      release_year: r.release_year,
+      release_date: r.release_date ?? null,
+      runtime_minutes: r.runtime_minutes != null ? Number(r.runtime_minutes) : null,
+      origin_country: r.origin_country,
+      source_tag: r.source_tag,
+      rating: Number(r.rating || 0),
+      vote_count: Number(r.vote_count || 0),
+      popularity: Number(r.popularity || 0),
+      backdrop_path: r.backdrop_path,
+      poster_path: r.poster_path,
+      blurhash: r.blurhash,
+      dominant_color: r.dominant_color,
+      studios: safeJsonArray(r.studios_json).map(normalizeStudioName).filter(Boolean),
+      genres: genresMap.get(r.id) ?? [],
+    };
+    mediaById.set(m.id, m);
+    return m;
+  });
+
+  return { allItems, mediaById };
+}
+
+export function loadWatchedIdSet(db: CineboxDb): Set<number> {
+  const rows = db
+    .prepare(`SELECT media_id FROM user_states WHERE status = 'watched'`)
+    .all() as { media_id: number }[];
+  return new Set(rows.map((r) => Number(r.media_id)));
+}
+
+export function avgOf(items: LiteDiscoverMedia[]): number | null {
+  const valid = items.filter((m) => m.rating > 0);
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((acc, m) => acc + m.rating, 0);
+  return Number((sum / valid.length).toFixed(1));
+}
+
+export function countWatched(items: LiteDiscoverMedia[], watchedIds: Set<number> | null): number | undefined {
+  if (!watchedIds) return undefined;
+  let count = 0;
+  for (const m of items) {
+    if (watchedIds.has(m.id)) count++;
+  }
+  return count;
+}
+
+export function displayTitle(m: LiteDiscoverMedia): string {
+  return m.title_zh || m.title_original;
+}
+
+export function toMediaPreview(m: LiteDiscoverMedia): DiscoverMediaPreview {
+  return {
+    id: m.id,
+    mediaType: m.media_type,
+    titleZh: m.title_zh,
+    titleOriginal: m.title_original,
+    releaseYear: m.release_year,
+    rating: m.rating > 0 ? Number(m.rating.toFixed(1)) : null,
+    backdropUrl: mediaUrlFromPath(m.backdrop_path),
+    posterUrl: mediaUrlFromPath(m.poster_path),
+    blurhash: m.blurhash,
+    dominantColor: m.dominant_color,
+  };
+}
+
+export function pickBackdrop(items: LiteDiscoverMedia[], used: Set<string>): LiteDiscoverMedia | null {
+  const withBd = items.filter((m) => Boolean(m.backdrop_path));
+  const fresh = withBd.find((m) => !used.has(m.backdrop_path!));
+  const picked = fresh ?? withBd[0] ?? null;
+  if (picked?.backdrop_path) used.add(picked.backdrop_path);
+  return picked;
+}
+
+function pickPosters(items: LiteDiscoverMedia[], limit = 3): string[] {
+  const out: string[] = [];
+  for (const m of items) {
+    if (out.length >= limit) break;
+    const url = mediaUrlFromPath(m.poster_path);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+export function computeVoteP40(items: LiteDiscoverMedia[]): number {
+  const votes = items
+    .map((m) => m.vote_count)
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+  if (votes.length === 0) return 600;
+  const idx = Math.floor(votes.length * 0.4);
+  return votes[Math.min(idx, votes.length - 1)];
+}
+
+export function matchesHiddenGem(
+  m: LiteDiscoverMedia,
+  ctx: { totalItems: number; p40Votes: number }
+): boolean {
+  if (ctx.totalItems < 60) {
+    return m.rating >= 7.2 && m.vote_count >= 1;
+  }
+  const maxVotes = Math.min(600, ctx.p40Votes);
+  return (
+    m.rating >= 7.8 &&
+    m.vote_count >= 20 &&
+    m.vote_count <= maxVotes &&
+    (m.source_tag ?? '') !== 'trending'
+  );
+}
+
+export function matchesAnniversary(
+  m: LiteDiscoverMedia,
+  monthTwoDigit: string,
+  currentYear: number,
+  minRating = 7.5
+): boolean {
+  const cutoffYear = currentYear - 5;
+  if (m.release_year === null || m.release_year > cutoffYear) return false;
+  if (!m.release_date || m.release_date.slice(5, 7) !== monthTwoDigit) return false;
+  return m.rating >= minRating;
+}
+
+export function queryAwardsCrossIds(
+  db: CineboxDb
+): { oscarGlobe: number[]; emmyGlobe: number[]; acclaimedNominees: number[] } {
+  const rows = db
+    .prepare(
+      `SELECT
+         m.id,
+         m.media_type,
+         MAX(CASE WHEN a.award_body = 'oscars' AND a.is_winner = 1 THEN 1 ELSE 0 END) AS osc_win,
+         MAX(CASE WHEN a.award_body = 'golden_globes' AND a.is_winner = 1 THEN 1 ELSE 0 END) AS gg_win,
+         MAX(CASE WHEN a.award_body = 'emmys' AND a.is_winner = 1 THEN 1 ELSE 0 END) AS em_win,
+         SUM(CASE WHEN a.is_winner = 1 THEN 1 ELSE 0 END) AS total_wins,
+         COUNT(*) AS total_noms
+       FROM media_awards a
+       JOIN media_items m
+         ON m.tmdb_id = a.tmdb_id AND m.media_type = a.media_type
+       WHERE a.tmdb_id IS NOT NULL
+       GROUP BY m.id`
+    )
+    .all() as {
+    id: number;
+    media_type: 'movie' | 'tv';
+    osc_win: number;
+    gg_win: number;
+    em_win: number;
+    total_wins: number;
+    total_noms: number;
+  }[];
+
+  const oscarGlobe: number[] = [];
+  const emmyGlobe: number[] = [];
+  const acclaimedNominees: number[] = [];
+
+  for (const r of rows) {
+    const id = Number(r.id);
+    if (r.media_type === 'movie' && r.osc_win === 1 && r.gg_win === 1) {
+      oscarGlobe.push(id);
+    }
+    if (r.media_type === 'tv' && r.em_win === 1 && r.gg_win === 1) {
+      emmyGlobe.push(id);
+    }
+    if (Number(r.total_noms) >= 3 && Number(r.total_wins) === 0) {
+      acclaimedNominees.push(id);
+    }
+  }
+
+  return { oscarGlobe, emmyGlobe, acclaimedNominees };
+}
+
+export interface SliceDef {
+  slug: string;
+  kickerZh: string;
+  kickerEn: string;
+  titleZh: string;
+  titleEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  catalogFallbackUrl: string;
+  match: (m: LiteDiscoverMedia) => boolean;
+}
+
+export const SLICE_DEFS: SliceDef[] = [
+  {
+    slug: 'genre-scifi',
+    kickerZh: '类型切片',
+    kickerEn: 'Sci-Fi',
+    titleZh: '科幻与未来图景',
+    titleEn: 'Sci-Fi & Speculative Worlds',
+    subtitleZh: '太空、人工智能与近未来叙事',
+    subtitleEn: 'Space, AI and near-future fiction',
+    catalogFallbackUrl: '/catalog?genre=scifi&sort=rating',
+    match: (m) => m.genres.includes('scifi'),
+  },
+  {
+    slug: 'genre-crime',
+    kickerZh: '类型切片',
+    kickerEn: 'Crime',
+    titleZh: '犯罪与悬疑博弈',
+    titleEn: 'Crime & Investigative Drama',
+    subtitleZh: '案情推演、警匪与心理暗涌',
+    subtitleEn: 'Investigations, noir and suspense',
+    catalogFallbackUrl: '/catalog?genre=crime&sort=rating',
+    match: (m) => m.genres.includes('crime'),
+  },
+  {
+    slug: 'genre-animation',
+    kickerZh: '类型切片',
+    kickerEn: 'Animation',
+    titleZh: '动画电影与成人寓言',
+    titleEn: 'Animated Features & Series',
+    subtitleZh: '手绘、定格与三维动画高分作',
+    subtitleEn: 'Hand-drawn, stop-motion and CG animation',
+    catalogFallbackUrl: '/catalog?genre=animation&sort=rating',
+    match: (m) => m.genres.includes('animation'),
+  },
+  {
+    slug: 'genre-documentary',
+    kickerZh: '类型切片',
+    kickerEn: 'Documentary',
+    titleZh: '纪实影像与非虚构',
+    titleEn: 'Non-Fiction & Documentary',
+    subtitleZh: '人物档案、历史事件与自然观察',
+    subtitleEn: 'History, profiles and observation',
+    catalogFallbackUrl: '/catalog?genre=documentary&sort=rating',
+    match: (m) => m.genres.includes('documentary'),
+  },
+  {
+    slug: 'region-chinese',
+    kickerZh: '地区精选',
+    kickerEn: 'Chinese Cinema',
+    titleZh: '华语影坛代表作',
+    titleEn: 'Chinese-Language Cinema',
+    subtitleZh: '中国大陆、香港与台湾高分作品',
+    subtitleEn: 'Mainland China, Hong Kong & Taiwan',
+    catalogFallbackUrl: '/catalog?region=chinese&sort=rating',
+    match: (m) => m.origin_country === 'CN' || m.origin_country === 'HK' || m.origin_country === 'TW',
+  },
+  {
+    slug: 'region-jp',
+    kickerZh: '地区精选',
+    kickerEn: 'Japan',
+    titleZh: '日本电影与剧集档案',
+    titleEn: 'Japanese Cinema & Series',
+    subtitleZh: '名家剧情片与高分日剧、动画',
+    subtitleEn: 'Auteurs, drama series and anime',
+    catalogFallbackUrl: '/catalog?region=jp&sort=rating',
+    match: (m) => m.origin_country === 'JP',
+  },
+  {
+    slug: 'region-europe',
+    kickerZh: '地区精选',
+    kickerEn: 'Europe',
+    titleZh: '欧洲作者电影与剧集',
+    titleEn: 'European Cinema & Series',
+    subtitleZh: '英、法、德、意及北欧片库精选',
+    subtitleEn: 'UK, France, Germany, Italy & Nordic picks',
+    catalogFallbackUrl: '/catalog?region=eu&sort=rating',
+    match: (m) => Boolean(m.origin_country && EUROPEAN_COUNTRIES.has(m.origin_country)),
+  },
+  {
+    slug: 'runtime-short',
+    kickerZh: '片长切片',
+    kickerEn: 'Under 100m',
+    titleZh: '百分钟以内轻快片单',
+    titleEn: 'Tight Cuts Under 100 Minutes',
+    subtitleZh: '节奏利落、适合晚间一次看完的电影',
+    subtitleEn: 'Movies under 100 minutes for one sitting',
+    catalogFallbackUrl: '/catalog?type=movie&sort=rating',
+    match: (m) => m.media_type === 'movie' && m.runtime_minutes !== null && m.runtime_minutes > 0 && m.runtime_minutes < 100,
+  },
+  {
+    slug: 'runtime-epic',
+    kickerZh: '片长切片',
+    kickerEn: '150m+ Epics',
+    titleZh: '150 分钟以上长篇巨制',
+    titleEn: 'Feature Epics Over 150 Minutes',
+    subtitleZh: '跨度宏大、叙事绵密的影院级长片',
+    subtitleEn: 'Expansive films running 150 minutes or longer',
+    catalogFallbackUrl: '/catalog?type=movie&sort=rating',
+    match: (m) => m.media_type === 'movie' && m.runtime_minutes !== null && m.runtime_minutes >= 150,
+  },
+];
+
+export const SLICE_MAP = new Map(SLICE_DEFS.map((s) => [s.slug, s]));
+
+function materializeCollectionCard(
+  cand: CollectionCandidate,
+  opts: { isFeatured: boolean; usedBackdrops: Set<string>; watchedIds: Set<number> | null }
+): DiscoverCollectionCard {
+  const ordered = cand.sortBy ? [...cand.items].sort(cand.sortBy) : cand.items;
+  const bd = pickBackdrop(ordered, opts.usedBackdrops);
+  const card: DiscoverCollectionCard = {
+    id: cand.slug,
+    slug: cand.slug,
+    kind: cand.kind,
+    isFeatured: opts.isFeatured,
+    kickerZh: cand.kickerZh,
+    kickerEn: cand.kickerEn,
+    titleZh: cand.titleZh,
+    titleEn: cand.titleEn,
+    subtitleZh: cand.subtitleZh,
+    subtitleEn: cand.subtitleEn,
+    count: ordered.length,
+    avgRating: avgOf(ordered),
+    backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+    blurhash: bd?.blurhash ?? null,
+    dominantColor: bd?.dominant_color ?? null,
+    targetUrl: `/discover/collection/${cand.slug}`,
+    catalogFallbackUrl: cand.catalogFallbackUrl,
+    previewPosters: pickPosters(ordered, 3),
+  };
+  const watched = countWatched(ordered, opts.watchedIds);
+  if (watched !== undefined) card.watchedCount = watched;
+  return card;
+}
+
+function scoreSeeded<T>(items: T[], keyFn: (item: T) => string, day: string, seed: string, ns: string): T[] {
+  return items
+    .map((item) => ({ item, score: fnv1a01(`${day}:${seed}:${ns}:${keyFn(item)}`) }))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.item);
+}
+
+/**
+ * Deterministic daily curation engine for GET /api/discover.
+ * Never calls ORDER BY RANDOM(), never writes to SQLite, never hits external networks.
+ */
+export function curateDiscoverPayload(
+  db: CineboxDb,
+  opts: { rawDay?: string; rawSeed?: string; readOnly?: boolean } = {}
+): DiscoverPayload {
+  const curatedDay = resolveCuratedDay(opts.rawDay);
+  const { seed, isCustomSeed } = sanitizeSeed(opts.rawSeed, curatedDay);
+  const readOnly = Boolean(opts.readOnly);
+  const currentYear = Number(curatedDay.slice(0, 4));
+  const currentMonth = curatedDay.slice(5, 7);
+  const currentMonthNum = Number(currentMonth);
+
+  const { allItems, mediaById } = loadAllLiteMedia(db);
+  const totalItems = allItems.length;
+  const minItemsForShelf = totalItems < 60 ? 2 : 3;
+  const watchedIds = readOnly ? null : loadWatchedIdSet(db);
+
+  // Build candidate pools for Bento collections (same predicates reused by B1 collection detail)
+  const evergreenPool: CollectionCandidate[] = [];
+  const hofItems =
+    totalItems < 60
+      ? allItems.filter((m) => m.rating >= 7.5)
+      : allItems.filter((m) => m.rating >= 8.0 && m.vote_count >= 100);
+  if (hofItems.length >= minItemsForShelf) {
+    evergreenPool.push({
+      slug: 'hall-of-fame',
+      kind: 'evergreen',
+      kickerZh: '高分殿堂',
+      kickerEn: 'Hall of Fame',
+      titleZh: '8.0+ 影史高分殿堂',
+      titleEn: 'Rated 8.0+ Essentials',
+      subtitleZh: `横跨电影与剧集的口碑基准 · 收录 ${hofItems.length} 部高分作`,
+      subtitleEn: `${hofItems.length} acclaimed films and series`,
+      catalogFallbackUrl: '/catalog?minRating=8&sort=rating',
+      items: hofItems,
+    });
+  }
+  const prestigeTvItems =
+    totalItems < 60
+      ? allItems.filter((m) => m.media_type === 'tv' && m.rating >= 7.0)
+      : allItems.filter((m) => m.media_type === 'tv' && m.rating >= 8.0);
+  if (prestigeTvItems.length >= minItemsForShelf) {
+    evergreenPool.push({
+      slug: 'prestige-tv',
+      kind: 'evergreen',
+      kickerZh: '口碑剧集',
+      kickerEn: 'Prestige TV',
+      titleZh: '8.0+ 口碑剧集榜',
+      titleEn: 'Acclaimed Series',
+      subtitleZh: `高分长短剧与限定剧精选 · 共 ${prestigeTvItems.length} 部`,
+      subtitleEn: `${prestigeTvItems.length} top-rated drama and limited series`,
+      catalogFallbackUrl: '/catalog?type=tv&minRating=8&sort=rating',
+      items: prestigeTvItems,
+    });
+  }
+
+  // Hidden gems
+  const p40Votes = computeVoteP40(allItems);
+  const hiddenGemItems = allItems.filter((m) => matchesHiddenGem(m, { totalItems, p40Votes }));
+  const hiddenGemCandidate: CollectionCandidate | null =
+    hiddenGemItems.length >= minItemsForShelf
+      ? {
+          slug: 'hidden-gems',
+          kind: 'hidden_gem',
+          kickerZh: '冷门遗珠',
+          kickerEn: 'Hidden Gems',
+          titleZh: '高分冷门遗珠',
+          titleEn: 'High-Rated Hidden Gems',
+          subtitleZh:
+            totalItems < 60
+              ? `评分 7.2+ 的小体量馆藏 · 共 ${hiddenGemItems.length} 部`
+              : `评分 7.8+ 且评价人数偏少 · 共 ${hiddenGemItems.length} 部`,
+          subtitleEn: `${hiddenGemItems.length} underseen titles rated high`,
+          catalogFallbackUrl: '/catalog?minRating=7.8&sort=rating',
+          items: hiddenGemItems,
+        }
+      : null;
+
+  // Anniversary of current month
+  let annivItems = allItems.filter((m) => matchesAnniversary(m, currentMonth, currentYear, 7.5));
+  if (annivItems.length < minItemsForShelf) {
+    annivItems = allItems.filter((m) => matchesAnniversary(m, currentMonth, currentYear, 6.5));
+  }
+  const anniversaryCandidate: CollectionCandidate | null =
+    annivItems.length >= minItemsForShelf
+      ? {
+          slug: `anniversary-${currentMonth}`,
+          kind: 'anniversary',
+          kickerZh: '当月纪念',
+          kickerEn: 'This Month',
+          titleZh: `${currentMonthNum} 月影史纪念`,
+          titleEn: `Released in Month ${currentMonthNum}`,
+          subtitleZh: `${currentMonthNum} 月首映、上映满 5 年的高分作品`,
+          subtitleEn: `High-rated titles premiered in month ${currentMonthNum}, 5+ years ago`,
+          catalogFallbackUrl: '/catalog?section=archaeology&sort=rating',
+          items: annivItems,
+          sortBy: (a, b) => (a.release_year ?? 9999) - (b.release_year ?? 9999) || b.rating - a.rating,
+        }
+      : null;
+
+  // Awards crossover (strict tmdb_id + media_type guard)
+  const crossIds = queryAwardsCrossIds(db);
+  const awardsCrossPool: CollectionCandidate[] = [];
+  const oscarGlobeItems = crossIds.oscarGlobe
+    .map((id) => mediaById.get(id))
+    .filter((m): m is LiteDiscoverMedia => Boolean(m))
+    .sort((a, b) => b.rating - a.rating || b.popularity - a.popularity);
+  if (oscarGlobeItems.length >= minItemsForShelf) {
+    awardsCrossPool.push({
+      slug: 'awards-crossover-oscar-globe',
+      kind: 'awards_cross',
+      kickerZh: '奖项交叉',
+      kickerEn: 'Oscar × Globe',
+      titleZh: '奥斯卡与金球双料得主',
+      titleEn: 'Oscar & Golden Globe Winners',
+      subtitleZh: `同时斩获两项电影大奖 · ${oscarGlobeItems.length} 部入库`,
+      subtitleEn: `${oscarGlobeItems.length} films honored by both bodies`,
+      catalogFallbackUrl: '/discover/awards?body=oscars',
+      items: oscarGlobeItems,
+    });
+  }
+  const emmyGlobeItems = crossIds.emmyGlobe
+    .map((id) => mediaById.get(id))
+    .filter((m): m is LiteDiscoverMedia => Boolean(m))
+    .sort((a, b) => b.rating - a.rating || b.popularity - a.popularity);
+  if (emmyGlobeItems.length >= minItemsForShelf) {
+    awardsCrossPool.push({
+      slug: 'awards-crossover-emmy-globe',
+      kind: 'awards_cross',
+      kickerZh: '奖项交叉',
+      kickerEn: 'Emmy × Globe',
+      titleZh: '艾美与金球双料剧集',
+      titleEn: 'Emmy & Golden Globe Series',
+      subtitleZh: `同时获两大电视荣誉肯定 · ${emmyGlobeItems.length} 部入库`,
+      subtitleEn: `${emmyGlobeItems.length} series honored by both bodies`,
+      catalogFallbackUrl: '/discover/awards?body=emmys',
+      items: emmyGlobeItems,
+    });
+  }
+  const nomineeItems = crossIds.acclaimedNominees
+    .map((id) => mediaById.get(id))
+    .filter((m): m is LiteDiscoverMedia => Boolean(m))
+    .sort((a, b) => b.rating - a.rating || b.popularity - a.popularity);
+  if (nomineeItems.length >= minItemsForShelf) {
+    awardsCrossPool.push({
+      slug: 'awards-acclaimed-nominees',
+      kind: 'awards_cross',
+      kickerZh: '颁奖季遗珠',
+      kickerEn: 'Nominee Archive',
+      titleZh: '多次提名未获大奖作品',
+      titleEn: '3+ Nominations, Uncrowned',
+      subtitleZh: `累计获 3 次及以上提名但尚未获奖 · ${nomineeItems.length} 部`,
+      subtitleEn: `${nomineeItems.length} titles with 3+ nominations and no wins`,
+      catalogFallbackUrl: '/discover/awards?body=oscars',
+      items: nomineeItems,
+    });
+  }
+
+  // AI Vibe tags (covered by idx_vibe_tag_media), with deterministic slice backfill when empty or < 2
+  const vibeTagRows = db
+    .prepare(
+      `SELECT tag, COUNT(*) AS cnt, GROUP_CONCAT(media_id) AS media_ids
+       FROM media_vibe_tags
+       GROUP BY tag
+       HAVING cnt >= 6
+       ORDER BY cnt DESC, tag ASC`
+    )
+    .all() as { tag: string; cnt: number; media_ids: string }[];
+
+  const vibeCandidates: CollectionCandidate[] = vibeTagRows.map((row) => {
+    const ids = String(row.media_ids || '')
+      .split(',')
+      .map((x) => Number(x))
+      .filter((n) => Number.isFinite(n));
+    const items = ids
+      .map((id) => mediaById.get(id))
+      .filter((m): m is LiteDiscoverMedia => Boolean(m))
+      .sort((a, b) => b.rating - a.rating || b.popularity - a.popularity);
+    return {
+      slug: `vibe-${row.tag}`,
+      kind: 'vibe',
+      kickerZh: '氛围标签',
+      kickerEn: 'Mood Tag',
+      titleZh: row.tag,
+      titleEn: row.tag,
+      subtitleZh: `馆藏标签聚簇 · 共 ${items.length} 部作品`,
+      subtitleEn: `${items.length} works tagged ${row.tag}`,
+      catalogFallbackUrl: `/catalog?vibe=${encodeURIComponent(row.tag)}&sort=rating`,
+      items,
+    };
+  });
+
+  const sliceCandidates: CollectionCandidate[] = [];
+  for (const def of SLICE_DEFS) {
+    const matched = allItems.filter(def.match);
+    if (matched.length < minItemsForShelf) continue;
+    sliceCandidates.push({
+      slug: def.slug,
+      kind: 'slice',
+      kickerZh: def.kickerZh,
+      kickerEn: def.kickerEn,
+      titleZh: def.titleZh,
+      titleEn: def.titleEn,
+      subtitleZh: def.subtitleZh,
+      subtitleEn: def.subtitleEn,
+      catalogFallbackUrl: def.catalogFallbackUrl,
+      items: matched,
+    });
+  }
+
+  // Pick 2 mood/slice candidates (prefer real AI vibe tags first, backfill from slice pool)
+  const pickedVibes = scoreSeeded(vibeCandidates, (c) => c.slug, curatedDay, seed, 'vibe').slice(0, 2);
+  const moodSlicePool: CollectionCandidate[] = [...pickedVibes];
+  if (moodSlicePool.length < 2) {
+    const needed = 2 - moodSlicePool.length;
+    const backfill = scoreSeeded(sliceCandidates, (c) => c.slug, curatedDay, seed, 'slice').slice(0, needed);
+    moodSlicePool.push(...backfill);
+  }
+
+  // Select 1 featured evergreen + 4 dynamic Bento candidates
+  const orderedEvergreen = scoreSeeded(evergreenPool, (c) => c.slug, curatedDay, seed, 'evergreen');
+  const orderedCross = scoreSeeded(awardsCrossPool, (c) => c.slug, curatedDay, seed, 'cross');
+
+  const bentoSelection: CollectionCandidate[] = [];
+  const pickedSlugs = new Set<string>();
+  const addBento = (c: CollectionCandidate | null | undefined) => {
+    if (!c || pickedSlugs.has(c.slug) || bentoSelection.length >= 5) return;
+    pickedSlugs.add(c.slug);
+    bentoSelection.push(c);
+  };
+
+  // Slot 0: featured evergreen core
+  addBento(orderedEvergreen[0]);
+  // Slot 1: hidden gems
+  addBento(hiddenGemCandidate);
+  // Slot 2: anniversary of current month
+  addBento(anniversaryCandidate);
+  // Slot 3: awards crossover
+  addBento(orderedCross[0]);
+  // Slot 4: vibe tag or slice fallback
+  for (const ms of moodSlicePool) addBento(ms);
+  // Backfill if any category above wasn't available (e.g. demo DB without awards table)
+  for (const c of [
+    ...orderedEvergreen,
+    ...orderedCross,
+    ...scoreSeeded(sliceCandidates, (x) => x.slug, curatedDay, seed, 'slice-backfill'),
+  ]) {
+    addBento(c);
+  }
+
+  const usedBackdrops = new Set<string>();
+
+  // 1. Studios aggregation (merge Apple TV -> Apple TV+)
+  const studioMap = new Map<string, LiteDiscoverMedia[]>();
+  for (const m of allItems) {
+    const seenForItem = new Set<string>();
+    for (const s of m.studios) {
+      if (!s || seenForItem.has(s)) continue;
+      seenForItem.add(s);
+      const arr = studioMap.get(s);
+      if (arr) arr.push(m);
+      else studioMap.set(s, [m]);
+    }
+  }
+  const totalStudios = studioMap.size;
+  const allStudios: DiscoverStudioSummary[] = [...studioMap.entries()]
+    .filter(([name, items]) => {
+      if (IGNORED_STUDIOS.has(name)) return false;
+      if (totalItems < 60) return items.length >= 1;
+      return STUDIO_META.has(name) ? items.length >= 2 : items.length >= 3;
+    })
+    .map(([name, items]) => {
+      const meta = STUDIO_META.get(name);
+      return {
+        name,
+        taglineZh: meta?.taglineZh ?? null,
+        taglineEn: meta?.taglineEn ?? null,
+        count: items.length,
+        avgRating: avgOf(items),
+      };
+    })
+    .sort((a, b) => b.count - a.count || (b.avgRating ?? 0) - (a.avgRating ?? 0) || a.name.localeCompare(b.name))
+    .slice(0, 300);
+
+  // Pick 8 featured studios for the Studio Screening Stage (weighted by curated priority, count, and daily seed)
+  const stagePool = [...studioMap.entries()].filter(([name, items]) => {
+    if (IGNORED_STUDIOS.has(name)) return false;
+    if (totalItems < 60) return items.length >= 1;
+    const curated = STUDIO_META.has(name);
+    return curated ? items.length >= 2 : items.length >= 5;
+  });
+
+  const pickedStageStudios = stagePool
+    .map(([name, items]) => {
+      const prio = STUDIO_META.get(name)?.priority ?? 0;
+      const countScore = Math.min(18, Math.log1p(items.length) * 4.2);
+      const avg = avgOf(items) ?? 0;
+      const jitter = fnv1a01(`${curatedDay}:${seed}:studio:${name}`) * (prio > 0 ? 14 : 9);
+      return {
+        name,
+        items,
+        score: prio * 0.42 + countScore + avg * 1.1 + jitter,
+      };
+    })
+    .sort((a, b) => b.score - a.score || b.items.length - a.items.length)
+    .slice(0, 8);
+
+  // 2. Directors auteur showcase (6 curated rotating masters; covering-index aggregate first)
+  const directorRows = db
+    .prepare(
+      `SELECT p.id, p.name_zh, p.name_original, p.profile_path, p.biography,
+              agg.media_ids, agg.works_count
+       FROM (
+         SELECT person_id, GROUP_CONCAT(media_id) AS media_ids, COUNT(*) AS works_count
+         FROM media_credits
+         WHERE role_type = 'director'
+         GROUP BY person_id
+         ORDER BY works_count DESC, person_id ASC
+         LIMIT 60
+       ) agg
+       JOIN people p ON p.id = agg.person_id
+       ORDER BY agg.works_count DESC, p.id ASC`
+    )
+    .all() as {
+    id: number;
+    name_zh: string | null;
+    name_original: string;
+    profile_path: string | null;
+    biography: string | null;
+    media_ids: string;
+    works_count: number;
+  }[];
+
+  const totalDirectors = Number(
+    (
+      db
+        .prepare(`SELECT COUNT(DISTINCT person_id) AS cnt FROM media_credits WHERE role_type = 'director'`)
+        .get() as { cnt: number }
+    ).cnt || 0
+  );
+
+  const directorWorksById = new Map<number, LiteDiscoverMedia[]>();
+  const directors: DiscoverDirectorCard[] = directorRows
+    .map((d) => {
+      const ids = String(d.media_ids || '')
+        .split(',')
+        .map((x) => Number(x))
+        .filter((n) => Number.isFinite(n));
+      const works = ids
+        .map((id) => mediaById.get(id))
+        .filter((m): m is LiteDiscoverMedia => Boolean(m))
+        .sort((a, b) => b.rating - a.rating || b.popularity - a.popularity);
+      directorWorksById.set(d.id, works);
+      const avg = avgOf(works);
+      const bd = works.find((w) => Boolean(w.backdrop_path)) ?? null;
+      const jitter = fnv1a01(`${curatedDay}:${seed}:director:${d.id}`) * 14;
+      const score = Math.min(works.length, 10) * 4.5 + (avg ?? 0) * 1.6 + (d.profile_path ? 4 : 0) + jitter;
+      return {
+        score,
+        card: {
+          id: d.id,
+          nameZh: d.name_zh,
+          nameOriginal: d.name_original,
+          profileUrl: mediaUrlFromPath(d.profile_path),
+          biography: d.biography ? d.biography.trim() : null,
+          worksCount: works.length,
+          avgRating: avg,
+          backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+          blurhash: bd?.blurhash ?? null,
+          dominantColor: bd?.dominant_color ?? null,
+          topTitles: works.slice(0, 3).map(displayTitle),
+          topWorks: works.slice(0, 3).map((w) => ({ id: w.id, title: displayTitle(w) })),
+          previewPosters: pickPosters(works, 3),
+        } satisfies DiscoverDirectorCard,
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map((x) => x.card);
+
+  // 3. Build 3 heterogeneous Editorial Spotlights first (reserve unique backdrops first)
+  const spotlights: DiscoverSpotlight[] = [];
+  const usedSpotlightTitles = new Set<string>();
+
+  const pushSpotlightFromCollection = (col: CollectionCandidate | null | undefined, labelZh?: string, labelEn?: string) => {
+    if (!col || spotlights.length >= 3 || usedSpotlightTitles.has(col.slug)) return;
+    const ordered = col.sortBy ? [...col.items].sort(col.sortBy) : col.items;
+    const bd = pickBackdrop(ordered, usedBackdrops);
+    usedSpotlightTitles.add(col.slug);
+    spotlights.push({
+      id: `col-${col.slug}`,
+      slug: col.slug,
+      kickerZh: labelZh ?? col.kickerZh,
+      kickerEn: labelEn ?? col.kickerEn,
+      titleZh: col.titleZh,
+      titleEn: col.titleEn,
+      subtitle: col.subtitleZh,
+      count: ordered.length,
+      avgRating: avgOf(ordered),
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      targetUrl: `/discover/collection/${col.slug}`,
+      catalogFallbackUrl: col.catalogFallbackUrl,
+      previewPosters: pickPosters(ordered, 3),
+    });
+  };
+
+  // Slide 01: dynamic curated theme (prefer topics NOT already displayed in Bento when available)
+  const slide01AllCandidates = [
+    ...moodSlicePool,
+    ...scoreSeeded(sliceCandidates, (c) => c.slug, curatedDay, seed, 'hero-slice'),
+    ...(hiddenGemCandidate ? [hiddenGemCandidate] : []),
+    ...(anniversaryCandidate ? [anniversaryCandidate] : []),
+    ...orderedCross,
+    ...orderedEvergreen,
+  ];
+  const slide01Fresh = slide01AllCandidates.filter((c) => !pickedSlugs.has(c.slug));
+  const slide01 = slide01Fresh[0] ?? slide01AllCandidates[0];
+  pushSpotlightFromCollection(slide01, '今日策展', "TODAY'S EDITION");
+
+  // Slide 02: alternate between featured studio and auteur director by day+seed
+  const preferStudioFirst = fnv1a01(`${curatedDay}:${seed}:hero2-kind`) >= 0.5;
+  const heroStudio = pickedStageStudios.find((s) => s.items.some((m) => m.backdrop_path));
+  const heroDir = directors.find((d) => d.backdropUrl && d.worksCount >= (totalItems < 60 ? 1 : 2));
+
+  const pushHeroStudio = () => {
+    if (!heroStudio || spotlights.length >= 3 || usedSpotlightTitles.has(`studio-${heroStudio.name}`)) return;
+    const meta = STUDIO_META.get(heroStudio.name);
+    const bd = pickBackdrop(heroStudio.items, usedBackdrops);
+    usedSpotlightTitles.add(`studio-${heroStudio.name}`);
+    spotlights.push({
+      id: `studio-${heroStudio.name}`,
+      kickerZh: '焦点厂牌',
+      kickerEn: 'Studio Focus',
+      titleZh: heroStudio.name,
+      titleEn: meta?.taglineEn ?? 'Featured Studio',
+      subtitle: `${meta?.taglineZh ? `${meta.taglineZh} · ` : ''}收录 ${heroStudio.items.length} 部代表作`,
+      count: heroStudio.items.length,
+      avgRating: avgOf(heroStudio.items),
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      targetUrl: `/catalog?studio=${encodeURIComponent(heroStudio.name)}&sort=rating`,
+      catalogFallbackUrl: `/catalog?studio=${encodeURIComponent(heroStudio.name)}&sort=rating`,
+      previewPosters: pickPosters(heroStudio.items, 3),
+    });
+  };
+
+  const pushHeroDirector = () => {
+    if (!heroDir || spotlights.length >= 3 || usedSpotlightTitles.has(`dir-${heroDir.id}`)) return;
+    const dirWorks = directorWorksById.get(heroDir.id) ?? [];
+    const freshBd = pickBackdrop(dirWorks, usedBackdrops);
+    usedSpotlightTitles.add(`dir-${heroDir.id}`);
+    const bioShort = heroDir.biography
+      ? heroDir.biography.slice(0, 88) + (heroDir.biography.length > 88 ? '…' : '')
+      : `收录代表作：${heroDir.topTitles.map((t) => `《${t}》`).join(' ')}`;
+    spotlights.push({
+      id: `dir-${heroDir.id}`,
+      kickerZh: '导演档案',
+      kickerEn: 'Director Focus',
+      titleZh: heroDir.nameZh || heroDir.nameOriginal,
+      titleEn: heroDir.nameOriginal,
+      subtitle: bioShort,
+      count: heroDir.worksCount,
+      avgRating: heroDir.avgRating,
+      backdropUrl: mediaUrlFromPath(freshBd?.backdrop_path ?? null) ?? heroDir.backdropUrl,
+      blurhash: freshBd?.blurhash ?? heroDir.blurhash,
+      dominantColor: freshBd?.dominant_color ?? heroDir.dominantColor,
+      targetUrl: `/people/${heroDir.id}`,
+      catalogFallbackUrl: `/people/${heroDir.id}`,
+      previewPosters: heroDir.previewPosters,
+    });
+  };
+
+  const freshCross = orderedCross.filter((c) => !pickedSlugs.has(c.slug));
+  const hero3Pool = [
+    ...freshCross,
+    ...(anniversaryCandidate && !pickedSlugs.has(anniversaryCandidate.slug) ? [anniversaryCandidate] : []),
+    ...(hiddenGemCandidate && !pickedSlugs.has(hiddenGemCandidate.slug) ? [hiddenGemCandidate] : []),
+    ...orderedCross,
+    hiddenGemCandidate,
+    anniversaryCandidate,
+  ].filter((c): c is CollectionCandidate => Boolean(c));
+
+  if (preferStudioFirst) {
+    pushHeroStudio();
+    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Pool[0]);
+    if (spotlights.length < 3) pushHeroDirector();
+  } else {
+    pushHeroDirector();
+    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Pool[0]);
+    if (spotlights.length < 3) pushHeroStudio();
+  }
+  for (const col of [hiddenGemCandidate, anniversaryCandidate, ...orderedCross, ...orderedEvergreen, ...sliceCandidates]) {
+    if (spotlights.length >= 3) break;
+    pushSpotlightFromCollection(col);
+  }
+
+  // 4. Materialize Bento collections (strictly after Hero so backdrops stay distinct)
+  const collections: DiscoverCollectionCard[] = bentoSelection.map((cand, idx) =>
+    materializeCollectionCard(cand, {
+      isFeatured: idx === 0,
+      usedBackdrops,
+      watchedIds,
+    })
+  );
+
+  // 5. Materialize Studio Stage cards (with 4-5 featured 16:9 previews per studio)
+  const studios: DiscoverStudioCard[] = pickedStageStudios.map(({ name, items }) => {
+    const meta = STUDIO_META.get(name);
+    const bd = pickBackdrop(items, usedBackdrops);
+    const withBd = items.filter((m) => Boolean(m.backdrop_path));
+    const orderedForPreview = withBd.length >= 4 ? withBd : items;
+    const featuredWorks = orderedForPreview.slice(0, 5).map(toMediaPreview);
+    return {
+      name,
+      taglineZh: meta?.taglineZh ?? null,
+      taglineEn: meta?.taglineEn ?? null,
+      count: items.length,
+      avgRating: avgOf(items),
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      previewPosters: pickPosters(items, 3),
+      featuredWorks,
+    };
+  });
+
+  // 6. Era Rail (Pre-1990 -> 2024+, each with 4 featured 16:9 previews)
+  const eras: DiscoverEraCard[] = ERA_DEFS.map((def) => {
+    const matched = allItems.filter(
+      (m) => m.release_year !== null && m.release_year >= def.min && m.release_year <= def.max
+    );
+    if (matched.length === 0) return null;
+    const bd = pickBackdrop(matched, usedBackdrops);
+    const topPool = matched.filter((m) => Boolean(m.backdrop_path)).slice(0, 14);
+    const pool = topPool.length >= 4 ? topPool : matched.slice(0, 14);
+    const rotated = pool
+      .map((m, idx) => ({
+        m,
+        // Keep high quality near the front while giving daily seed gentle rotation
+        score: (pool.length - idx) * 0.14 + m.rating * 0.65 + fnv1a01(`${curatedDay}:${seed}:era:${def.key}:${m.id}`) * 1.1,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((x) => toMediaPreview(x.m));
+
+    return {
+      key: def.key,
+      labelZh: def.labelZh,
+      labelEn: def.labelEn,
+      subtitleZh: def.subtitleZh,
+      subtitleEn: def.subtitleEn,
+      count: matched.length,
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      featuredWorks: rotated,
+    } satisfies DiscoverEraCard;
+  }).filter((x): x is DiscoverEraCard => x !== null);
+
+  // 7. Golden Duos (director × top-billed cast, >= 2 collaborations, soft dedup; covering-index aggregate first)
+  const duoRows = db
+    .prepare(
+      `SELECT
+         agg.director_id,
+         dp.name_zh AS dir_name_zh,
+         dp.name_original AS dir_name_original,
+         dp.profile_path AS dir_profile_path,
+         agg.actor_id,
+         ap.name_zh AS act_name_zh,
+         ap.name_original AS act_name_original,
+         ap.profile_path AS act_profile_path,
+         agg.works_count,
+         agg.media_ids
+       FROM (
+         SELECT
+           d.person_id AS director_id,
+           a.person_id AS actor_id,
+           COUNT(*) AS works_count,
+           GROUP_CONCAT(d.media_id) AS media_ids
+         FROM media_credits d
+         JOIN media_credits a
+           ON a.media_id = d.media_id
+          AND a.role_type = 'cast'
+          AND a.display_order <= 5
+          AND a.person_id != d.person_id
+         WHERE d.role_type = 'director'
+         GROUP BY d.person_id, a.person_id
+         HAVING works_count >= 2
+         ORDER BY works_count DESC, d.person_id ASC, a.person_id ASC
+         LIMIT 240
+       ) agg
+       JOIN people dp ON dp.id = agg.director_id
+       JOIN people ap ON ap.id = agg.actor_id
+       ORDER BY
+         CASE WHEN dp.profile_path IS NOT NULL AND ap.profile_path IS NOT NULL THEN 0 ELSE 1 END,
+         agg.works_count DESC,
+         agg.director_id ASC,
+         agg.actor_id ASC`
+    )
+    .all() as {
+    director_id: number;
+    dir_name_zh: string | null;
+    dir_name_original: string;
+    dir_profile_path: string | null;
+    actor_id: number;
+    act_name_zh: string | null;
+    act_name_original: string;
+    act_profile_path: string | null;
+    works_count: number;
+    media_ids: string;
+  }[];
+
+  const scoredDuos = duoRows
+    .map((row) => {
+      const ids = String(row.media_ids || '')
+        .split(',')
+        .map((x) => Number(x))
+        .filter((n) => Number.isFinite(n));
+      const works = ids
+        .map((id) => mediaById.get(id))
+        .filter((m): m is LiteDiscoverMedia => Boolean(m))
+        .sort((a, b) => b.rating - a.rating || (b.release_year ?? 0) - (a.release_year ?? 0));
+      const avg = avgOf(works);
+      const bothAvatars = Boolean(row.dir_profile_path && row.act_profile_path);
+      const hasBackdrop = works.some((w) => Boolean(w.backdrop_path));
+      const jitter = fnv1a01(`${curatedDay}:${seed}:duo:${row.director_id}-${row.actor_id}`) * 7.5;
+      const score =
+        Math.min(works.length, 10) * 6.5 +
+        (avg ?? 0) * 1.4 +
+        (bothAvatars ? 6 : 0) +
+        (hasBackdrop ? 4 : 0) +
+        jitter;
+      return { row, works, avg, score };
+    })
+    .filter((entry) => entry.works.length >= 2)
+    .sort((a, b) => b.score - a.score);
+
+  const selectedDuoEntries: typeof scoredDuos = [];
+  const pickedDuoKeys = new Set<string>();
+  const dirCounts = new Map<number, number>();
+  const actCounts = new Map<number, number>();
+
+  const runDuoPass = (maxPerPerson: number) => {
+    for (const entry of scoredDuos) {
+      if (selectedDuoEntries.length >= 6) break;
+      const key = `${entry.row.director_id}-${entry.row.actor_id}`;
+      if (pickedDuoKeys.has(key)) continue;
+      const dc = dirCounts.get(entry.row.director_id) ?? 0;
+      const ac = actCounts.get(entry.row.actor_id) ?? 0;
+      if (dc >= maxPerPerson || ac >= maxPerPerson) continue;
+      pickedDuoKeys.add(key);
+      dirCounts.set(entry.row.director_id, dc + 1);
+      actCounts.set(entry.row.actor_id, ac + 1);
+      selectedDuoEntries.push(entry);
+    }
+  };
+  runDuoPass(1);
+  if (selectedDuoEntries.length < 6) runDuoPass(2);
+
+  const duos: DiscoverDuoCard[] = selectedDuoEntries.map(({ row, works, avg }) => {
+    const bd = pickBackdrop(works, usedBackdrops);
+    return {
+      id: `duo-${row.director_id}-${row.actor_id}`,
+      director: {
+        id: row.director_id,
+        nameZh: row.dir_name_zh,
+        nameOriginal: row.dir_name_original,
+        profileUrl: mediaUrlFromPath(row.dir_profile_path),
+      },
+      actor: {
+        id: row.actor_id,
+        nameZh: row.act_name_zh,
+        nameOriginal: row.act_name_original,
+        profileUrl: mediaUrlFromPath(row.act_profile_path),
+      },
+      worksCount: works.length,
+      avgRating: avg,
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      works: works.slice(0, 6).map(toMediaPreview),
+    };
+  });
+
+  // 8. Featured cast filmstrip (top-billed cast, covering-index aggregate first)
+  const actorRows = db
+    .prepare(
+      `SELECT p.id, p.name_zh, p.name_original, p.profile_path,
+              agg.media_ids, agg.works_count
+       FROM (
+         SELECT person_id, GROUP_CONCAT(media_id) AS media_ids, COUNT(*) AS works_count
+         FROM media_credits
+         WHERE role_type = 'cast' AND display_order <= 5
+         GROUP BY person_id
+         HAVING works_count >= 2
+         ORDER BY works_count DESC, person_id ASC
+         LIMIT 120
+       ) agg
+       JOIN people p ON p.id = agg.person_id
+       WHERE p.profile_path IS NOT NULL
+       ORDER BY agg.works_count DESC, p.id ASC
+       LIMIT 48`
+    )
+    .all() as {
+    id: number;
+    name_zh: string | null;
+    name_original: string;
+    profile_path: string | null;
+    media_ids: string;
+    works_count: number;
+  }[];
+
+  const actors: DiscoverActorCard[] = actorRows
+    .map((a) => {
+      const works = String(a.media_ids || '')
+        .split(',')
+        .map((x) => mediaById.get(Number(x)))
+        .filter((m): m is LiteDiscoverMedia => Boolean(m))
+        .sort((x, y) => y.rating - x.rating || y.popularity - x.popularity);
+      const jitter = fnv1a01(`${curatedDay}:${seed}:actor:${a.id}`) * 4.5;
+      return {
+        score: Math.min(works.length, 15) * 0.9 + jitter,
+        card: {
+          id: a.id,
+          nameZh: a.name_zh,
+          nameOriginal: a.name_original,
+          profileUrl: mediaUrlFromPath(a.profile_path),
+          worksCount: works.length,
+          topTitles: works.slice(0, 2).map(displayTitle),
+        } satisfies DiscoverActorCard,
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12)
+    .map((x) => x.card);
+
+  const awardsShowcase = buildAwardsShowcase(db, { readOnly });
+
+  return {
+    curatedDay,
+    seed,
+    isCustomSeed,
+    spotlights,
+    collections,
+    studios,
+    allStudios,
+    directors,
+    duos,
+    actors,
+    eras,
+    awardsShowcase,
+    stats: {
+      totalItems,
+      totalStudios,
+      totalDirectors,
+    },
+  };
+}
