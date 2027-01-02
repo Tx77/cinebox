@@ -24,7 +24,7 @@ description: Cinebox 的核心视觉规范、卡片比例红线、防字叠字�
 4. **防“字叠字”、图片过渡与触屏体验**
    - PC 端 `2:3` 海报墙默认态干净展示原版海报，不叠文字；Hover 浮起后再显示暗渐变遮罩、双语片名、双平台评分、`▶` 与 `+` 快捷按钮。
    - 移动端无 Hover：采用 3 列 `2:3` 海报墙，右上角克制评分小胶囊，海报下方 1 行片名 + 年份；轻触进详情，长按弹出底部快捷菜单。
-   - 图片统一走 `CinemaImage`（BlurHash 画布 / 主色调 shimmer 交叉淡入，`kenBurns` 在 `onLoad` 后落位）；注意 Tailwind v4 `.relative` 可能排在 `.absolute` 后，容器若已传 `absolute` / `fixed` 严禁再注入 `relative`。
+   - 图片统一走 `CinemaImage`（BlurHash 画布 / 主色调 shimmer 交叉淡入，`kenBurns` 在 `onLoad` 后落位；始终保留 GPU 过渡类名消除加载硬闪；Hero 与预览大图启用 `keepPreviousImage` 保留上一帧直至新图解码淡入完成以防切图暗闪）；注意 Tailwind v4 `.relative` 可能排在 `.absolute` 后，容器若已传 `absolute` / `fixed` 严禁再注入 `relative`。
    - **Skia 圆角暗渐变防漏光与卡片无缩放红线**：`.cinema-card-motion` 保留 `isolation: isolate; transform: translateZ(0); backface-visibility: hidden;`；凡底部叠加 `#0B0C10` 渐变蒙层的卡片须给底图外层加 `.cinema-scrim-mask`（16:9/16:10/Stage，`56%→88%`）或 `.cinema-scrim-mask-tall`（3:4/2:3，`66%→90%`），确保底部圆角弧线前 `alpha=0`；卡片外层仅保留 `-translate-y-1` 上浮（禁用外层分数 `scale` 与内图双重缩放），旋转微缩海报加 `[outline:1px_solid_transparent]` 防锯齿。
 
 5. **性能、动效与数据诚实**

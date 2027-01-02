@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Drawer } from 'vaul';
 import { ArrowUpRight, Play, X } from 'lucide-react';
 import {
@@ -314,6 +314,7 @@ function DossierBody({
           ================================================================= */}
       {allEditionsSorted.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.015] px-5 py-3.5 sm:px-8 lg:px-12">
+          <LayoutGroup id="dossier-editions-group">
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
             <span className="mr-1 shrink-0 text-[11px] uppercase tracking-[0.18em] text-zinc-400">
               {lang === 'zh' ? '历届记录' : 'EDITIONS'}
@@ -342,6 +343,7 @@ function DossierBody({
               </button>
             ))}
           </div>
+          </LayoutGroup>
 
           {dossier.cumulativeTotals && (
             <div className="shrink-0 text-xs tabular-nums text-[var(--award-accent-bright)]">
@@ -720,6 +722,7 @@ export const OscarFilmDossierDrawer = memo(function OscarFilmDossierDrawer({
         : api.getAwardFilmDossierByTitle(cleanTitle, ceremonyYear, awardBody, mediaType),
     enabled: open,
     staleTime: 60_000,
+    placeholderData: (prev) => (open && prev && prev.awardBody === awardBody ? prev : undefined),
   });
 
   useEffect(() => {

@@ -10,6 +10,7 @@ interface CinemaImageProps {
   imgClassName?: string;
   priority?: boolean;
   kenBurns?: boolean;
+  keepPreviousImage?: boolean;
   fallbackText?: string;
 }
 
@@ -59,32 +60,51 @@ export function CinemaImage({
   imgClassName = 'object-cover',
   priority = false,
   kenBurns = false,
+  keepPreviousImage = false,
   fallbackText,
 }: CinemaImageProps) {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(() =>
     src && loadedSrcCache.has(src) ? src : null
   );
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [prevSrc, setPrevSrc] = useState<string | null>(() =>
+    keepPreviousImage && src && loadedSrcCache.has(src) ? src : null
+  );
   const imgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const isLoaded = Boolean(src && (loadedSrc === src || loadedSrcCache.has(src)));
   const isFailed = Boolean(src) && failedSrc === src;
-  const shouldShowCanvas = !isLoaded && Boolean(blurhash);
+  const showPrevFrame = Boolean(keepPreviousImage && prevSrc && prevSrc !== src);
+  const shouldShowCanvas = !isLoaded && !showPrevFrame && Boolean(blurhash);
 
   // Immediately recognize browser-cached images before paint to avoid stuck placeholders/animations
   useLayoutEffect(() => {
     if (!src) return;
     if (loadedSrcCache.has(src)) {
       if (loadedSrc !== src) setLoadedSrc(src);
+      if (keepPreviousImage && prevSrc !== src) {
+        setPrevSrc(src);
+      }
       return;
     }
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       rememberLoadedSrc(src);
       setLoadedSrc(src);
+      if (keepPreviousImage && !prevSrc) {
+        setPrevSrc(src);
+      }
     }
-  }, [src, loadedSrc]);
+  }, [src, loadedSrc, keepPreviousImage, prevSrc]);
+
+  // Retire the held previous frame only after the new frame completes its crossfade
+  useEffect(() => {
+    if (!keepPreviousImage || !isLoaded || !src || prevSrc === src) return;
+    const ms = kenBurns ? 740 : 540;
+    const timer = window.setTimeout(() => setPrevSrc(src), ms);
+    return () => window.clearTimeout(timer);
+  }, [keepPreviousImage, isLoaded, src, prevSrc, kenBurns]);
 
   // Paint BlurHash onto a tiny canvas only while the image has not finished loading
   useEffect(() => {
@@ -118,8 +138,8 @@ export function CinemaImage({
 
   return (
     <div className={`${positionClass} overflow-hidden ${className}`} style={bgStyle}>
-      {/* Lightweight placeholder layer; canvas unmounts as soon as the real image finishes loading */}
-      {!isLoaded && (
+      {/* Lightweight placeholder layer; suppressed while holding a previous decoded frame */}
+      {!isLoaded && !showPrevFrame && (
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 ${
@@ -137,14 +157,25 @@ export function CinemaImage({
         </div>
       )}
 
+      {/* Optional retained previous frame prevents black/blank flashes during src swaps */}
+      {showPrevFrame && prevSrc && (
+        <img
+          src={prevSrc}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          className={`pointer-events-none absolute inset-0 h-full w-full scale-100 opacity-100 ${imgClassName}`}
+        />
+      )}
+
       {/* Optional text fallback when image missing or failed */}
-      {(!src || isFailed) && fallbackText && (
+      {(!src || isFailed) && !showPrevFrame && fallbackText && (
         <div className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs text-zinc-400">
           {fallbackText}
         </div>
       )}
 
-      {/* Actual image fades and settles smoothly only after decoding completes */}
+      {/* Actual image keeps GPU transition active so fade-in and Ken Burns settle smoothly after onLoad */}
       {src && !isFailed && (
         <img
           ref={imgRef}
@@ -156,12 +187,13 @@ export function CinemaImage({
           onLoad={() => {
             rememberLoadedSrc(src);
             setLoadedSrc(src);
+            if (keepPreviousImage && !prevSrc) {
+              setPrevSrc(src);
+            }
           }}
           onError={() => setFailedSrc(src)}
-          className={`h-full w-full ${
-            isLoaded
-              ? 'scale-100 opacity-100'
-              : `transition-[opacity,transform,scale] ${settleTiming} ${hiddenScale} opacity-0`
+          className={`${showPrevFrame ? 'relative ' : ''}h-full w-full transition-[opacity,transform,scale] ${settleTiming} ${
+            isLoaded ? 'scale-100 opacity-100' : `${hiddenScale} opacity-0`
           } ${imgClassName}`}
         />
       )}

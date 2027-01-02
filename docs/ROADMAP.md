@@ -32,7 +32,7 @@
 - [x] 两阶段安全扩库策略：12 条精选赛道（`balanced` / `latest_first` / `classics_first`），建库期默认 `180 部/天`、达到目标库容上限（默认 `3,000 部`）自动停止历史扩库仅保留每日追新；支持开机代理就绪重试
 - [x] 第三 Tab 改版为「专题」策展中心（`/discover`）：焦点轮播、主题策展、王牌厂牌与出品方（`studio` 精确筛选）、大师导演志、影史年代巡礼、高产银幕面孔；升级影人详情页沉浸剧照头图与角色筛选，提供 `scripts/warm-people-bios.mjs` 批量补全简介
 - [x] 运维脚本：新增 `scripts/warm-media-cache.mjs` 与默认纯 DB 轻量的 `scripts/sync-to-server.mjs`（支持按需 `--with-media` / `--with-app`）；桌面启动脚本默认开启 `AUTO_CLOUD_SYNC=true`（扩库后自动同步 DB/增量媒体，可手动覆盖）
-- [x] 后续专题深化探索（已于 Phase 5.11 落地初版，时间轴叙事升级详见 `docs/CHRONICLE_EXPERIENCE_PLAN.md`）
+- [x] 后续专题深化探索（已于 Phase 5.11 全量完成）
 - [x] 绑定正式域名与 Caddy 自动 HTTPS 上线（`https://cinebox.neoqiqi.com`，Let's Encrypt 自动续期）
 
 ## Phase 5.5：首页「今日放映大厅」升级与全站动效/加载打磨（已完成）
@@ -69,7 +69,7 @@
 - [x] 动态策展引擎（`services/discover-curator.ts`）+ `idx_credits_role_media` 覆盖索引 + 贝叶斯 `sortCanonical()` 排序 + `GET /api/discover/collections/:slug`（14 类 slug，时间轴按年代均衡抽取，只读模式隐藏私人状态，`pnpm test` 44/44 通过）
 - [x] 重塑 `/discover` 六大无框模块：`DiscoverDailyHero`（GPU 光丝进度 + H5 轴锁滑动）、`DiscoverBentoGrid`（全出血三联海报羽化拼贴主卡）、`DiscoverStudioStage`（厂牌放映厅 + 全部厂牌抽屉）、`DiscoverEraRail`（影史年代光轨）、`DiscoverPeopleHub`（大师导演 / 黄金搭档 / 银幕常客 + H5 无边线全出血 `vaul` 抽屉）
 - [x] 新增懒加载专刊详情页 `DiscoverCollectionPage` 与 `CollectionChronicleTimeline`，统一 `/media/:id`、`/discover/collection/:slug`、`/people/:id` 三类详情页移动端沉浸 Hero 尺度（`min-h-[calc(100dvh-116px)]`）
-- [ ] 时间轴叙事深化（规划中，详见 [CHRONICLE_EXPERIENCE_PLAN.md](CHRONICLE_EXPERIENCE_PLAN.md)）：`duo-*` 双人创作弧线画卷、`era-*` 年度主角 1+N 胶片带、长跨度十年分章与密度光轨、专刊内过滤与「本专刊今晚抽一部」
+- [x] 时间轴叙事深化与全站防闪烁收口（2027-01-02）：`CinemaImage` 常驻 GPU 过渡 + `keepPreviousImage`、三大奖 `displayedYear` / 历届速览 `AnimatePresence` / 全站 `keepPreviousData` 与 `<LayoutGroup>` 隔离；`GET /api/discover?exclude=...` 放宽抽样池实现 3 张轮播整组换期；新建独立复用右侧光学时间轴缩略器 `ChronicleScrubber`（密度刻度、磁吸波浪、H5 防遮挡浮标与淡隐、`rAF` 节流）；专刊页落地三版式自动路由（A 双人创作弧线画卷 / B 年度主角 1+N 胶片带 / C 长跨度十年分章与缩略器自动展开联动）、单行吸顶轻工具栏（过滤胶囊 / 正倒序 / 「本专刊今晚抽一部」 / 视图切换）与后端轻量批量 `awardsByMediaId`（严格 `(tmdb_id, media_type)` 匹配且向后兼容旧后端）；全量 `pnpm test`（44/44）、`pnpm typecheck`、`pnpm build` 与 PC/iPad/H5 多端 E2E 通过
 
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)

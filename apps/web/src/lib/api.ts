@@ -121,8 +121,14 @@ export const api = {
         day: params?.day,
       })}`
     ),
-  getDiscover: (params?: { day?: string; seed?: string }) =>
-    apiFetch<DiscoverPayload>(`/api/discover${toQueryString({ day: params?.day, seed: params?.seed })}`),
+  getDiscover: (params?: { day?: string; seed?: string; exclude?: string[] }) =>
+    apiFetch<DiscoverPayload>(
+      `/api/discover${toQueryString({
+        day: params?.day,
+        seed: params?.seed,
+        exclude: params?.exclude && params.exclude.length > 0 ? params.exclude.join(',') : undefined,
+      })}`
+    ),
   getDiscoverCollection: (slug: string, params?: { day?: string }) =>
     apiFetch<DiscoverCollectionDetail>(
       `/api/discover/collections/${encodeURIComponent(slug)}${toQueryString({ day: params?.day })}`

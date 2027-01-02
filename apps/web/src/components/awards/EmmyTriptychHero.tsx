@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { ArrowRight, Play } from 'lucide-react';
 import {
   EMMY_TRACKS,
@@ -194,6 +194,7 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                         dominantColor={show.dominantColor}
                         priority={isSelected}
                         kenBurns={false}
+                        keepPreviousImage
                         className="h-full w-full"
                         imgClassName={`object-cover object-[center_22%] transition-opacity duration-300 ${
                           isSelected
@@ -424,6 +425,7 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                         blurhash={activeFilm.blurhash}
                         dominantColor={activeFilm.dominantColor}
                         priority
+                        keepPreviousImage
                         className="h-full w-full"
                         imgClassName="object-cover object-[center_22%]"
                       />
@@ -536,6 +538,7 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
               )}
 
               {/* Clean Borderless Architectural Underline Track Switcher */}
+              <LayoutGroup id="emmy-mobile-hero-tracks">
               <div className="mt-5 grid grid-cols-3 border-b border-white/[0.12]">
                 {EMMY_TRACKS.map((tr) => {
                   const isSelected = tr.key === activeTrack;
@@ -563,6 +566,7 @@ export const EmmyTriptychHero = memo(function EmmyTriptychHero({
                   );
                 })}
               </div>
+              </LayoutGroup>
             </div>
           </div>
         </>

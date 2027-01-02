@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import {
   EMMY_TRACKS,
@@ -418,6 +418,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
       >
         {/* Architectural Track Channel Bar */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.1]">
+          <LayoutGroup id="emmy-workbench-tracks">
           <div className="no-scrollbar flex items-center gap-7 overflow-x-auto sm:gap-10">
             {EMMY_TRACKS.map((tr, idx) => {
               const isAct = !networkFilter && activeTrack === tr.key;
@@ -460,6 +461,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
               );
             })}
           </div>
+          </LayoutGroup>
 
           {networkFilter && (
             <div className="pb-3 text-[13px] tabular-nums text-[var(--award-accent-bright)]">
@@ -663,6 +665,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                 <span className="tabular-nums text-zinc-400">{channelFilms.length}</span>
               </div>
 
+              <LayoutGroup id="emmy-ledger-list">
               <div
                 onMouseLeave={() => {
                   setHoveredRowKey(null);
@@ -784,6 +787,7 @@ export const EmmyTrackWorkbench = memo(function EmmyTrackWorkbench({
                   );
                 })}
               </div>
+              </LayoutGroup>
             </div>
           </div>
         ) : (

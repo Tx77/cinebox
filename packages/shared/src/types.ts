@@ -625,6 +625,15 @@ export interface DiscoverEraCard {
   featuredWorks: DiscoverMediaPreview[];
 }
 
+export interface DiscoverAwardSummary {
+  body: AwardBody;
+  year: number;
+  labelZh: string;
+  labelEn: string;
+  categoryKey: string;
+  isTopWinner: boolean;
+}
+
 export interface DiscoverCollectionDetail {
   slug: string;
   kind: DiscoverCollectionKind | 'era' | 'duo';
@@ -649,6 +658,7 @@ export interface DiscoverCollectionDetail {
     yearRange: [number, number] | null;
     watchedCount?: number;
   };
+  awardsByMediaId?: Record<number, DiscoverAwardSummary[]>;
   items: MediaCard[];
 }
 

@@ -65,7 +65,12 @@ TMDB 剧集的组合分类会被展开为多个标准 `genre_key`：
 - `GET /api/home/tonight` — 「今晚看什么 · 影院选片台」交互抽片接口（复用 `services/tonight-picker.ts`）：
   - 参数：`mood?` (`all|quick|masterpiece|hidden_gem|recent|watchlist`)、`exclude?`（逗号分隔 ID，耗尽后自动重置且避开上一部）、`day?` (`YYYY-MM-DD`)。
   - 返回：`{ item: TonightPickItem | null, availableMoods: TonightMoodKey[] }`（`READ_ONLY_MODE` 下自动排除 `watchlist`）。
-- `GET /api/discover` — 第三 Tab「专题」策展中心聚合接口（焦点轮播、`awardsShowcase` 三大奖项典藏廊聚合摘要、固定主题合集、王牌厂牌、大师导演志、年代巡礼、银幕面孔）。
+- `GET /api/discover` — 第三 Tab「专题」动态策展期刊聚合接口（只读，兼容 `READ_ONLY_MODE`）：
+  - 查询参数：`day?`（`YYYY-MM-DD`，缺省 `Asia/Shanghai` 当日，校验 UTC ±1 天内）、`seed?`（自定义洗牌种子，最多 32 字符）、`exclude?`（逗号分隔上一期最多 12 个 Spotlight `id`，放宽 Slide 02 焦点厂牌/导演与 Slide 03 抽样池以实现「换一期」3 张轮播整组全换）。
+  - 返回：`curatedDay`、`seed`、`isCustomSeed`、`spotlights`、`collections`（5 张 Bento 策展卡，非只读带 `watchedCount`）、`studios`、`allStudios`、`directors`、`duos`、`actors`、`eras`、`awardsShowcase`、`stats`。
+- `GET /api/discover/collections/:slug` — 策展专刊详情接口（只读，兼容 `READ_ONLY_MODE`）：
+  - 查询参数：`day?`（`YYYY-MM-DD`）。支持 14 类 `slug`：`hall-of-fame`、`prestige-tv`、`hidden-gems`、`anniversary-MM`、`vibe-*`、`genre-*`、`region-*`、`runtime-*`、`era-*`、`awards-crossover-oscar-globe`、`awards-crossover-emmy-globe`、`awards-acclaimed-nominees`、`duo-<dirId>-<actId>`。
+  - 返回：`defaultView`（`timeline|wall`）、`stats`（`totalCount`/`avgRating`/`yearRange`，`READ_ONLY_MODE` 下省略 `watchedCount` 且条目 `userState` 置 `null`）、`duo?`、`items`（上限 240，时间轴按年代均衡抽取后正序排列）与可选 `awardsByMediaId`（单次索引批量查询 `media_awards WHERE is_winner = 1` 并严格按 `(tmdb_id, media_type)` 匹配，每片最多 3 项重要获奖摘要）。
 - `GET /api/catalog` — 多维筛选片库：
   - 参数：`section` (`trending|top_rated|archaeology`), `topScope` (`all|recent`，仅 `top_rated` 生效), `type` (`all|movie|tv`), `genre`, `region` (`all|chinese|us|jp|kr|gb|eu|other`), `yearStop`, `provider`, `studio`（厂牌精确匹配）, `vibe`, `minRating`, `hideWatched` (`true|false`), `includeSkipped` (`true|false`), `sort` (`rating|year|popularity|recent`), `page`, `limit`
 - `GET /api/catalog/count` — 与 `/api/catalog` 同筛选参数，仅返回 `{ count }`（供移动端抽屉滑块实时计算）。

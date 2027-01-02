@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import useEmblaCarousel from 'embla-carousel-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ArrowRight,
   Check,
@@ -765,6 +765,7 @@ export function HomePage() {
                 {lang === 'zh' ? '口碑 Top 10' : 'Top 10 Rated'}
               </h2>
               {availableTop10Tabs.length > 1 && (
+                <LayoutGroup id="home-top10-tabs">
                 <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full bg-white/[0.04] p-0.5 text-[11px] ring-1 ring-white/[0.08]">
                   {availableTop10Tabs.map((t) => {
                     const isActive = activeTop10Tab === t.key;
@@ -789,6 +790,7 @@ export function HomePage() {
                     );
                   })}
                 </div>
+                </LayoutGroup>
               )}
             </div>
             <Link

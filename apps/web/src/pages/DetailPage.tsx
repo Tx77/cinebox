@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import { motion } from 'motion/react';
+import { LayoutGroup, motion } from 'motion/react';
 import {
   ArrowLeft,
   Check,
@@ -338,6 +338,8 @@ export function DetailPage() {
       (tab === 'seasons' || tab === 'overview') &&
       detailQuery.data?.mediaType === 'tv' &&
       (detailQuery.data?.seasons.length ?? 0) > 0,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey?.[1] === mediaId ? prev : undefined,
   });
 
   const refreshSeasonMutation = useMutation({
@@ -875,6 +877,7 @@ export function DetailPage() {
       {/* Underline Tabs matching 03-pc-detail.jpg */}
       <div className="relative z-10 -mt-1 bg-[#0B0C10]">
         <div className="mx-auto max-w-[1600px] px-4 md:px-10">
+        <LayoutGroup id="detail-tabs-group">
         <div className="no-scrollbar flex gap-7 overflow-x-auto border-b border-white/[0.08]">
           {tabs.map((t) => {
             const active = tab === t.key;
@@ -904,6 +907,7 @@ export function DetailPage() {
             );
           })}
         </div>
+        </LayoutGroup>
 
         <motion.div
           key={tab}

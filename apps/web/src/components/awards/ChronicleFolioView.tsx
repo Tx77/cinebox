@@ -556,6 +556,7 @@ export function ChronicleFolioView({
       }),
     enabled: collectionYear === null,
     staleTime: 2 * 60_000,
+    placeholderData: (prev) => (prev && prev.awardBody === awardBody ? prev : undefined),
   });
 
   // Single-year collection detail query (only runs when drilled down)
@@ -568,6 +569,8 @@ export function ChronicleFolioView({
       }),
     enabled: collectionYear !== null,
     staleTime: 2 * 60_000,
+    placeholderData: (prev) =>
+      prev && prev.awardBody === awardBody && prev.collectionDetail ? prev : undefined,
   });
 
   const detail = detailQuery.data?.collectionDetail ?? null;

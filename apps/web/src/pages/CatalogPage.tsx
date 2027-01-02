@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { motion } from 'motion/react';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { LayoutGroup, motion } from 'motion/react';
 import { Drawer } from 'vaul';
 import { Check, Copy, EyeOff, Loader2, Play, SlidersHorizontal, X } from 'lucide-react';
 import {
@@ -104,6 +104,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
       }),
     getNextPageParam: (lastPage) =>
       lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined,
+    placeholderData: keepPreviousData,
   });
 
   const countQuery = useQuery({
@@ -189,6 +190,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               : `${total} ${lang === 'zh' ? '部精选' : 'titles'}`}
           </span>
           {section === 'top_rated' && (
+            <LayoutGroup id="catalog-top-scope-group">
             <div className="flex rounded-full bg-white/[0.05] p-0.5 text-[11px] ring-1 ring-white/10">
               {([
                 { key: 'all', zh: '影史百强', en: 'All-Time' },
@@ -213,6 +215,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                 </button>
               ))}
             </div>
+            </LayoutGroup>
           )}
           {section && (
             <button
@@ -251,6 +254,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
 
         {/* Desktop controls */}
         <div className="hidden flex-wrap items-center gap-2.5 md:flex">
+          <LayoutGroup id="catalog-type-group">
           <div className="flex rounded-full border border-white/12 bg-white/[0.04] p-0.5 text-xs">
             {([
               { key: 'all', zh: '全部', en: 'All' },
@@ -276,6 +280,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
               </button>
             ))}
           </div>
+          </LayoutGroup>
 
           <CinemaSelect
             value={region}
@@ -342,6 +347,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
       </div>
 
       {/* Borderless Linear / Apple TV+ Genre Capsule Strip with Spring Sliding Indicator */}
+      <LayoutGroup id="catalog-genre-group">
       <div className="no-scrollbar mt-5 flex items-center gap-1.5 overflow-x-auto pb-1">
         {[{ key: 'all', labelZh: '全部类型', labelEn: 'All' }, ...FEATURED_GENRES].map((g) => {
           const isActive = genre === g.key;
@@ -368,6 +374,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
           );
         })}
       </div>
+      </LayoutGroup>
 
       {/* Desktop Magnetic Year Timeline Ruler */}
       <div className="mt-5 hidden md:block">
@@ -480,6 +487,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                 <div className="mb-2.5 text-xs font-medium text-zinc-400">
                   {lang === 'zh' ? '媒体类型' : 'Media Type'}
                 </div>
+                <LayoutGroup id="catalog-mobile-type-group">
                 <div className="grid grid-cols-3 rounded-full border border-white/12 bg-white/[0.04] p-1 text-xs">
                   {([
                     { key: 'all', zh: '全部', en: 'All' },
@@ -505,6 +513,7 @@ export function CatalogPage({ presetType }: CatalogPageProps) {
                     </button>
                   ))}
                 </div>
+                </LayoutGroup>
               </div>
 
               {/* Magnetic Year Ruler */}

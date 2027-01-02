@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Drawer } from 'vaul';
 import { ChevronLeft, ChevronRight, Grid3x3, X } from 'lucide-react';
 import {
@@ -167,9 +167,10 @@ export const OpticalYearRail = memo(function OpticalYearRail({
   // Shared centered editorial index modal (no scrollbars, 6 columns x 5-6 rows fits on one screen!)
   // Only build the 31-edition matrix DOM subtree while the modal is open.
   const editorialIndexModal =
-    typeof document !== 'undefined' && indexOpen
+    typeof document !== 'undefined'
       ? createPortal(
           <AnimatePresence>
+            {indexOpen && (
             <motion.div
               key="optical-index-backdrop"
               initial={{ opacity: 0 }}
@@ -229,7 +230,6 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                         {previewCeremony.bestPicture?.backdropUrl ||
                         previewCeremony.bestPicture?.posterUrl ? (
                           <CinemaImage
-                            key={`idx-prev-${awardBody}-${previewCeremony.ceremonyYear}`}
                             src={resolveMediaUrl(
                               previewCeremony.bestPicture.backdropUrl ||
                                 previewCeremony.bestPicture.posterUrl,
@@ -242,6 +242,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                             }
                             blurhash={previewCeremony.bestPicture.blurhash}
                             dominantColor={previewCeremony.bestPicture.dominantColor}
+                            keepPreviousImage
                             className="h-full w-full"
                             imgClassName="object-cover"
                           />
@@ -329,6 +330,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
 
                   {/* Optional Decade Quick Jump for multi-decade archives (> 36 editions) */}
                   {ordered.length > 36 && (
+                    <LayoutGroup id={`awards-index-decades-${awardBody}`}>
                     <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] px-7 py-2.5">
                       {[null, ...availableDecades].map((dk) => {
                         const active = indexDecade === dk;
@@ -353,6 +355,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                         );
                       })}
                     </div>
+                    </LayoutGroup>
                   )}
 
                   {/* Borderless 6-Column Index Matrix (scrollable when > 1 screen) */}
@@ -419,6 +422,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                   </div>
                 </motion.div>
               </motion.div>
+            )}
           </AnimatePresence>,
           document.body
         )
@@ -462,6 +466,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
           </div>
 
           {onViewModeChange && (
+            <LayoutGroup id={`awards-mobile-view-${awardBody}`}>
             <div className="flex items-center rounded-full border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
               <button
                 type="button"
@@ -496,6 +501,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                 <span className="relative z-10">{lang === 'zh' ? '按奖项' : 'Awards'}</span>
               </button>
             </div>
+            </LayoutGroup>
           )}
         </div>
 
@@ -505,6 +511,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
             {yearLabelText}
           </div>
 
+          <LayoutGroup id={`awards-year-rail-${awardBody}`}>
           <div
             ref={scrollRef}
             tabIndex={0}
@@ -566,6 +573,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
               );
             })}
           </div>
+          </LayoutGroup>
 
           <button
             type="button"
@@ -604,6 +612,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                 )}
               </div>
               {ordered.length > 36 && (
+                <LayoutGroup id={`awards-mobile-index-decades-${awardBody}`}>
                 <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   {[null, ...availableDecades].map((dk) => {
                     const active = mobileDecade === dk;
@@ -628,6 +637,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                     );
                   })}
                 </div>
+                </LayoutGroup>
               )}
               <div className="no-scrollbar grid max-h-[56dvh] grid-cols-3 gap-x-3 overflow-y-auto pb-4">
                 {mobileFiltered.map((c) => {

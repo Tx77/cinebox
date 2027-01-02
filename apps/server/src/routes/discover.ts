@@ -8,9 +8,17 @@ export function createDiscoverRoutes(db: CineboxDb, configManager?: ConfigManage
 
   app.get('/discover', (c) => {
     const q = c.req.query();
+    const exclude = q.exclude
+      ? q.exclude
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0 && s.length <= 96)
+          .slice(0, 12)
+      : undefined;
     const payload = curateDiscoverPayload(db, {
       rawDay: q.day,
       rawSeed: q.seed,
+      exclude,
       readOnly: configManager?.readOnly ?? false,
     });
     return c.json(payload);

@@ -1,5 +1,7 @@
 import type {
+  AwardBody,
   DiscoverActorCard,
+  DiscoverAwardSummary,
   DiscoverCollectionCard,
   DiscoverCollectionDetail,
   DiscoverCollectionKind,
@@ -517,10 +519,16 @@ function scoreSeeded<T>(items: T[], keyFn: (item: T) => string, day: string, see
  */
 export function curateDiscoverPayload(
   db: CineboxDb,
-  opts: { rawDay?: string; rawSeed?: string; readOnly?: boolean } = {}
+  opts: { rawDay?: string; rawSeed?: string; exclude?: string[]; readOnly?: boolean } = {}
 ): DiscoverPayload {
   const curatedDay = resolveCuratedDay(opts.rawDay);
   const { seed, isCustomSeed } = sanitizeSeed(opts.rawSeed, curatedDay);
+  const excludeSet = new Set(
+    (opts.exclude ?? [])
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id.length <= 96)
+      .slice(0, 12)
+  );
   const readOnly = Boolean(opts.readOnly);
   const currentYear = Number(curatedDay.slice(0, 4));
   const currentMonth = curatedDay.slice(5, 7);
@@ -856,7 +864,7 @@ export function curateDiscoverPayload(
   );
 
   const directorWorksById = new Map<number, LiteDiscoverMedia[]>();
-  const directors: DiscoverDirectorCard[] = directorRows
+  const directorPool: DiscoverDirectorCard[] = directorRows
     .map((d) => {
       const ids = String(d.media_ids || '')
         .split(',')
@@ -891,8 +899,9 @@ export function curateDiscoverPayload(
       };
     })
     .sort((a, b) => b.score - a.score)
-    .slice(0, 6)
+    .slice(0, 12)
     .map((x) => x.card);
+  const directors = directorPool.slice(0, 6);
 
   // 3. Build 3 heterogeneous Editorial Spotlights first (reserve unique backdrops first)
   const spotlights: DiscoverSpotlight[] = [];
@@ -927,26 +936,35 @@ export function curateDiscoverPayload(
     });
   };
 
-  // Slide 01: dynamic curated theme (prefer topics NOT already displayed in Bento when available)
+  // Slide 01: dynamic curated theme (hard-exclude previous issue spotlights first, prefer topics not in Bento)
   const slide01AllCandidates = [
-    ...moodSlicePool,
+    ...scoreSeeded(moodSlicePool, (c) => c.slug, curatedDay, seed, 'hero1-mood'),
     ...scoreSeeded(sliceCandidates, (c) => c.slug, curatedDay, seed, 'hero-slice'),
     ...(hiddenGemCandidate ? [hiddenGemCandidate] : []),
     ...(anniversaryCandidate ? [anniversaryCandidate] : []),
     ...orderedCross,
     ...orderedEvergreen,
   ];
-  const slide01Fresh = slide01AllCandidates.filter((c) => !pickedSlugs.has(c.slug));
-  const slide01 = slide01Fresh[0] ?? slide01AllCandidates[0];
+  const slide01NotExcluded = slide01AllCandidates.filter((c) => !excludeSet.has(`col-${c.slug}`));
+  const slide01Fresh = slide01NotExcluded.filter((c) => !pickedSlugs.has(c.slug));
+  const slide01 = slide01Fresh[0] ?? slide01NotExcluded[0] ?? slide01AllCandidates[0];
   pushSpotlightFromCollection(slide01, '今日策展', "TODAY'S EDITION");
 
-  // Slide 02: alternate between featured studio and auteur director by day+seed
+  // Slide 02: alternate between featured studio (top 8) and auteur director (top 12) by day+seed, excluding previous issue
   const preferStudioFirst = fnv1a01(`${curatedDay}:${seed}:hero2-kind`) >= 0.5;
-  const heroStudio = pickedStageStudios.find((s) => s.items.some((m) => m.backdrop_path));
-  const heroDir = directors.find((d) => d.backdropUrl && d.worksCount >= (totalItems < 60 ? 1 : 2));
+  const heroStudioPool = pickedStageStudios.filter((s) => s.items.some((m) => m.backdrop_path));
+  const heroStudioRanked = scoreSeeded(heroStudioPool, (s) => s.name, curatedDay, seed, 'hero-studio');
+  const heroStudio =
+    heroStudioRanked.find((s) => !excludeSet.has(`studio-${s.name}`)) ?? heroStudioRanked[0];
 
-  const pushHeroStudio = () => {
+  const heroDirPool = directorPool.filter((d) => d.backdropUrl && d.worksCount >= (totalItems < 60 ? 1 : 2));
+  const heroDirRanked = scoreSeeded(heroDirPool, (d) => String(d.id), curatedDay, seed, 'hero-dir');
+  const heroDir =
+    heroDirRanked.find((d) => !excludeSet.has(`dir-${d.id}`)) ?? heroDirRanked[0];
+
+  const pushHeroStudio = (allowExcluded = false) => {
     if (!heroStudio || spotlights.length >= 3 || usedSpotlightTitles.has(`studio-${heroStudio.name}`)) return;
+    if (!allowExcluded && excludeSet.has(`studio-${heroStudio.name}`)) return;
     const meta = STUDIO_META.get(heroStudio.name);
     const bd = pickBackdrop(heroStudio.items, usedBackdrops);
     usedSpotlightTitles.add(`studio-${heroStudio.name}`);
@@ -968,8 +986,9 @@ export function curateDiscoverPayload(
     });
   };
 
-  const pushHeroDirector = () => {
+  const pushHeroDirector = (allowExcluded = false) => {
     if (!heroDir || spotlights.length >= 3 || usedSpotlightTitles.has(`dir-${heroDir.id}`)) return;
+    if (!allowExcluded && excludeSet.has(`dir-${heroDir.id}`)) return;
     const dirWorks = directorWorksById.get(heroDir.id) ?? [];
     const freshBd = pickBackdrop(dirWorks, usedBackdrops);
     usedSpotlightTitles.add(`dir-${heroDir.id}`);
@@ -994,25 +1013,68 @@ export function curateDiscoverPayload(
     });
   };
 
-  const freshCross = orderedCross.filter((c) => !pickedSlugs.has(c.slug));
-  const hero3Pool = [
-    ...freshCross,
-    ...(anniversaryCandidate && !pickedSlugs.has(anniversaryCandidate.slug) ? [anniversaryCandidate] : []),
-    ...(hiddenGemCandidate && !pickedSlugs.has(hiddenGemCandidate.slug) ? [hiddenGemCandidate] : []),
-    ...orderedCross,
-    hiddenGemCandidate,
-    anniversaryCandidate,
-  ].filter((c): c is CollectionCandidate => Boolean(c));
+  // Slide 03: broad seeded mix across awards crossover, anniversary, hidden gems, slices, evergreen, and duos
+  const hero3All = scoreSeeded(
+    [
+      ...orderedCross,
+      ...(hiddenGemCandidate ? [hiddenGemCandidate] : []),
+      ...(anniversaryCandidate ? [anniversaryCandidate] : []),
+      ...orderedEvergreen,
+      ...sliceCandidates,
+      ...moodSlicePool,
+    ],
+    (c) => c.slug,
+    curatedDay,
+    seed,
+    'hero3-mix'
+  );
+  const hero3NotExcluded = hero3All.filter((c) => !excludeSet.has(`col-${c.slug}`));
+  const hero3Fresh = hero3NotExcluded.filter((c) => !pickedSlugs.has(c.slug) && !usedSpotlightTitles.has(c.slug));
+  const hero3Candidate =
+    hero3Fresh[0] ??
+    hero3NotExcluded.find((c) => !usedSpotlightTitles.has(c.slug)) ??
+    hero3All.find((c) => !usedSpotlightTitles.has(c.slug));
 
   if (preferStudioFirst) {
     pushHeroStudio();
-    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Pool[0]);
+    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Candidate);
     if (spotlights.length < 3) pushHeroDirector();
   } else {
     pushHeroDirector();
-    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Pool[0]);
+    if (spotlights.length < 3) pushSpotlightFromCollection(hero3Candidate);
     if (spotlights.length < 3) pushHeroStudio();
   }
+  // Pass 1: backfill strictly avoiding previously shown spotlights
+  for (const col of hero3NotExcluded) {
+    if (spotlights.length >= 3) break;
+    pushSpotlightFromCollection(col);
+  }
+  for (const s of heroStudioRanked) {
+    if (spotlights.length >= 3) break;
+    if (excludeSet.has(`studio-${s.name}`) || usedSpotlightTitles.has(`studio-${s.name}`)) continue;
+    const meta = STUDIO_META.get(s.name);
+    const bd = pickBackdrop(s.items, usedBackdrops);
+    usedSpotlightTitles.add(`studio-${s.name}`);
+    spotlights.push({
+      id: `studio-${s.name}`,
+      kickerZh: '焦点厂牌',
+      kickerEn: 'Studio Focus',
+      titleZh: s.name,
+      titleEn: meta?.taglineEn ?? 'Featured Studio',
+      subtitle: `${meta?.taglineZh ? `${meta.taglineZh} · ` : ''}收录 ${s.items.length} 部代表作`,
+      count: s.items.length,
+      avgRating: avgOf(s.items),
+      backdropUrl: mediaUrlFromPath(bd?.backdrop_path ?? null),
+      blurhash: bd?.blurhash ?? null,
+      dominantColor: bd?.dominant_color ?? null,
+      targetUrl: `/catalog?studio=${encodeURIComponent(s.name)}&sort=rating`,
+      catalogFallbackUrl: `/catalog?studio=${encodeURIComponent(s.name)}&sort=rating`,
+      previewPosters: pickPosters(s.items, 3),
+    });
+  }
+  // Pass 2: final fallback (only reached on tiny demo libraries when non-excluded pool is exhausted)
+  if (spotlights.length < 3) pushHeroStudio(true);
+  if (spotlights.length < 3) pushHeroDirector(true);
   for (const col of [hiddenGemCandidate, anniversaryCandidate, ...orderedCross, ...orderedEvergreen, ...sliceCandidates]) {
     if (spotlights.length >= 3) break;
     pushSpotlightFromCollection(col);
@@ -1285,6 +1347,154 @@ export function curateDiscoverPayload(
 }
 
 const COLLECTION_ITEMS_CAP = 240;
+
+const TOP_AWARD_CATEGORIES = new Set([
+  'best_picture',
+  'best_drama_series',
+  'best_comedy_series',
+  'best_limited_series',
+  'best_motion_picture_drama',
+  'best_motion_picture_comedy',
+  'best_tv_drama',
+  'best_tv_comedy',
+  'best_tv_limited',
+  'best_animated_feature',
+  'best_international_feature',
+]);
+
+const AWARD_BODY_SHORT_ZH: Record<AwardBody, string> = {
+  oscars: '奥斯卡',
+  golden_globes: '金球奖',
+  emmys: '艾美奖',
+};
+
+const AWARD_BODY_SHORT_EN: Record<AwardBody, string> = {
+  oscars: 'Oscar',
+  golden_globes: 'Globe',
+  emmys: 'Emmy',
+};
+
+const AWARD_BODY_RANK: Record<AwardBody, number> = {
+  oscars: 0,
+  golden_globes: 1,
+  emmys: 2,
+};
+
+const AWARD_CATEGORY_PRIORITY: Record<string, number> = {
+  best_picture: 0,
+  best_drama_series: 0,
+  best_motion_picture_drama: 0,
+  best_comedy_series: 1,
+  best_limited_series: 1,
+  best_motion_picture_comedy: 1,
+  best_tv_drama: 1,
+  best_tv_comedy: 2,
+  best_tv_limited: 2,
+  best_director: 3,
+  best_actor: 4,
+  best_actress: 4,
+  best_animated_feature: 5,
+  best_international_feature: 5,
+};
+
+function formatAwardShortEn(body: AwardBody, categoryKey: string): string {
+  const pretty = categoryKey
+    .replace(/^best_/, '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return `${AWARD_BODY_SHORT_EN[body]} ${pretty}`;
+}
+
+/**
+ * Single indexed batch query mapping collection items -> won major awards.
+ * Strict (tmdb_id, media_type) match prevents movie/TV TMDB ID collisions.
+ */
+function loadAwardsSummaryForItems(
+  db: CineboxDb,
+  items: MediaCard[]
+): Record<number, DiscoverAwardSummary[]> | undefined {
+  if (items.length === 0) return undefined;
+  const mediaByKey = new Map<string, number[]>();
+  const tmdbIds = new Set<number>();
+  for (const item of items) {
+    if (!item.tmdbId || item.tmdbId <= 0) continue;
+    tmdbIds.add(item.tmdbId);
+    const key = `${item.tmdbId}:${item.mediaType}`;
+    const list = mediaByKey.get(key);
+    if (list) list.push(item.id);
+    else mediaByKey.set(key, [item.id]);
+  }
+  if (tmdbIds.size === 0) return undefined;
+
+  const idsArr = [...tmdbIds];
+  const ph = idsArr.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT award_body, ceremony_year, category_key, category_name_zh, tmdb_id, media_type
+       FROM media_awards
+       WHERE is_winner = 1 AND tmdb_id IN (${ph})`
+    )
+    .all(...idsArr) as {
+    award_body: AwardBody;
+    ceremony_year: number;
+    category_key: string;
+    category_name_zh: string;
+    tmdb_id: number;
+    media_type: string;
+  }[];
+
+  if (rows.length === 0) return undefined;
+
+  const grouped = new Map<number, DiscoverAwardSummary[]>();
+  const seenPerMedia = new Map<number, Set<string>>();
+
+  for (const r of rows) {
+    const key = `${r.tmdb_id}:${r.media_type}`;
+    const targetIds = mediaByKey.get(key);
+    if (!targetIds) continue;
+    const prefix = AWARD_BODY_SHORT_ZH[r.award_body] ?? '';
+    const catZh = (r.category_name_zh || '').trim();
+    const labelZh = catZh.startsWith(prefix) ? catZh : `${prefix}${catZh}`;
+    const entry: DiscoverAwardSummary = {
+      body: r.award_body,
+      year: r.ceremony_year,
+      labelZh,
+      labelEn: formatAwardShortEn(r.award_body, r.category_key),
+      categoryKey: r.category_key,
+      isTopWinner: TOP_AWARD_CATEGORIES.has(r.category_key),
+    };
+    const dedupeToken = `${r.award_body}:${r.category_key}`;
+    for (const mid of targetIds) {
+      let seen = seenPerMedia.get(mid);
+      if (!seen) {
+        seen = new Set<string>();
+        seenPerMedia.set(mid, seen);
+      }
+      if (seen.has(dedupeToken)) continue;
+      seen.add(dedupeToken);
+      const bucket = grouped.get(mid);
+      if (bucket) bucket.push(entry);
+      else grouped.set(mid, [entry]);
+    }
+  }
+
+  if (grouped.size === 0) return undefined;
+
+  const out: Record<number, DiscoverAwardSummary[]> = {};
+  for (const [mid, list] of grouped.entries()) {
+    list.sort((a, b) => {
+      const pa = AWARD_CATEGORY_PRIORITY[a.categoryKey] ?? 10;
+      const pb = AWARD_CATEGORY_PRIORITY[b.categoryKey] ?? 10;
+      if (pa !== pb) return pa - pb;
+      const ba = AWARD_BODY_RANK[a.body] ?? 9;
+      const bb = AWARD_BODY_RANK[b.body] ?? 9;
+      if (ba !== bb) return ba - bb;
+      return b.year - a.year;
+    });
+    out[mid] = list.slice(0, 3);
+  }
+  return out;
+}
 
 function hydrateIdsInOrder(db: CineboxDb, orderedIds: number[], readOnly: boolean): MediaCard[] {
   const limited = orderedIds.slice(0, COLLECTION_ITEMS_CAP);
@@ -1600,6 +1810,7 @@ export function resolveDiscoverCollection(
     ordered.map((m) => m.id),
     readOnly
   );
+  const awardsByMediaId = loadAwardsSummaryForItems(db, items);
 
   const detail: DiscoverCollectionDetail = {
     slug,
@@ -1618,6 +1829,7 @@ export function resolveDiscoverCollection(
     stats,
     items,
   };
+  if (awardsByMediaId) detail.awardsByMediaId = awardsByMediaId;
   if (duoMeta) detail.duo = duoMeta;
   return detail;
 }

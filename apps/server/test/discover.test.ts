@@ -310,6 +310,22 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
     const bentoVariants = new Set(payloads.map((p) => p.collections.map((x) => x.slug).join('|')));
     assert.ok(heroVariants.size >= 2 || bentoVariants.size >= 2, 'seed should vary curated selection');
 
+    // 3b. Passing ?exclude=<prev 3 spotlight ids> rotates ALL 3 spotlights cleanly
+    const prevIds = r1.spotlights.map((s) => s.id);
+    assert.equal(prevIds.length, 3);
+    const shuffled = (await (
+      await ctx.app.request(
+        `/api/discover?day=${today}&seed=shuffle-next&exclude=${encodeURIComponent(prevIds.join(','))}`
+      )
+    ).json()) as DiscoverPayload;
+    assert.equal(shuffled.spotlights.length, 3);
+    const nextIds = shuffled.spotlights.map((s) => s.id);
+    assert.equal(
+      nextIds.filter((id) => prevIds.includes(id)).length,
+      0,
+      `expected all 3 spotlights to rotate, got prev=${prevIds.join(',')} next=${nextIds.join(',')}`
+    );
+
     // 4. Apple TV merged into Apple TV+ with exact dedup count (9 items: 1..5 Apple TV, 6..9 both)
     assert.equal(r1.allStudios.some((s) => s.name === 'Apple TV'), false);
     const apple = r1.allStudios.find((s) => s.name === 'Apple TV+');
@@ -487,6 +503,23 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
       const res = await ctx.app.request(`/api/discover/collections/${bad}?day=${today}`);
       assert.equal(res.status, 404, `expected 404 for ${bad}`);
     }
+
+    // 3b. Verify awardsByMediaId batch summary (strict tmdb_id + media_type match, wins only)
+    const crossDetail = (await (
+      await ctx.app.request(`/api/discover/collections/awards-crossover-oscar-globe?day=${today}`)
+    ).json()) as DiscoverCollectionDetail;
+    assert.ok(crossDetail.awardsByMediaId, 'awardsByMediaId should be present for winning items');
+    const movie555 = crossDetail.items.find((x) => x.tmdbId === 555 && x.mediaType === 'movie');
+    assert.ok(movie555, 'movie 555 should be in oscar-globe crossover');
+    const m555Awards = crossDetail.awardsByMediaId![movie555.id] ?? [];
+    assert.ok(m555Awards.some((a) => a.body === 'oscars' && a.isTopWinner));
+    assert.ok(m555Awards.some((a) => a.body === 'golden_globes' && a.isTopWinner));
+    assert.equal(m555Awards.some((a) => a.body === 'emmys'), false, 'tv 555 Emmy must not leak onto movie 555');
+    // Uncrowned nominees (3 noms, 0 wins) must have NO entries in awardsByMediaId
+    const nomineeDetail = (await (
+      await ctx.app.request(`/api/discover/collections/awards-acclaimed-nominees?day=${today}`)
+    ).json()) as DiscoverCollectionDetail;
+    assert.equal(nomineeDetail.awardsByMediaId, undefined, 'uncrowned nominees must not emit won awardsByMediaId');
 
     // 4. ReadOnly strictly omits stats.watchedCount AND nulls userState on items
     const { ctx: roCtx } = createTempApp({ dataDir: dir, readOnly: true });

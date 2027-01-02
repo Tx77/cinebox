@@ -196,6 +196,7 @@ export const GlobeDualHero = memo(function GlobeDualHero({
                   dominantColor={film.dominantColor}
                   priority={isFocused}
                   kenBurns={false}
+                  keepPreviousImage
                   className="h-full w-full"
                   imgClassName={`object-cover object-[center_22%] transition-opacity duration-500 ${
                     isFocused ? 'opacity-100' : 'opacity-58 group-hover:opacity-86'
@@ -486,6 +487,7 @@ export const GlobeDualHero = memo(function GlobeDualHero({
                         blurhash={activeFilm.blurhash}
                         dominantColor={activeFilm.dominantColor}
                         priority
+                        keepPreviousImage
                         className="h-full w-full"
                         imgClassName="object-cover object-[center_22%]"
                       />

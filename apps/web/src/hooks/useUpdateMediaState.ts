@@ -27,6 +27,7 @@ export function useUpdateMediaState() {
       void qc.invalidateQueries({ queryKey: ['catalog'] });
       void qc.invalidateQueries({ queryKey: ['media', vars.mediaId] });
       void qc.invalidateQueries({ queryKey: ['lists'] });
+      void qc.invalidateQueries({ queryKey: ['discover-collection'] });
       void qc.invalidateQueries({ queryKey: ['people'] });
       void qc.invalidateQueries({ queryKey: ['person'] });
 

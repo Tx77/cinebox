@@ -9,7 +9,7 @@ import '@fontsource/noto-sans-sc/400.css';
 import '@fontsource/noto-sans-sc/500.css';
 import '@fontsource/noto-sans-sc/700.css';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { ArrowRight, Play, WifiOff, RefreshCw } from 'lucide-react';
 import {
   formatCeremonyOrdinal,
@@ -133,6 +133,8 @@ export function AwardsPage() {
   });
 
   const detail = ceremonyQuery.data;
+  const displayedYear = detail?.ceremony.ceremonyYear ?? activeYear;
+  const isYearTransitioning = Boolean(ceremonyQuery.isFetching && detail && detail.ceremony.ceremonyYear !== activeYear);
   const winningFilms = detail?.winningFilms ?? [];
 
   // Default selected film when ceremony changes (Oscars showcase only)
@@ -198,7 +200,9 @@ export function AwardsPage() {
       startTransition(() => {
         updateParams({ view: 'stage', year, collectionYear: null, film: null, filmTitle: null });
       });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.scrollY > 120) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     [clearSpotlight, updateParams]
   );
@@ -450,7 +454,7 @@ export function AwardsPage() {
     [updateParams]
   );
 
-  const heroEdition = detail?.ceremony.ceremonyNumber ?? awardMeta.estimateCeremonyNumber(activeYear);
+  const heroEdition = detail?.ceremony.ceremonyNumber ?? awardMeta.estimateCeremonyNumber(displayedYear);
   const heroTitle = heroBp ? (lang === 'zh' ? heroBp.titleZh || heroBp.titleOriginal : heroBp.titleOriginal) : '';
   const heroSubtitle =
     heroBp && lang === 'zh' && heroBp.titleZh && heroBp.titleOriginal !== heroBp.titleZh
@@ -460,6 +464,7 @@ export function AwardsPage() {
   const subHeaderPills = (
     <>
       {/* Left: Three-body awards capsule (Oscars / Emmys / Golden Globes — all live) */}
+      <LayoutGroup id="awards-body-switcher">
       <div
         className={`inline-flex shrink-0 items-center rounded-full border p-0.5 sm:p-1 ${
           viewMode === 'stage'
@@ -523,8 +528,10 @@ export function AwardsPage() {
           );
         })}
       </div>
+      </LayoutGroup>
 
       {/* Right: Dual peer view switch */}
+      <LayoutGroup id="awards-view-switcher">
       <div
         className={`inline-flex shrink-0 items-center rounded-full border p-0.5 sm:p-1 ${
           viewMode === 'stage'
@@ -563,6 +570,7 @@ export function AwardsPage() {
           );
         })}
       </div>
+      </LayoutGroup>
     </>
   );
 
@@ -620,7 +628,7 @@ export function AwardsPage() {
                 ================================================================= */}
             <GlobeDualHero
               ceremonyNumber={heroEdition}
-              year={activeYear}
+              year={displayedYear}
               trackWinners={globeTrackWinners}
               activeMedium={activeGlobeMedium}
               activeTrack={activeGlobeTrack}
@@ -628,12 +636,18 @@ export function AwardsPage() {
               onSelectTrack={handleSelectGlobeTrack}
               onOpenDossier={openDossier}
               onOpenTrailer={openFilmTrailer}
-              isLoading={ceremonyQuery.isLoading}
+              isLoading={ceremonyQuery.isLoading && !detail}
               lang={lang}
             />
 
             {/* Single Unified Sticky Optical Year Rail (dual headline preview inside index modal) */}
             <div className="sticky top-16 z-40 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+              {isYearTransitioning && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] animate-pulse bg-gradient-to-r from-transparent via-[var(--award-accent-bright)] to-transparent opacity-80"
+                />
+              )}
               <div className="mx-auto max-w-[1600px]">
                 <OpticalYearRail
                   awardBody={awardBody}
@@ -652,7 +666,7 @@ export function AwardsPage() {
             {/* GOLDEN GLOBES SCREEN 2 & 3 · Bellwether Workbench + Dual Honors Hall */}
             {detail && (
               <GlobeGalaWorkbench
-                year={activeYear}
+                year={displayedYear}
                 ceremonyNumber={detail.ceremony.ceremonyNumber}
                 detail={detail}
                 activeMedium={activeGlobeMedium}
@@ -670,18 +684,24 @@ export function AwardsPage() {
                 ================================================================= */}
             <EmmyTriptychHero
               ceremonyNumber={heroEdition}
-              year={activeYear}
+              year={displayedYear}
               trackWinners={emmyTrackWinners}
               activeTrack={activeHeroTrack}
               onSelectTrack={handleSelectTrack}
               onOpenDossier={openDossier}
               onOpenTrailer={openFilmTrailer}
-              isLoading={ceremonyQuery.isLoading}
+              isLoading={ceremonyQuery.isLoading && !detail}
               lang={lang}
             />
 
             {/* Single Unified Sticky Optical Year Rail (shared borderless 6-col index modal) */}
             <div className="sticky top-16 z-40 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+              {isYearTransitioning && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[2px] animate-pulse bg-gradient-to-r from-transparent via-[var(--award-accent-bright)] to-transparent opacity-80"
+                />
+              )}
               <div className="mx-auto max-w-[1600px]">
                 <OpticalYearRail
                   awardBody={awardBody}
@@ -700,7 +720,7 @@ export function AwardsPage() {
             {/* EMMYS SCREEN 2 & 3 · Network Dominance Scale + 3-Track Channel Workbench */}
             {detail && (
               <EmmyTrackWorkbench
-                year={activeYear}
+                year={displayedYear}
                 ceremonyNumber={detail.ceremony.ceremonyNumber}
                 detail={detail}
                 activeTrack={activeHeroTrack}
@@ -730,7 +750,7 @@ export function AwardsPage() {
                 <AnimatePresence mode="sync" initial={false}>
                   {(heroBp?.backdropUrl || heroBp?.posterUrl) && (
                     <motion.div
-                      key={`hero-bg-${activeYear}-${heroBp.tmdbId}`}
+                      key={`hero-bg-${displayedYear}-${heroBp.tmdbId}`}
                       initial={{ opacity: 0, scale: 1.04 }}
                       animate={{ opacity: 1, scale: 1.01 }}
                       exit={{ opacity: 0 }}
@@ -744,6 +764,7 @@ export function AwardsPage() {
                         dominantColor={heroBp.dominantColor}
                         priority
                         kenBurns
+                        keepPreviousImage
                         className="h-full w-full"
                         imgClassName="object-cover object-[center_22%] md:object-[center_25%]"
                       />
@@ -777,7 +798,7 @@ export function AwardsPage() {
             {/* Spacer matching the persistent floating sub-header height on md+ */}
             <div aria-hidden="true" className="hidden md:block md:h-[124px]" />
 
-            {ceremonyQuery.isLoading ? (
+            {ceremonyQuery.isLoading && !detail ? (
               <div className="relative z-10 flex min-h-[260px] items-center justify-center md:h-[calc(100%-96px)]">
                 <CinemaLoader />
               </div>
@@ -795,7 +816,7 @@ export function AwardsPage() {
                   <div className="mt-3 text-[clamp(2.85rem,4.8vw,5.25rem)] font-extralight leading-none tracking-[-0.03em] tabular-nums text-[var(--award-accent-bright)]">
                     {formatCeremonyOrdinal(heroEdition)}{' '}
                     <span className="text-white/25">·</span>{' '}
-                    <span className="text-white/95">{activeYear}</span>
+                    <span className="text-white/95">{displayedYear}</span>
                   </div>
                 </div>
 
@@ -804,7 +825,7 @@ export function AwardsPage() {
                   <div className="max-w-2xl">
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
-                        key={`hero-copy-${awardBody}-${activeYear}`}
+                        key={`hero-copy-${awardBody}-${displayedYear}`}
                         initial={{ opacity: 0, y: 16 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -10 }}
@@ -897,7 +918,7 @@ export function AwardsPage() {
                         <div className="mt-6 flex flex-wrap items-center gap-3">
                           <button
                             type="button"
-                            onClick={() => openDossier(heroBp.tmdbId, activeYear, heroBp.titleOriginal || heroBp.titleZh)}
+                            onClick={() => openDossier(heroBp.tmdbId, displayedYear, heroBp.titleOriginal || heroBp.titleZh)}
                             className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black shadow-lg transition hover:bg-zinc-200"
                           >
                             {lang === 'zh' ? `查看${awardMeta.nameZh}档案` : 'View Dossier'}
@@ -925,6 +946,12 @@ export function AwardsPage() {
 
           {/* Single Unified Sticky Optical Year Rail (works because index.css uses overflow-x: clip) */}
           <div className="sticky top-16 z-40 -mt-1 border-y border-white/[0.07] bg-[#0B0C10]/88 backdrop-blur-xl">
+            {isYearTransitioning && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] animate-pulse bg-gradient-to-r from-transparent via-[var(--award-accent-bright)] to-transparent opacity-80"
+              />
+            )}
             <div className="mx-auto max-w-[1600px]">
               <OpticalYearRail
                 awardBody={awardBody}
@@ -949,7 +976,7 @@ export function AwardsPage() {
               <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
                 <div className="min-w-0">
                   <div className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--award-accent-muted)]">
-                    {formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} {awardMeta.fullNameEn.toUpperCase()} · {activeYear}
+                    {formatCeremonyOrdinal(detail.ceremony.ceremonyNumber)} {awardMeta.fullNameEn.toUpperCase()} · {displayedYear}
                   </div>
                   <h2 className="mt-1.5 text-2xl md:text-[28px] xl:text-[32px] font-semibold leading-snug tracking-tight text-white">
                     {detail.ceremony.editorialTagline ||
@@ -998,7 +1025,7 @@ export function AwardsPage() {
               {activeFilm && (
                 <WinningFilmsShowcase
                   awardBody={awardBody}
-                  year={activeYear}
+                  year={displayedYear}
                   ceremonyNumber={detail.ceremony.ceremonyNumber}
                   films={winningFilms}
                   activeFilm={activeFilm}
@@ -1048,7 +1075,7 @@ export function AwardsPage() {
                               const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
                               if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
                             }
-                            if (card.tmdbId || title) openDossier(card.tmdbId, activeYear, title);
+                            if (card.tmdbId || title) openDossier(card.tmdbId, displayedYear, title);
                           }}
                           className={`cinema-card-motion group relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#0B0C10] text-left ${
                             lit
@@ -1142,7 +1169,7 @@ export function AwardsPage() {
                               const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
                               if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
                             }
-                            if (card.tmdbId || title) openDossier(card.tmdbId, activeYear, title);
+                            if (card.tmdbId || title) openDossier(card.tmdbId, displayedYear, title);
                           }}
                           className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl bg-[#0B0C10] text-left ${
                             lit
@@ -1246,7 +1273,7 @@ export function AwardsPage() {
                               const filmHit = winningFilms.find((f) => f.tmdbId === card.tmdbId);
                               if (filmHit) setSelectedFilmKey(filmKeyOf(filmHit.tmdbId, filmHit.titleOriginal));
                             }
-                            if (card.tmdbId || title) openDossier(card.tmdbId, activeYear, title);
+                            if (card.tmdbId || title) openDossier(card.tmdbId, displayedYear, title);
                           }}
                           className={`cinema-card-motion group relative aspect-video w-full overflow-hidden rounded-2xl bg-[#0B0C10] text-left ${
                             lit

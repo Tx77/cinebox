@@ -13,6 +13,7 @@ const HERO_SLIDE_MS = 7600;
 interface DiscoverDailyHeroProps {
   spotlights: DiscoverSpotlight[];
   curatedDay: string;
+  seed?: string;
   isCustomSeed: boolean;
   isFetching: boolean;
   lang: 'zh' | 'en';
@@ -30,6 +31,7 @@ function formatIssueDate(day: string, compact = false): string {
 export function DiscoverDailyHero({
   spotlights,
   curatedDay,
+  seed = '',
   isCustomSeed,
   isFetching,
   lang,
@@ -48,10 +50,11 @@ export function DiscoverDailyHero({
   const slideStartedAtRef = useRef<number>(Date.now());
   const prevHeroKeyRef = useRef<string>('');
 
+  const spotlightsSig = `${curatedDay}|${seed}|${spotlights.map((s) => s.id).join(',')}`;
   const count = spotlights.length;
   const safeIdx = count > 0 ? heroIdx % count : 0;
   const active = spotlights[safeIdx];
-  const heroProgressKey = `${active?.id ?? 'none'}-${safeIdx}-${curatedDay}`;
+  const heroProgressKey = `${active?.id ?? 'none'}-${safeIdx}-${curatedDay}-${seed}`;
 
   const jumpHero = useCallback(
     (nextIdx: number) => {
@@ -78,7 +81,7 @@ export function DiscoverDailyHero({
   useEffect(() => {
     setHeroIdx(0);
     slideRemainingRef.current = HERO_SLIDE_MS;
-  }, [curatedDay, spotlights[0]?.id]);
+  }, [spotlightsSig]);
 
   // Synchronized pause/resume timer matching the GPU scaleX light-filament progress
   useEffect(() => {
@@ -231,6 +234,7 @@ export function DiscoverDailyHero({
                 blurhash={active.blurhash}
                 dominantColor={active.dominantColor}
                 priority
+                keepPreviousImage
                 className="h-full w-full"
                 imgClassName="object-cover object-[center_22%] md:object-center"
               />

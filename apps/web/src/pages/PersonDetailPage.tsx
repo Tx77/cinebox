@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { motion } from 'motion/react';
+import { LayoutGroup, motion } from 'motion/react';
 import { ArrowLeft, Calendar, MapPin, RefreshCw, Star, User } from 'lucide-react';
 import { getPrimaryScore } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
@@ -283,6 +283,7 @@ export function PersonDetailPage() {
       {/* Filmography */}
       <div className="mx-auto max-w-[1600px] px-4 pt-6 md:px-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
+          <LayoutGroup id="person-role-tabs">
           <div className="flex flex-wrap items-center gap-1.5">
             {availableRoles.length > 1 ? (
               ['all', ...availableRoles].map((r) => {
@@ -313,6 +314,7 @@ export function PersonDetailPage() {
               </h2>
             )}
           </div>
+          </LayoutGroup>
 
           {!readOnly && (
             <button

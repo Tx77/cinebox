@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Check, Info, Play, Plus, Shuffle } from 'lucide-react';
 import { getGenreLabel, type TonightMoodKey, type TonightPickItem } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../../lib/api';
@@ -171,6 +171,7 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
           </span>
         </div>
 
+        <LayoutGroup id="tonight-moods-group">
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full border border-white/[0.06] bg-[#13151B] p-1">
           {visibleMoods.map((mood) => {
             const active = activeMood === mood;
@@ -201,6 +202,7 @@ export function TonightStage({ initial, curatedDay, watchlistCount }: TonightSta
             );
           })}
         </div>
+        </LayoutGroup>
       </div>
 
       {/* Main Screening Stage Card (Solid dark surface, no backdrop-filter) */}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { Dice5, Plus, Trash2, X } from 'lucide-react';
 import { GENRE_DEFS, type MediaCard } from '@cinebox/shared';
 import { api, resolveMediaUrl } from '../lib/api';
@@ -98,6 +98,7 @@ export function ListsPage() {
       </div>
 
       {/* Underline tabs */}
+      <LayoutGroup id="lists-tabs-group">
       <div className="no-scrollbar mt-5 flex gap-6 overflow-x-auto border-b border-white/[0.08]">
         {([
           { key: 'watching', zh: '在追', en: 'Watching', cnt: counts.watching },
@@ -125,6 +126,7 @@ export function ListsPage() {
           </button>
         ))}
       </div>
+      </LayoutGroup>
 
       {/* Secondary filter strip */}
       {tab !== 'collections' && (

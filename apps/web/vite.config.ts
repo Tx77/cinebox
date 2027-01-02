@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -27,54 +27,72 @@ function pruneNotoSansScSubsets(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [pruneNotoSansScSubsets(), react(), tailwindcss()],
-  server: {
-    port: 5173,
-    host: true,
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:3456',
-        changeOrigin: true,
-      },
-      '/media': {
-        target: 'http://127.0.0.1:3456',
-        changeOrigin: true,
-      },
-    },
-  },
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (
-            id.includes('/react/') ||
-            id.includes('/react-dom/') ||
-            id.includes('/react-router') ||
-            id.includes('/scheduler/')
-          ) {
-            return 'react-vendor';
-          }
-          if (id.includes('@tanstack/react-query')) {
-            return 'query-vendor';
-          }
-          if (id.includes('/motion/') || id.includes('framer-motion')) {
-            return 'motion-vendor';
-          }
-          if (
-            id.includes('lucide-react') ||
-            id.includes('@radix-ui') ||
-            id.includes('/vaul/') ||
-            id.includes('embla-carousel') ||
-            id.includes('/blurhash/')
-          ) {
-            return 'ui-vendor';
-          }
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const apiTarget = (
+    process.env.VITE_API_TARGET ||
+    env.VITE_API_TARGET ||
+    'http://127.0.0.1:3456'
+  ).replace(/\/+$/, '');
+  if (command === 'serve' && apiTarget !== 'http://127.0.0.1:3456') {
+    console.log(`[Cinebox Web] Proxying /api and /media -> ${apiTarget}`);
+  }
+
+  return {
+    plugins: [pruneNotoSansScSubsets(), react(), tailwindcss()],
+    server: {
+      port: 5173,
+      host: true,
+      proxy: {
+        '/api': {
+          target: apiTarget,
+          changeOrigin: true,
+        },
+        '/media': {
+          target: apiTarget,
+          changeOrigin: true,
+          bypass(req) {
+            if (req.url && /^\/media\/\d+(?:\/)?(?:\?.*)?$/.test(req.url)) {
+              return '/index.html';
+            }
+            return undefined;
+          },
         },
       },
     },
-  },
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (
+              id.includes('/react/') ||
+              id.includes('/react-dom/') ||
+              id.includes('/react-router') ||
+              id.includes('/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
+            if (id.includes('@tanstack/react-query')) {
+              return 'query-vendor';
+            }
+            if (id.includes('/motion/') || id.includes('framer-motion')) {
+              return 'motion-vendor';
+            }
+            if (
+              id.includes('lucide-react') ||
+              id.includes('@radix-ui') ||
+              id.includes('/vaul/') ||
+              id.includes('embla-carousel') ||
+              id.includes('/blurhash/')
+            ) {
+              return 'ui-vendor';
+            }
+          },
+        },
+      },
+    },
+  };
 });

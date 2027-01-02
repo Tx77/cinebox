@@ -26,11 +26,16 @@ export function DiscoverPage() {
   const focusParam = searchParams.get('focus');
 
   const localDay = useMemo(() => getLocalDayString(), []);
-  const [customSeed, setCustomSeed] = useState<string | undefined>(undefined);
+  const [shuffleState, setShuffleState] = useState<{ seed: string; exclude: string[] } | null>(null);
 
   const discoverQuery = useQuery({
-    queryKey: ['discover', localDay, customSeed ?? ''],
-    queryFn: () => api.getDiscover({ day: localDay, seed: customSeed }),
+    queryKey: ['discover', localDay, shuffleState?.seed ?? ''],
+    queryFn: () =>
+      api.getDiscover({
+        day: localDay,
+        seed: shuffleState?.seed,
+        exclude: shuffleState?.exclude,
+      }),
     placeholderData: keepPreviousData,
   });
 
@@ -99,11 +104,17 @@ export function DiscoverPage() {
       <DiscoverDailyHero
         spotlights={data.spotlights}
         curatedDay={data.curatedDay}
+        seed={data.seed}
         isCustomSeed={data.isCustomSeed}
         isFetching={discoverQuery.isFetching}
         lang={lang}
-        onShuffle={() => setCustomSeed(makeSeed())}
-        onResetDay={() => setCustomSeed(undefined)}
+        onShuffle={() =>
+          setShuffleState({
+            seed: makeSeed(),
+            exclude: data.spotlights.map((s) => s.id),
+          })
+        }
+        onResetDay={() => setShuffleState(null)}
         resolveTargetUrl={(spot) => spot.targetUrl}
       />
 
