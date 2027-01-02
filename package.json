@@ -15,7 +15,8 @@
     "start": "pnpm --filter @cinebox/server start",
     "cache:warm": "node scripts/warm-media-cache.mjs",
     "cache:bios": "node scripts/warm-people-bios.mjs",
-    "deploy:sync": "node scripts/sync-to-server.mjs"
+    "deploy:sync": "node scripts/sync-to-server.mjs",
+    "deploy:app": "node scripts/sync-to-server.mjs --app-only"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

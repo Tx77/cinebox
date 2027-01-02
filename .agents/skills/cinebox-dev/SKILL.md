@@ -35,5 +35,5 @@ pnpm start       # 生产单端口启动（0.0.0.0:3456 托管 apps/web/dist）
 6. **验收与云端部署流程**：
    - 先 `pnpm typecheck && pnpm build && pnpm test`（Windows 外层 PS 5.1 请经 `pwsh -NoProfile` 调用）；
    - 再以生产单端口模式启动服务，校验 `/api/health`、首页/分类/详情/专题（含 `/discover/awards?body=oscars|emmys|golden_globes`、档案抽屉、6 列无边框历届目录、按奖项浏览）/片单/影人/搜索/控制台抽屉在 PC（`1440×900`）与移动（`390×844`）无报错无破图；涉及弹层/抽屉改动时必测移动端 `vaul` 档案抽屉内打开 `TrailerModal` 后点击 `X` 与背景遮罩均可正常关闭且 0 console error；涉及写保护的新路由须额外验证 `READ_ONLY_MODE=true`；
-   - 云端只读展示部署统一使用 `node scripts/sync-to-server.mjs --with-app`（打包 `dist`、一致性快照 `VACUUM INTO`、脱敏 `config.json`、原子切换并以 `READ_ONLY_MODE=true` 重启 PM2 `cinebox`）；
+   - 云端只读展示部署统一使用 `node scripts/sync-to-server.mjs --with-app`（PC 带库全量：打包 `dist`、一致性快照 `VACUUM INTO`、脱敏 `config.json`、原子切换并以 `READ_ONLY_MODE=true` 重启 PM2 `cinebox`）；仅更新前后端代码（如 macOS 无本地 `data/cinebox.db` 时）使用 `pnpm deploy:app`（`node scripts/sync-to-server.mjs --app-only`，仅替换 `dist` 并重启 PM2，不碰线上 `data/`；支持 `data/deploy.json` 或 `CINEBOX_DEPLOY_*` 环境变量及 `identityFile`，macOS/Linux 走原生 OpenSSH，Windows 密码登录兼容 `paramiko`）。
    - 验证完务必关闭临时后台测试进程。
