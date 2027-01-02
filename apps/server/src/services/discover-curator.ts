@@ -1,6 +1,7 @@
 import type {
   DiscoverActorCard,
   DiscoverCollectionCard,
+  DiscoverCollectionDetail,
   DiscoverCollectionKind,
   DiscoverDirectorCard,
   DiscoverDuoCard,
@@ -10,9 +11,10 @@ import type {
   DiscoverSpotlight,
   DiscoverStudioCard,
   DiscoverStudioSummary,
+  MediaCard,
 } from '@cinebox/shared';
 import type { CineboxDb } from '../db/index.js';
-import { mediaUrlFromPath, safeJsonArray } from '../db/mapper.js';
+import { MEDIA_SELECT_WITH_USER, hydrateMediaCards, mediaUrlFromPath, safeJsonArray, type RawMediaRow } from '../db/mapper.js';
 import { buildAwardsShowcase } from './awards-showcase.js';
 import { sanitizeSeed } from './home-curator.js';
 import { fnv1a01, resolveCuratedDay } from './tonight-picker.js';
@@ -1280,4 +1282,342 @@ export function curateDiscoverPayload(
       totalDirectors,
     },
   };
+}
+
+const COLLECTION_ITEMS_CAP = 240;
+
+function hydrateIdsInOrder(db: CineboxDb, orderedIds: number[], readOnly: boolean): MediaCard[] {
+  const limited = orderedIds.slice(0, COLLECTION_ITEMS_CAP);
+  if (limited.length === 0) return [];
+  const ph = limited.map(() => '?').join(',');
+  const rawRows = db
+    .prepare(`${MEDIA_SELECT_WITH_USER} WHERE m.id IN (${ph})`)
+    .all(...limited) as unknown as RawMediaRow[];
+  const hydrated = hydrateMediaCards(db, rawRows);
+  const byId = new Map<number, MediaCard>(hydrated.map((card) => [card.id, card]));
+  const out: MediaCard[] = [];
+  for (const id of limited) {
+    const card = byId.get(id);
+    if (!card) continue;
+    out.push(readOnly ? { ...card, userState: null } : card);
+  }
+  return out;
+}
+
+function computeYearRange(items: LiteDiscoverMedia[]): [number, number] | null {
+  const years = items
+    .map((m) => m.release_year)
+    .filter((y): y is number => typeof y === 'number' && y >= 1880 && y <= 2100);
+  if (years.length === 0) return null;
+  return [Math.min(...years), Math.max(...years)];
+}
+
+/**
+ * Resolve a single curated collection detail page by slug, sharing exact predicates
+ * with curateDiscoverPayload() so stats.totalCount always matches homepage card count.
+ */
+export function resolveDiscoverCollection(
+  db: CineboxDb,
+  rawSlug: string,
+  opts: { rawDay?: string; readOnly?: boolean } = {}
+): DiscoverCollectionDetail | null {
+  let slug: string;
+  try {
+    slug = decodeURIComponent(rawSlug).trim();
+  } catch {
+    return null;
+  }
+  if (!slug || slug.length > 96) return null;
+
+  const curatedDay = resolveCuratedDay(opts.rawDay);
+  const readOnly = Boolean(opts.readOnly);
+  const currentYear = Number(curatedDay.slice(0, 4));
+  const { allItems, mediaById } = loadAllLiteMedia(db);
+  const totalItems = allItems.length;
+  if (totalItems === 0) return null;
+
+  const minItemsForShelf = totalItems < 60 ? 2 : 3;
+
+  let kind: DiscoverCollectionDetail['kind'] | null = null;
+  let kickerZh = '';
+  let kickerEn = '';
+  let titleZh = '';
+  let titleEn = '';
+  let descriptionZh = '';
+  let descriptionEn = '';
+  let defaultView: 'timeline' | 'wall' = 'wall';
+  let catalogFallbackUrl: string | null = null;
+  let matched: LiteDiscoverMedia[] = [];
+  let duoMeta: DiscoverCollectionDetail['duo'] | undefined;
+  let skipCanonicalBackdrop = false;
+
+  if (slug === 'hall-of-fame') {
+    matched =
+      totalItems < 60
+        ? allItems.filter((m) => m.rating >= 7.5)
+        : allItems.filter((m) => m.rating >= 8.0 && m.vote_count >= 100);
+    kind = 'evergreen';
+    kickerZh = '高分殿堂';
+    kickerEn = 'Hall of Fame';
+    titleZh = '8.0+ 影史高分殿堂';
+    titleEn = 'Rated 8.0+ Essentials';
+    descriptionZh = `横跨电影与剧集的口碑基准，按年份整理当前馆藏中的 ${matched.length} 部高分作品。`;
+    descriptionEn = `A chronological index of ${matched.length} acclaimed films and series in the library.`;
+    defaultView = 'timeline';
+    catalogFallbackUrl = '/catalog?minRating=8&sort=rating';
+  } else if (slug === 'prestige-tv') {
+    matched =
+      totalItems < 60
+        ? allItems.filter((m) => m.media_type === 'tv' && m.rating >= 7.0)
+        : allItems.filter((m) => m.media_type === 'tv' && m.rating >= 8.0);
+    kind = 'evergreen';
+    kickerZh = '口碑剧集';
+    kickerEn = 'Prestige TV';
+    titleZh = '8.0+ 口碑剧集榜';
+    titleEn = 'Acclaimed Series';
+    descriptionZh = `收录剧情、喜剧与限定剧高分代表作，共 ${matched.length} 部。`;
+    descriptionEn = `${matched.length} top-rated drama, comedy, and limited series.`;
+    defaultView = 'wall';
+    catalogFallbackUrl = '/catalog?type=tv&minRating=8&sort=rating';
+  } else if (slug === 'hidden-gems') {
+    const p40Votes = computeVoteP40(allItems);
+    matched = allItems.filter((m) => matchesHiddenGem(m, { totalItems, p40Votes }));
+    kind = 'hidden_gem';
+    kickerZh = '冷门遗珠';
+    kickerEn = 'Hidden Gems';
+    titleZh = '高分冷门遗珠';
+    titleEn = 'High-Rated Hidden Gems';
+    descriptionZh =
+      totalItems < 60
+        ? `评分 7.2+ 的小体量馆藏精选，共 ${matched.length} 部。`
+        : `评分 7.8+ 且评价人数处于后 40% 的冷门佳作，共 ${matched.length} 部。`;
+    descriptionEn = `${matched.length} underseen titles with strong audience ratings.`;
+    defaultView = 'wall';
+    catalogFallbackUrl = '/catalog?minRating=7.8&sort=rating';
+    skipCanonicalBackdrop = true;
+  } else if (/^anniversary-(0[1-9]|1[0-2])$/.test(slug)) {
+    const mm = slug.slice('anniversary-'.length);
+    const monthNum = Number(mm);
+    matched = allItems.filter((m) => matchesAnniversary(m, mm, currentYear, 7.5));
+    if (matched.length < minItemsForShelf) {
+      matched = allItems.filter((m) => matchesAnniversary(m, mm, currentYear, 6.5));
+    }
+    if (matched.length === 0) return null;
+    kind = 'anniversary';
+    kickerZh = '当月纪念';
+    kickerEn = 'This Month';
+    titleZh = `${monthNum} 月影史纪念`;
+    titleEn = `Premiered in Month ${monthNum}`;
+    descriptionZh = `历年 ${monthNum} 月首映、上映满 5 年的高分作品，共 ${matched.length} 部。`;
+    descriptionEn = `${matched.length} high-rated works first released in month ${monthNum}, 5+ years ago.`;
+    defaultView = 'timeline';
+    catalogFallbackUrl = '/catalog?section=archaeology&sort=rating';
+  } else if (slug.startsWith('vibe-')) {
+    const tag = slug.slice('vibe-'.length).trim();
+    if (!tag) return null;
+    const rows = db
+      .prepare(`SELECT media_id FROM media_vibe_tags WHERE tag = ?`)
+      .all(tag) as { media_id: number }[];
+    if (rows.length === 0) return null;
+    matched = rows
+      .map((r) => mediaById.get(Number(r.media_id)))
+      .filter((m): m is LiteDiscoverMedia => Boolean(m));
+    kind = 'vibe';
+    kickerZh = '氛围标签';
+    kickerEn = 'Mood Tag';
+    titleZh = tag;
+    titleEn = tag;
+    descriptionZh = `馆藏标签「${tag}」关联作品，共 ${matched.length} 部。`;
+    descriptionEn = `${matched.length} titles tagged with "${tag}".`;
+    defaultView = 'wall';
+    catalogFallbackUrl = `/catalog?vibe=${encodeURIComponent(tag)}&sort=rating`;
+  } else if (SLICE_MAP.has(slug)) {
+    const def = SLICE_MAP.get(slug)!;
+    matched = allItems.filter(def.match);
+    if (matched.length === 0) return null;
+    kind = 'slice';
+    kickerZh = def.kickerZh;
+    kickerEn = def.kickerEn;
+    titleZh = def.titleZh;
+    titleEn = def.titleEn;
+    descriptionZh = `${def.subtitleZh}，当前馆藏共 ${matched.length} 部。`;
+    descriptionEn = `${def.subtitleEn}. ${matched.length} titles currently archived.`;
+    defaultView = 'wall';
+    catalogFallbackUrl = def.catalogFallbackUrl;
+  } else if (slug.startsWith('era-')) {
+    const eraKey = slug.slice('era-'.length);
+    const eraDef = ERA_DEFS.find((e) => e.key === eraKey);
+    if (!eraDef) return null;
+    matched = allItems.filter(
+      (m) => m.release_year !== null && m.release_year >= eraDef.min && m.release_year <= eraDef.max
+    );
+    if (matched.length === 0) return null;
+    kind = 'era';
+    kickerZh = '影史年代';
+    kickerEn = 'Cinema Era';
+    titleZh = eraDef.key === 'pre1990' ? '1990 年以前' : eraDef.labelZh;
+    titleEn = eraDef.labelEn;
+    descriptionZh = `${eraDef.subtitleZh} · 当前馆藏收录 ${matched.length} 部作品，按年份纵向陈列。`;
+    descriptionEn = `${eraDef.subtitleEn} · ${matched.length} titles arranged chronologically.`;
+    defaultView = 'timeline';
+    catalogFallbackUrl = `/catalog?yearStop=${encodeURIComponent(eraDef.key)}&sort=rating`;
+  } else if (
+    slug === 'awards-crossover-oscar-globe' ||
+    slug === 'awards-crossover-emmy-globe' ||
+    slug === 'awards-acclaimed-nominees'
+  ) {
+    const cross = queryAwardsCrossIds(db);
+    if (slug === 'awards-crossover-oscar-globe') {
+      matched = cross.oscarGlobe.map((id) => mediaById.get(id)).filter((m): m is LiteDiscoverMedia => Boolean(m));
+      kickerZh = '奖项交叉';
+      kickerEn = 'Oscar × Globe';
+      titleZh = '奥斯卡与金球双料得主';
+      titleEn = 'Oscar & Golden Globe Winners';
+      descriptionZh = `同时斩获奥斯卡与金球奖的入库电影，共 ${matched.length} 部。`;
+      descriptionEn = `${matched.length} films honored with wins at both the Oscars and Golden Globes.`;
+      catalogFallbackUrl = '/discover/awards?body=oscars';
+    } else if (slug === 'awards-crossover-emmy-globe') {
+      matched = cross.emmyGlobe.map((id) => mediaById.get(id)).filter((m): m is LiteDiscoverMedia => Boolean(m));
+      kickerZh = '奖项交叉';
+      kickerEn = 'Emmy × Globe';
+      titleZh = '艾美与金球双料剧集';
+      titleEn = 'Emmy & Golden Globe Series';
+      descriptionZh = `同时获艾美奖与金球奖肯定的入库剧集，共 ${matched.length} 部。`;
+      descriptionEn = `${matched.length} television series winning at both the Emmys and Golden Globes.`;
+      catalogFallbackUrl = '/discover/awards?body=emmys';
+    } else {
+      matched = cross.acclaimedNominees.map((id) => mediaById.get(id)).filter((m): m is LiteDiscoverMedia => Boolean(m));
+      kickerZh = '颁奖季遗珠';
+      kickerEn = 'Nominee Archive';
+      titleZh = '多次提名未获大奖作品';
+      titleEn = '3+ Nominations, Uncrowned';
+      descriptionZh = `在三大奖项累计获 3 次及以上提名但尚未获奖的作品，共 ${matched.length} 部。`;
+      descriptionEn = `${matched.length} titles with 3+ nominations across the major archives and zero wins.`;
+      catalogFallbackUrl = '/discover/awards?body=oscars';
+    }
+    if (matched.length === 0) return null;
+    kind = 'awards_cross';
+    defaultView = 'wall';
+  } else if (/^duo-(\d+)-(\d+)$/.test(slug)) {
+    const m = /^duo-(\d+)-(\d+)$/.exec(slug)!;
+    const dirId = Number(m[1]);
+    const actId = Number(m[2]);
+    if (!Number.isInteger(dirId) || !Number.isInteger(actId) || dirId === actId) return null;
+
+    const dirPerson = db
+      .prepare(`SELECT id, name_zh, name_original, profile_path FROM people WHERE id = ?`)
+      .get(dirId) as { id: number; name_zh: string | null; name_original: string; profile_path: string | null } | undefined;
+    const actPerson = db
+      .prepare(`SELECT id, name_zh, name_original, profile_path FROM people WHERE id = ?`)
+      .get(actId) as { id: number; name_zh: string | null; name_original: string; profile_path: string | null } | undefined;
+    if (!dirPerson || !actPerson) return null;
+
+    const rows = db
+      .prepare(
+        `SELECT d.media_id
+         FROM media_credits d
+         JOIN media_credits a
+           ON a.media_id = d.media_id
+          AND a.role_type = 'cast'
+          AND a.display_order <= 5
+          AND a.person_id != d.person_id
+         WHERE d.role_type = 'director'
+           AND d.person_id = ?
+           AND a.person_id = ?`
+      )
+      .all(dirId, actId) as { media_id: number }[];
+    if (rows.length === 0) return null;
+
+    matched = rows
+      .map((r) => mediaById.get(Number(r.media_id)))
+      .filter((item): item is LiteDiscoverMedia => Boolean(item));
+    if (matched.length === 0) return null;
+
+    const dirName = dirPerson.name_zh || dirPerson.name_original;
+    const actName = actPerson.name_zh || actPerson.name_original;
+    kind = 'duo';
+    kickerZh = '黄金搭档';
+    kickerEn = 'Frequent Duo';
+    titleZh = `${dirName} × ${actName}`;
+    titleEn = `${dirPerson.name_original} × ${actPerson.name_original}`;
+    descriptionZh = `${dirName}与${actName}在本地片库中共同收录的 ${matched.length} 部合作作品，按上映年份排序。`;
+    descriptionEn = `${matched.length} archived collaborations between ${dirPerson.name_original} and ${actPerson.name_original}.`;
+    defaultView = 'timeline';
+    catalogFallbackUrl = `/people/${dirPerson.id}`;
+    duoMeta = {
+      director: {
+        id: dirPerson.id,
+        nameZh: dirPerson.name_zh,
+        nameOriginal: dirPerson.name_original,
+        profileUrl: mediaUrlFromPath(dirPerson.profile_path),
+      },
+      actor: {
+        id: actPerson.id,
+        nameZh: actPerson.name_zh,
+        nameOriginal: actPerson.name_original,
+        profileUrl: mediaUrlFromPath(actPerson.profile_path),
+      },
+    };
+  } else {
+    return null;
+  }
+
+  if (!kind || matched.length === 0) return null;
+
+  // Choose banner backdrop before timeline re-ordering
+  const bdPool = skipCanonicalBackdrop
+    ? [...matched].sort((a, b) => b.rating - a.rating || b.vote_count - a.vote_count)
+    : sortCanonical(matched, totalItems);
+  const heroMedia = bdPool.find((item) => Boolean(item.backdrop_path)) ?? bdPool[0] ?? null;
+
+  // Select top canonical slice first (so capped large timelines span every year evenly),
+  // then arrange timeline views chronologically (release_year ASC)
+  const canonicalPool = skipCanonicalBackdrop
+    ? [...matched].sort((a, b) => b.rating - a.rating || b.vote_count - a.vote_count)
+    : sortCanonical(matched, totalItems);
+  const slicedPool = canonicalPool.slice(0, COLLECTION_ITEMS_CAP);
+  const ordered =
+    defaultView === 'timeline'
+      ? [...slicedPool].sort(
+          (a, b) =>
+            (a.release_year ?? 9999) - (b.release_year ?? 9999) ||
+            bayesianCanonicalScore(b) - bayesianCanonicalScore(a)
+        )
+      : slicedPool;
+
+  const stats: DiscoverCollectionDetail['stats'] = {
+    totalCount: matched.length,
+    avgRating: avgOf(matched),
+    yearRange: computeYearRange(matched),
+  };
+  if (!readOnly) {
+    const watchedIds = loadWatchedIdSet(db);
+    stats.watchedCount = countWatched(matched, watchedIds) ?? 0;
+  }
+
+  const items = hydrateIdsInOrder(
+    db,
+    ordered.map((m) => m.id),
+    readOnly
+  );
+
+  const detail: DiscoverCollectionDetail = {
+    slug,
+    kind,
+    kickerZh,
+    kickerEn,
+    titleZh,
+    titleEn,
+    descriptionZh,
+    descriptionEn,
+    defaultView,
+    backdropUrl: mediaUrlFromPath(heroMedia?.backdrop_path ?? null),
+    blurhash: heroMedia?.blurhash ?? null,
+    dominantColor: heroMedia?.dominant_color ?? null,
+    catalogFallbackUrl,
+    stats,
+    items,
+  };
+  if (duoMeta) detail.duo = duoMeta;
+  return detail;
 }

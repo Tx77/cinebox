@@ -625,6 +625,33 @@ export interface DiscoverEraCard {
   featuredWorks: DiscoverMediaPreview[];
 }
 
+export interface DiscoverCollectionDetail {
+  slug: string;
+  kind: DiscoverCollectionKind | 'era' | 'duo';
+  kickerZh: string;
+  kickerEn: string;
+  titleZh: string;
+  titleEn: string;
+  descriptionZh: string;
+  descriptionEn: string;
+  defaultView: 'timeline' | 'wall';
+  backdropUrl: string | null;
+  blurhash: string | null;
+  dominantColor: string | null;
+  catalogFallbackUrl: string | null;
+  duo?: {
+    director: DiscoverDuoCard['director'];
+    actor: DiscoverDuoCard['actor'];
+  };
+  stats: {
+    totalCount: number;
+    avgRating: number | null;
+    yearRange: [number, number] | null;
+    watchedCount?: number;
+  };
+  items: MediaCard[];
+}
+
 export interface DiscoverPayload {
   curatedDay: string;
   seed: string;

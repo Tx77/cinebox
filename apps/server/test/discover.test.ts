@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { DiscoverPayload } from '@cinebox/shared';
+import type { DiscoverCollectionDetail, DiscoverPayload } from '@cinebox/shared';
 import { createCineboxApp } from '../src/app.js';
 
 const BANNED_AI_TERMS = [
@@ -400,5 +400,100 @@ describe('Discover Dynamic Curation Engine (A1)', () => {
     assert.ok(data.eras.length >= 1);
     assert.ok(data.studios.every((s) => s.featuredWorks.length >= 1));
     assert.ok(data.eras.every((e) => e.featuredWorks.length >= 1));
+  });
+
+  it('resolves all 14 collection slug types matching homepage counts, default views, 404s, and readOnly gating (B1)', async () => {
+    const today = shanghaiDay();
+    const mm = today.slice(5, 7);
+    const { ctx, dir } = createTempApp();
+    seedRichFixture(ctx, today);
+
+    // Seed vibe tag so vibe-* slug is also covered
+    const insertVibe = ctx.db.prepare(`INSERT OR IGNORE INTO media_vibe_tags (media_id, tag) VALUES (?, ?)`);
+    for (let id = 1; id <= 7; id++) {
+      insertVibe.run(id, '冷峻夜色');
+    }
+
+    const overview = (await (await ctx.app.request(`/api/discover?day=${today}`)).json()) as DiscoverPayload;
+    assert.ok(overview.duos.length >= 1);
+    const sampleDuo = overview.duos[0];
+
+    // 1. Every collection card count on /api/discover MUST equal collection detail stats.totalCount
+    for (const card of overview.collections) {
+      const res = await ctx.app.request(`/api/discover/collections/${encodeURIComponent(card.slug)}?day=${today}`);
+      assert.equal(res.status, 200, `slug ${card.slug} should return 200`);
+      const detail = (await res.json()) as DiscoverCollectionDetail;
+      assert.equal(detail.stats.totalCount, card.count, `count mismatch for ${card.slug}`);
+      assert.equal(detail.stats.watchedCount, card.watchedCount, `watchedCount mismatch for ${card.slug}`);
+    }
+
+    // 2. Verify all 14+ slug variants and exact defaultView contract
+    const cases: { slug: string; expectedView: 'timeline' | 'wall'; minCount: number }[] = [
+      { slug: 'hall-of-fame', expectedView: 'timeline', minCount: 1 },
+      { slug: 'prestige-tv', expectedView: 'wall', minCount: 1 },
+      { slug: 'hidden-gems', expectedView: 'wall', minCount: 1 },
+      { slug: `anniversary-${mm}`, expectedView: 'timeline', minCount: 1 },
+      { slug: `vibe-${encodeURIComponent('冷峻夜色')}`, expectedView: 'wall', minCount: 7 },
+      { slug: 'genre-scifi', expectedView: 'wall', minCount: 1 },
+      { slug: 'region-chinese', expectedView: 'wall', minCount: 1 },
+      { slug: 'runtime-short', expectedView: 'wall', minCount: 1 },
+      { slug: 'runtime-epic', expectedView: 'wall', minCount: 1 },
+      { slug: 'era-2000s', expectedView: 'timeline', minCount: 1 },
+      { slug: 'awards-crossover-oscar-globe', expectedView: 'wall', minCount: 4 },
+      { slug: 'awards-crossover-emmy-globe', expectedView: 'wall', minCount: 3 },
+      { slug: 'awards-acclaimed-nominees', expectedView: 'wall', minCount: 3 },
+      { slug: sampleDuo.id, expectedView: 'timeline', minCount: 2 },
+    ];
+
+    for (const tc of cases) {
+      const res = await ctx.app.request(`/api/discover/collections/${tc.slug}?day=${today}`);
+      assert.equal(res.status, 200, `expected 200 for ${tc.slug}`);
+      const detail = (await res.json()) as DiscoverCollectionDetail;
+      assert.equal(detail.defaultView, tc.expectedView, `wrong defaultView for ${tc.slug}`);
+      assert.ok(detail.stats.totalCount >= tc.minCount, `expected >= ${tc.minCount} items for ${tc.slug}`);
+      assert.ok(detail.items.length >= tc.minCount);
+      assert.equal(typeof detail.stats.watchedCount, 'number');
+      // Chronological order check on timeline views
+      if (tc.expectedView === 'timeline') {
+        const years = detail.items.map((x) => x.releaseYear ?? 9999);
+        for (let i = 1; i < years.length; i++) {
+          assert.ok(years[i] >= years[i - 1], `timeline ${tc.slug} should sort years ascending`);
+        }
+      }
+      const txt = JSON.stringify(detail);
+      for (const term of BANNED_AI_TERMS) {
+        assert.equal(txt.includes(term), false, `banned AI term "${term}" found in ${tc.slug}`);
+      }
+    }
+
+    // Check duo metadata attached
+    const duoDetail = (await (
+      await ctx.app.request(`/api/discover/collections/${sampleDuo.id}?day=${today}`)
+    ).json()) as DiscoverCollectionDetail;
+    assert.ok(duoDetail.duo);
+    assert.equal(duoDetail.duo.director.id, sampleDuo.director.id);
+    assert.equal(duoDetail.duo.actor.id, sampleDuo.actor.id);
+
+    // 3. Verify 404 on invalid / unknown / empty-vibe / bad-month / nonexistent-duo slugs
+    for (const bad of [
+      'nonexistent-slug',
+      'anniversary-13',
+      'anniversary-00',
+      'era-1800s',
+      'vibe-does-not-exist',
+      'duo-99999-88888',
+      'duo-1-1',
+    ]) {
+      const res = await ctx.app.request(`/api/discover/collections/${bad}?day=${today}`);
+      assert.equal(res.status, 404, `expected 404 for ${bad}`);
+    }
+
+    // 4. ReadOnly strictly omits stats.watchedCount AND nulls userState on items
+    const { ctx: roCtx } = createTempApp({ dataDir: dir, readOnly: true });
+    const roRes = await roCtx.app.request(`/api/discover/collections/hall-of-fame?day=${today}`);
+    assert.equal(roRes.status, 200);
+    const roDetail = (await roRes.json()) as DiscoverCollectionDetail;
+    assert.equal('watchedCount' in roDetail.stats, false, 'readOnly must omit stats.watchedCount');
+    assert.ok(roDetail.items.every((item) => item.userState === null), 'readOnly must omit userState');
   });
 });
