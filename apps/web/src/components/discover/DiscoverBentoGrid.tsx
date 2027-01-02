@@ -8,6 +8,28 @@ import { clampAmbientColor } from '../../lib/color';
 import { sectionRevealProps } from '../../lib/motion';
 import { CinemaImage } from '../CinemaImage';
 
+const TRIPTYCH_BOTTOM_ONLY_MASK: React.CSSProperties = {
+  maskImage: 'linear-gradient(to bottom, #000 0%, #000 50%, transparent 84%, transparent 100%)',
+  WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, #000 50%, transparent 84%, transparent 100%)',
+};
+
+const TRIPTYCH_LEFT_AND_BOTTOM_MASK: React.CSSProperties = {
+  maskImage:
+    'linear-gradient(to right, transparent 0px, rgba(0,0,0,0.22) 8px, rgba(0,0,0,0.62) 18px, #000 32px), linear-gradient(to bottom, #000 0%, #000 50%, transparent 84%, transparent 100%)',
+  WebkitMaskImage:
+    'linear-gradient(to right, transparent 0px, rgba(0,0,0,0.22) 8px, rgba(0,0,0,0.62) 18px, #000 32px), linear-gradient(to bottom, #000 0%, #000 50%, transparent 84%, transparent 100%)',
+  maskComposite: 'intersect',
+  WebkitMaskComposite: 'source-in',
+};
+
+const TRIPTYCH_SEAM_BLUR_STYLE: React.CSSProperties = {
+  backdropFilter: 'blur(7px)',
+  WebkitBackdropFilter: 'blur(7px)',
+  opacity: 0.52,
+  maskImage: 'linear-gradient(to right, transparent 0%, #000 50%, transparent 100%)',
+  WebkitMaskImage: 'linear-gradient(to right, transparent 0%, #000 50%, transparent 100%)',
+};
+
 interface DiscoverBentoGridProps {
   collections: DiscoverCollectionCard[];
   curatedDay: string;
@@ -51,6 +73,119 @@ export function DiscoverBentoGrid({
         </>
       )}
     </div>
+  );
+
+  const renderFeaturedBackdrop = (col: DiscoverCollectionCard) => {
+    const posters = col.previewPosters.slice(0, 3);
+    if (posters.length >= 2) {
+      return (
+        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[1px] flex overflow-hidden rounded-[inherit]">
+          {posters.map((pUrl, idx) => (
+            <div
+              key={`${pUrl}-${idx}`}
+              className={`relative h-full min-w-0 flex-1 overflow-hidden ${
+                idx === 0
+                  ? 'z-[10] bg-[#0B0C10]'
+                  : idx === 1
+                    ? 'z-[20] -ml-[32px] bg-transparent'
+                    : 'z-[30] -ml-[32px] bg-transparent'
+              }`}
+            >
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={idx === 0 ? TRIPTYCH_BOTTOM_ONLY_MASK : TRIPTYCH_LEFT_AND_BOTTOM_MASK}
+              >
+                <img
+                  src={resolveMediaUrl(pUrl, 420) || undefined}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="cinema-img-motion h-full w-full object-cover object-[center_20%] opacity-90 group-hover:opacity-100"
+                />
+              </div>
+              {idx > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 z-[5] w-[36px]"
+                  style={TRIPTYCH_SEAM_BLUR_STYLE}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    const fallbackSrc = col.backdropUrl || col.previewPosters[0] || null;
+    if (!fallbackSrc) return null;
+    return (
+      <div className="cinema-scrim-mask pointer-events-none absolute inset-x-0 top-0 bottom-[1px] overflow-hidden rounded-[inherit]">
+        <CinemaImage
+          src={resolveMediaUrl(fallbackSrc, 680)}
+          alt={lang === 'zh' ? col.titleZh : col.titleEn}
+          blurhash={col.blurhash}
+          dominantColor={col.dominantColor}
+          className="h-full w-full"
+          imgClassName="cinema-img-motion object-cover object-[center_20%] opacity-90 group-hover:opacity-100"
+        />
+      </div>
+    );
+  };
+
+  const renderFeaturedCard = (compactMobile = false) => (
+    <Link
+      to={resolveTargetUrl(featured)}
+      className={`cinema-card-motion group relative flex flex-col justify-between overflow-hidden bg-[#0B0C10] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.82)] hover:z-10 hover:-translate-y-1 hover:shadow-[0_24px_52px_-10px_rgba(0,0,0,0.88),0_0_22px_-4px_rgba(255,255,255,0.16)] ${
+        compactMobile
+          ? 'min-h-[268px] rounded-2xl p-5'
+          : 'min-h-[310px] rounded-3xl p-6 sm:col-span-2 lg:col-span-6 lg:min-h-[380px] lg:p-8'
+      }`}
+    >
+      {/* Full-bleed 3-poster feathered-seam triptych */}
+      {renderFeaturedBackdrop(featured)}
+
+      {/* Subtle dominant-color ambient wash + solid #0B0C10 bottom scrim */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: `radial-gradient(ellipse 80% 70% at 62% 28%, ${clampAmbientColor(featured.dominantColor, 0.24)}, transparent 72%)`,
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(to top, #0B0C10 0%, #0B0C10 18%, rgba(11,12,16,0.94) 42%, rgba(11,12,16,0.38) 68%, rgba(11,12,16,0.22) 100%)',
+        }}
+      />
+
+      <div className="relative z-10 flex items-center justify-between">
+        <span className="rounded-full bg-[#0B0C10]/72 px-3 py-1 text-xs font-medium tracking-[0.06em] text-zinc-100">
+          {lang === 'zh' ? featured.kickerZh : featured.kickerEn}
+        </span>
+        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0C10]/68 text-zinc-100 transition-colors duration-300 group-hover:bg-white group-hover:text-[#0B0C10]">
+          <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+        </span>
+      </div>
+
+      <div className="relative z-10 mt-16">
+        <h3
+          className={`font-bold tracking-tight text-white ${
+            compactMobile ? 'text-[22px]' : 'text-2xl md:text-[28px] xl:text-[32px]'
+          }`}
+        >
+          {lang === 'zh' ? featured.titleZh : featured.titleEn}
+        </h3>
+        {(featured.subtitleZh || featured.subtitleEn) && (
+          <p className="mt-1.5 max-w-lg text-[13px] text-zinc-200/90 md:text-[14px]">
+            {lang === 'zh' ? featured.subtitleZh : featured.subtitleEn}
+          </p>
+        )}
+        {renderMetaLine(featured)}
+      </div>
+    </Link>
   );
 
   const renderSecondaryCard = (col: DiscoverCollectionCard) => (
@@ -117,68 +252,9 @@ export function DiscoverBentoGrid({
         </span>
       </div>
 
-      {/* Desktop & Tablet: 1 Featured Left + 2x2 Secondary Right */}
+      {/* Desktop & Tablet: 1 Featured Full-Bleed Triptych + 2x2 Secondary Right */}
       <div className="hidden gap-4 sm:grid sm:grid-cols-2 lg:grid-cols-12 lg:items-stretch">
-        {/* Featured Main Bento Card */}
-        <Link
-          to={resolveTargetUrl(featured)}
-          className="cinema-card-motion group relative flex min-h-[310px] flex-col justify-between overflow-hidden rounded-3xl bg-[#13151B] p-6 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.82)] hover:z-10 hover:-translate-y-1 hover:shadow-[0_24px_52px_-10px_rgba(0,0,0,0.88),0_0_22px_-4px_rgba(255,255,255,0.16)] sm:col-span-2 lg:col-span-6 lg:min-h-[380px] lg:p-8"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background: `radial-gradient(ellipse 80% 70% at 62% 28%, ${clampAmbientColor(featured.dominantColor, 0.32)}, transparent 72%)`,
-            }}
-          />
-
-          <div className="relative z-10 flex items-center justify-between">
-            <span className="rounded-full bg-white/[0.08] px-3 py-1 text-xs font-medium tracking-[0.06em] text-zinc-200">
-              {lang === 'zh' ? featured.kickerZh : featured.kickerEn}
-            </span>
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.08] text-zinc-200 transition-colors duration-300 group-hover:bg-white group-hover:text-[#0B0C10]">
-              <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
-            </span>
-          </div>
-
-          {/* 3 Fanned Lightweight Posters */}
-          {featured.previewPosters.length > 0 && (
-            <div className="relative z-10 my-5 flex items-center justify-center lg:my-6">
-              {featured.previewPosters.slice(0, 3).map((pUrl, idx) => (
-                <div
-                  key={pUrl}
-                  className={`cinema-card-motion aspect-[2/3] w-[108px] overflow-hidden rounded-xl bg-[#0B0C10] shadow-[0_18px_40px_rgba(0,0,0,0.78)] [outline:1px_solid_transparent] sm:w-[126px] xl:w-[144px] ${
-                    idx === 0
-                      ? '-mr-6 -rotate-6 opacity-88 group-hover:-translate-x-2 group-hover:-rotate-9'
-                      : idx === 1
-                        ? 'z-10 -translate-y-2'
-                        : '-ml-6 rotate-6 opacity-88 group-hover:translate-x-2 group-hover:rotate-9'
-                  }`}
-                >
-                  <img
-                    src={resolveMediaUrl(pUrl, 320) || undefined}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="relative z-10">
-            <h3 className="text-2xl font-bold tracking-tight text-white md:text-[28px] xl:text-[32px]">
-              {lang === 'zh' ? featured.titleZh : featured.titleEn}
-            </h3>
-            {(featured.subtitleZh || featured.subtitleEn) && (
-              <p className="mt-1.5 max-w-lg text-[14px] text-zinc-300/90">
-                {lang === 'zh' ? featured.subtitleZh : featured.subtitleEn}
-              </p>
-            )}
-            {renderMetaLine(featured)}
-          </div>
-        </Link>
+        {renderFeaturedCard(false)}
 
         {/* 2x2 Secondary Bento Grid */}
         <div className="grid grid-cols-2 gap-4 sm:col-span-2 lg:col-span-6">
@@ -186,15 +262,20 @@ export function DiscoverBentoGrid({
         </div>
       </div>
 
-      {/* Mobile H5: Embla Horizontal Swipe */}
-      <div ref={emblaRef} className="-my-3 overflow-hidden py-3 sm:hidden">
-        <div className="flex gap-3.5">
-          {collections.slice(0, 5).map((col) => (
-            <div key={col.slug} className="min-w-0 flex-[0_0_84%]">
-              {renderSecondaryCard(col)}
+      {/* Mobile H5: Featured Triptych on top + 4 Secondary Cards in Embla Swipe */}
+      <div className="sm:hidden">
+        {renderFeaturedCard(true)}
+        {secondary.length > 0 && (
+          <div ref={emblaRef} className="-my-3 mt-0.5 overflow-hidden py-3">
+            <div className="flex gap-3">
+              {secondary.map((col) => (
+                <div key={col.slug} className="min-w-0 flex-[0_0_82%]">
+                  {renderSecondaryCard(col)}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
     </motion.section>
   );

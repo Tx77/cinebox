@@ -79,10 +79,17 @@ export function PersonDetailPage() {
 
   return (
     <div className="min-h-screen bg-[#0B0C10]">
-      {/* Full-bleed immersive backdrop hero */}
-      <section className="relative min-h-[420px] w-full overflow-hidden md:min-h-[480px]">
+      {/* Full-bleed immersive backdrop hero (immersive mobile stature matching awards) */}
+      <section className="relative flex min-h-[calc(100dvh-116px)] w-full flex-col justify-end overflow-hidden md:block md:min-h-[480px]">
         {heroWork?.backdropUrl && (
-          <div className="absolute inset-0">
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
+            style={{
+              maskImage: 'linear-gradient(to bottom, #000 0%, #000 66%, transparent 95%, transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, #000 0%, #000 66%, transparent 95%, transparent 100%)',
+            }}
+          >
             <CinemaImage
               src={resolveMediaUrl(heroWork.backdropUrl, 1600)}
               alt={person.nameZh || person.nameOriginal}
@@ -91,31 +98,39 @@ export function PersonDetailPage() {
               priority
               kenBurns
               className="h-full w-full"
-              imgClassName="object-cover opacity-70"
+              imgClassName="object-cover object-[center_22%] opacity-86 md:object-center md:opacity-70"
             />
           </div>
         )}
         <div
-          className="absolute inset-0 opacity-40"
+          className="pointer-events-none absolute inset-0 opacity-40"
           style={{
             background: `radial-gradient(circle at 20% 45%, ${heroWork?.dominantColor || '#1e293b'}, transparent 62%)`,
           }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0B0C10]/96 via-[#0B0C10]/78 to-[#0B0C10]/30" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/30 to-[#0B0C10]/55" />
+        <div className="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-[#0B0C10]/96 via-[#0B0C10]/78 to-[#0B0C10]/30 md:block" />
+        <div className="pointer-events-none absolute inset-0 hidden bg-gradient-to-t from-[#0B0C10] via-[#0B0C10]/30 to-[#0B0C10]/55 md:block" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 md:hidden"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(11,12,16,0.56) 0%, rgba(11,12,16,0.10) 20%, rgba(11,12,16,0.10) 42%, rgba(11,12,16,0.74) 64%, rgba(11,12,16,0.95) 84%, #0B0C10 100%)',
+          }}
+        />
 
         <button
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="absolute left-4 top-18 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur-sm md:hidden"
+          className="absolute left-4 top-20 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0C10]/55 text-white backdrop-blur-md md:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
 
-        <div className="relative z-10 mx-auto flex max-w-[1600px] flex-col gap-6 px-4 pb-10 pt-28 md:flex-row md:items-end md:justify-between md:px-10 md:pb-12 md:pt-36">
+        <div className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col gap-6 px-4 pb-6 pt-[210px] md:flex-row md:items-end md:justify-between md:px-10 md:pb-12 md:pt-36">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
-            <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-2xl md:w-40">
+            <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-2xl bg-zinc-900 shadow-2xl md:w-40">
               {person.profileUrl ? (
                 <CinemaImage
                   src={resolveMediaUrl(person.profileUrl)}

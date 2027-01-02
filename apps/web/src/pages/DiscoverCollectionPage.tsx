@@ -96,15 +96,15 @@ export function DiscoverCollectionPage() {
 
   return (
     <div className="min-h-screen pb-14">
-      {/* Full-bleed Collection Editorial Hero */}
-      <section className="relative isolate min-h-[380px] w-full overflow-hidden bg-[#0B0C10] md:min-h-[440px]">
+      {/* Full-bleed Collection Editorial Hero (immersive mobile stature matching awards) */}
+      <section className="relative isolate min-h-[calc(100dvh-116px)] w-full overflow-hidden bg-[#0B0C10] md:min-h-[440px]">
         <div
           className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
           style={{
             maskImage:
-              'linear-gradient(to bottom, #000 0%, #000 58%, transparent 94%, transparent 100%)',
+              'linear-gradient(to bottom, #000 0%, #000 64%, transparent 95%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(to bottom, #000 0%, #000 58%, transparent 94%, transparent 100%)',
+              'linear-gradient(to bottom, #000 0%, #000 64%, transparent 95%, transparent 100%)',
           }}
         >
           {detail.backdropUrl && (
@@ -115,7 +115,7 @@ export function DiscoverCollectionPage() {
               dominantColor={detail.dominantColor}
               priority
               className="h-full w-full"
-              imgClassName="object-cover object-center opacity-82"
+              imgClassName="object-cover object-[center_22%] opacity-86 md:object-center md:opacity-82"
             />
           )}
           <div
@@ -129,18 +129,26 @@ export function DiscoverCollectionPage() {
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-[#0B0C10]/94 via-[#0B0C10]/62 to-[#0B0C10]/20"
+          className="pointer-events-none absolute inset-0 z-10 hidden bg-gradient-to-r from-[#0B0C10]/94 via-[#0B0C10]/62 to-[#0B0C10]/20 md:block"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10"
+          className="pointer-events-none absolute inset-0 z-10 hidden md:block"
           style={{
             background:
               'linear-gradient(to bottom, rgba(11,12,16,0.62) 0%, rgba(11,12,16,0.14) 28%, rgba(11,12,16,0.42) 60%, rgba(11,12,16,0.92) 86%, #0B0C10 100%)',
           }}
         />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 md:hidden"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(11,12,16,0.56) 0%, rgba(11,12,16,0.10) 18%, rgba(11,12,16,0.08) 46%, rgba(11,12,16,0.74) 68%, rgba(11,12,16,0.95) 84%, #0B0C10 100%)',
+          }}
+        />
 
-        <div className="relative z-20 mx-auto flex min-h-[380px] max-w-[1600px] flex-col justify-between px-4 pb-8 pt-20 md:min-h-[440px] md:px-10 md:pb-12 md:pt-24">
+        <div className="relative z-20 mx-auto flex min-h-[calc(100dvh-116px)] max-w-[1600px] flex-col justify-between px-4 pb-8 pt-20 md:min-h-[440px] md:px-10 md:pb-12 md:pt-24">
           {/* Top bar: Back link + View Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link
@@ -189,7 +197,7 @@ export function DiscoverCollectionPage() {
           </div>
 
           {/* Editorial Title & Stats Block */}
-          <div className="mt-10 max-w-3xl">
+          <div className="mt-auto max-w-3xl pt-36 md:mt-10 md:pt-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-zinc-300">
               <span aria-hidden="true" className="h-[1.5px] w-4 rounded-full bg-white/75" />
               <span>{lang === 'zh' ? detail.kickerZh : detail.kickerEn}</span>

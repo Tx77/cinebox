@@ -32,7 +32,7 @@
 - [x] 两阶段安全扩库策略：12 条精选赛道（`balanced` / `latest_first` / `classics_first`），建库期默认 `180 部/天`、达到目标库容上限（默认 `3,000 部`）自动停止历史扩库仅保留每日追新；支持开机代理就绪重试
 - [x] 第三 Tab 改版为「专题」策展中心（`/discover`）：焦点轮播、主题策展、王牌厂牌与出品方（`studio` 精确筛选）、大师导演志、影史年代巡礼、高产银幕面孔；升级影人详情页沉浸剧照头图与角色筛选，提供 `scripts/warm-people-bios.mjs` 批量补全简介
 - [x] 运维脚本：新增 `scripts/warm-media-cache.mjs` 与默认纯 DB 轻量的 `scripts/sync-to-server.mjs`（支持按需 `--with-media` / `--with-app`）；桌面启动脚本默认开启 `AUTO_CLOUD_SYNC=true`（扩库后自动同步 DB/增量媒体，可手动覆盖）
-- [ ] 后续专题深化探索（详见 `docs/CURATED_IDEAS.md`）：展示型编年史时间轴、算法驱动动态轮换专题与多形态沉浸式专题详情页
+- [x] 后续专题深化探索（已于 Phase 5.11 落地初版，时间轴叙事升级详见 `docs/CHRONICLE_EXPERIENCE_PLAN.md`）
 - [x] 绑定正式域名与 Caddy 自动 HTTPS 上线（`https://cinebox.neoqiqi.com`，Let's Encrypt 自动续期）
 
 ## Phase 5.5：首页「今日放映大厅」升级与全站动效/加载打磨（已完成）
@@ -64,6 +64,12 @@
 - [x] 解锁顶栏 `金球奖 Golden Globes`、`DiscoverPage` 三列并排入口、双介质筛选、1 月追新（Wikidata `P4947`/`P4983` + Wikipedia/OpenAI 兜底）、垂直双半球主舞台（`GlobeDualHero`）、12 列全出血展台 + 无边框 `16:9` 缩略图目录（`GlobeGalaWorkbench`）、通栏 5 阶玫瑰古铜出品/平台光条 + 按需单行同年奥斯卡重合胶囊、荣誉殿堂独立局部切换与统一 `5 列` `3:4` 肖像廊 / 剧集 3 项大奖 `16:9` 宽卡、历届目录双头奖预览与抽屉跨奖直达胶囊
 - [x] 固化全站奖项专题字体与字号红线（`Outfit` + `Noto Sans SC`、`>= 13px` 正文/关键数据），并将三大奖项 H5 首屏统一升级为 `min-h-[calc(100dvh-104px)]` 满高无字剧照全出血铺底 + 无框极简底线轨道切换条
 - [x] 三大奖项入口重构与全站视觉精修（2026-12-29）：新增共享 `buildAwardsShowcase()` 聚合接入 `/api/discover` 与 `/api/home`，上线 `/discover` 三联巨幕典藏廊（`DiscoverAwardsTriptych`）与首页颁奖季典藏预览（`HomeAwardsShowcase`，按月份自动默认当季奖项）；艾美奖 `99deg` 斜切与金球奖双半球升级轻盈 `blur(8px)` `opacity: 0.52` 羽化模糊接缝；修复金球奖右侧获奖列表标题可读性、首项截断 Bug（`relative` + `getBoundingClientRect()`）并补回艾美奖同款 `layoutId` hover 滑块；新增 `useDelayedSpotlight(500, 80)` 统一三专题 `0.5s` 延时联动；全站落地 `.cinema-scrim-mask` / `.cinema-scrim-mask-tall`、`.cinema-card-motion` GPU 裁剪隔离与无框/去 `ring-1` 防锯齿加固，根治亮底图圆角底部漏光白线
+
+## Phase 5.11：「专题」每日策展期刊与专刊详情页（已完成，2027-01-02）
+- [x] 动态策展引擎（`services/discover-curator.ts`）+ `idx_credits_role_media` 覆盖索引 + 贝叶斯 `sortCanonical()` 排序 + `GET /api/discover/collections/:slug`（14 类 slug，时间轴按年代均衡抽取，只读模式隐藏私人状态，`pnpm test` 44/44 通过）
+- [x] 重塑 `/discover` 六大无框模块：`DiscoverDailyHero`（GPU 光丝进度 + H5 轴锁滑动）、`DiscoverBentoGrid`（全出血三联海报羽化拼贴主卡）、`DiscoverStudioStage`（厂牌放映厅 + 全部厂牌抽屉）、`DiscoverEraRail`（影史年代光轨）、`DiscoverPeopleHub`（大师导演 / 黄金搭档 / 银幕常客 + H5 无边线全出血 `vaul` 抽屉）
+- [x] 新增懒加载专刊详情页 `DiscoverCollectionPage` 与 `CollectionChronicleTimeline`，统一 `/media/:id`、`/discover/collection/:slug`、`/people/:id` 三类详情页移动端沉浸 Hero 尺度（`min-h-[calc(100dvh-116px)]`）
+- [ ] 时间轴叙事深化（规划中，详见 [CHRONICLE_EXPERIENCE_PLAN.md](CHRONICLE_EXPERIENCE_PLAN.md)）：`duo-*` 双人创作弧线画卷、`era-*` 年度主角 1+N 胶片带、长跨度十年分章与密度光轨、专刊内过滤与「本专刊今晚抽一部」
 
 ## Phase 6：公网安全防护、日志监控与合规加固（规划中）
 > 详细方案见 [SECURITY_AND_COMPLIANCE_PLAN.md](SECURITY_AND_COMPLIANCE_PLAN.md)

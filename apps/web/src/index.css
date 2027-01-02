@@ -333,6 +333,12 @@ html body[data-scroll-locked] {
   animation: hero-progress-fill 7500ms linear forwards;
 }
 
+.discover-hero-progress-bar {
+  transform-origin: left;
+  animation: hero-progress-fill 7600ms linear forwards;
+  will-change: transform;
+}
+
 .trailer-progress-bar {
   transform-origin: left;
   animation: hero-progress-fill 6500ms linear forwards;
@@ -342,6 +348,7 @@ html body[data-scroll-locked] {
   .cinema-skeleton,
   .cinema-img-pulse,
   .hero-progress-bar,
+  .discover-hero-progress-bar,
   .trailer-progress-bar {
     animation: none;
   }

@@ -439,10 +439,17 @@ export function DetailPage() {
 
   return (
     <div className="min-h-screen bg-[#0B0C10]">
-      {/* Hero Banner matching 03-pc-detail.jpg */}
-      <section className="relative flex min-h-[520px] w-full flex-col justify-end overflow-hidden bg-[#0B0C10] md:min-h-[580px]">
+      {/* Hero Banner matching 03-pc-detail.jpg (immersive mobile stature matching awards) */}
+      <section className="relative flex min-h-[calc(100dvh-116px)] w-full flex-col justify-end overflow-hidden bg-[#0B0C10] md:min-h-[580px]">
         {item.backdropUrl && (
-          <div className="absolute -inset-px">
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 bottom-2 overflow-hidden"
+            style={{
+              maskImage: 'linear-gradient(to bottom, #000 0%, #000 66%, transparent 95%, transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, #000 0%, #000 66%, transparent 95%, transparent 100%)',
+            }}
+          >
             <CinemaImage
               key={`bd-${item.id}`}
               src={resolveMediaUrl(item.backdropUrl, 1600)}
@@ -452,7 +459,7 @@ export function DetailPage() {
               priority
               kenBurns
               className="absolute inset-0 h-full w-full"
-              imgClassName="object-cover"
+              imgClassName="object-cover object-[center_22%] md:object-center"
             />
           </div>
         )}
@@ -463,13 +470,21 @@ export function DetailPage() {
             background: `radial-gradient(60% 70% at 20% 42%, ${ambientGlow}, transparent 68%)`,
           }}
         />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0C10]/95 via-[#0B0C10]/65 to-[#0B0C10]/15" />
+        <div className="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-[#0B0C10]/95 via-[#0B0C10]/65 to-[#0B0C10]/15 md:block" />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none absolute inset-0 hidden md:block"
           style={{
             background:
               'linear-gradient(to top, #0B0C10 0%, #0B0C10 10%, rgba(11, 12, 16, 0.88) 24%, rgba(11, 12, 16, 0.34) 52%, rgba(11, 12, 16, 0.12) 76%, rgba(11, 12, 16, 0.56) 100%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 md:hidden"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(11,12,16,0.56) 0%, rgba(11,12,16,0.10) 18%, rgba(11,12,16,0.14) 34%, rgba(11,12,16,0.74) 52%, rgba(11,12,16,0.95) 74%, #0B0C10 100%)',
           }}
         />
 
@@ -478,12 +493,12 @@ export function DetailPage() {
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="absolute left-4 top-18 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#0B0C10]/72 text-white md:hidden"
+          className="absolute left-4 top-20 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-[#0B0C10]/55 text-white backdrop-blur-md md:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
 
-        <div className="relative z-10 mx-auto w-full max-w-[1600px] px-4 pb-8 pt-28 md:px-10 md:pb-10 md:pt-36">
+        <div className="relative z-10 mx-auto w-full max-w-[1600px] px-4 pb-6 pt-[240px] sm:pt-[280px] md:px-10 md:pb-10 md:pt-36">
           <motion.div
             key={`hero-info-${item.id}`}
             variants={staggerContainer(0.055, 0.04)}
