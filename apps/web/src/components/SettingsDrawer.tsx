@@ -544,7 +544,7 @@ export function SettingsDrawer() {
             </div>
             {status?.expand && (
               <p className="mt-2.5 text-[11px] text-zinc-500">
-                下一轮巡：<span className="text-zinc-300">{status.expand.nextTrackLabel}</span>（共 {status.expand.totalTracks} 个精选维度，仅入库元数据、大图按需缓存）
+                下一轮巡：<span className="text-zinc-300">{status.expand.nextTrackLabel}</span>（共 {status.expand.totalTracks} 个精选维度；常规维度完成后，当日剩余 TMDB 额度将自动补齐三大奖缺失影片）
               </p>
             )}
           </section>

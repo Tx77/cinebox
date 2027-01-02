@@ -217,26 +217,63 @@ export function createCineboxApp(opts: { dataDir?: string; readOnly?: boolean } 
         }
       }
     } else if (bucket === 'yt' && parts.length === 2) {
-      if (configManager.readOnly && !configManager.get().proxyUrl) {
-        return c.text('Not found', 404);
-      }
       const youtubeKey = parts[1].replace(/\.webp$/i, '');
       if (/^[a-zA-Z0-9_-]{6,20}$/.test(youtubeKey)) {
         const known = db
-          .prepare(`SELECT 1 FROM media_videos WHERE youtube_key = ? LIMIT 1`)
-          .get(youtubeKey);
+          .prepare(
+            `SELECT m.backdrop_path, m.backdrop_remote
+             FROM media_videos mv
+             JOIN media_items m ON m.id = mv.media_id
+             WHERE mv.youtube_key = ?
+             LIMIT 1`
+          )
+          .get(youtubeKey) as
+          | { backdrop_path: string | null; backdrop_remote: string | null }
+          | undefined;
         if (known) {
-          const relOut = await cacheYoutubeThumbnail(
-            configManager.mediaDir,
-            youtubeKey,
-            configManager.get().proxyUrl
-          );
-          if (relOut) {
-            const cachedFull = resolveMediaFilePath(configManager.mediaDir, relOut);
-            if (cachedFull && fs.existsSync(cachedFull)) {
-              return c.body(fs.readFileSync(cachedFull), 200, {
+          const canFetchExternal = !(configManager.readOnly && !configManager.get().proxyUrl);
+          if (canFetchExternal) {
+            const relOut = await cacheYoutubeThumbnail(
+              configManager.mediaDir,
+              youtubeKey,
+              configManager.get().proxyUrl
+            );
+            if (relOut) {
+              const cachedFull = resolveMediaFilePath(configManager.mediaDir, relOut);
+              if (cachedFull && fs.existsSync(cachedFull)) {
+                return c.body(fs.readFileSync(cachedFull), 200, {
+                  'Content-Type': 'image/webp',
+                  'Cache-Control': 'public, max-age=2592000, immutable',
+                });
+              }
+            }
+          }
+
+          // Fallback to parent media backdrop when YT thumbnail is dead/unavailable (e.g. 404)
+          // or when running in cloud read-only mode without an outbound proxy.
+          if (known.backdrop_path) {
+            let bdFull = resolveMediaFilePath(configManager.mediaDir, known.backdrop_path);
+            if ((!bdFull || !fs.existsSync(bdFull)) && canFetchExternal && known.backdrop_remote) {
+              const cachedBd = await cacheRemoteImage(
+                configManager.mediaDir,
+                known.backdrop_remote,
+                'backdrop',
+                configManager.get().proxyUrl
+              );
+              if (cachedBd) {
+                bdFull = resolveMediaFilePath(configManager.mediaDir, cachedBd.localPath);
+              }
+            }
+            if (bdFull && fs.existsSync(bdFull)) {
+              const resized = await getOrCreateResizedMedia(
+                configManager.mediaDir,
+                known.backdrop_path,
+                bdFull,
+                680
+              );
+              return c.body(new Uint8Array(resized ?? fs.readFileSync(bdFull)), 200, {
                 'Content-Type': 'image/webp',
-                'Cache-Control': 'public, max-age=2592000, immutable',
+                'Cache-Control': 'public, max-age=86400',
               });
             }
           }

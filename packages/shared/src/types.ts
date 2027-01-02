@@ -936,6 +936,7 @@ export interface AwardChronicleResponse {
   category: string;
   decade: string | null;
   tag: AwardCuratedTagKey | null;
+  availableDecades?: string[];
   mode?: 'collections' | 'collection_detail' | 'category';
   collections?: AwardYearCollectionCard[];
   collectionDetail?: AwardCollectionDetail | null;

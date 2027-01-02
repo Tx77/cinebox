@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createCineboxApp } from '../src/app.js';
 import { runMigrations } from '../src/db/migrations.js';
-import { buildAwardDedupeKey, importAwardSeed, importOscarsSeed, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
+import { buildAwardDedupeKey, getAwardSeedMinYear, importAwardSeed, importOscarsSeed, needsAwardSeedImport, upsertCeremonyAndAwards } from '../src/services/awards-seed.js';
 import { pickBestEmmyTvCandidate } from '../src/services/awards-sync.js';
 import { getTodayUtc } from '../src/services/quota.js';
 
@@ -50,13 +50,13 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('imports 1996-2026 seed idempotently and defeats SQLite NULL != NULL duplicates', async () => {
+  it('imports 1970-2026 seed idempotently and defeats SQLite NULL != NULL duplicates', async () => {
     const res1 = await ctx.app.request('/api/admin/awards/seed', { method: 'POST' });
     assert.equal(res1.status, 200);
     const body1 = (await res1.json()) as any;
     assert.equal(body1.ok, true);
-    assert.equal(body1.ceremoniesUpserted, 31);
-    assert.ok(body1.awardsInserted >= 2500);
+    assert.equal(body1.ceremoniesUpserted, 57);
+    assert.ok(body1.awardsInserted >= 4500);
 
     const count1 = (ctx.db.prepare(`SELECT COUNT(*) AS cnt FROM media_awards`).get() as { cnt: number }).cnt;
 
@@ -149,9 +149,9 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     const rList = await ctx.app.request('/api/awards/ceremonies?body=oscars');
     assert.equal(rList.status, 200);
     const listData = (await rList.json()) as any;
-    assert.equal(listData.ceremonies.length, 31);
+    assert.equal(listData.ceremonies.length, 57);
     assert.equal(listData.ceremonies[0].ceremonyYear, 2026);
-    assert.equal(listData.ceremonies[listData.ceremonies.length - 1].ceremonyYear, 1996);
+    assert.equal(listData.ceremonies[listData.ceremonies.length - 1].ceremonyYear, 1970);
 
     // 2. Single ceremony detail (2025 / 97th)
     const r2025 = await ctx.app.request('/api/awards/ceremonies/2025?body=oscars');
@@ -183,8 +183,14 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     const rAll = await ctx.app.request('/api/awards/chronicle?body=oscars&category=all');
     assert.equal(rAll.status, 200);
     const cAll = (await rAll.json()) as any;
-    assert.equal(cAll.totalCount, 31);
+    assert.equal(cAll.totalCount, 57);
     assert.ok(cAll.watchedCount >= 1);
+    assert.deepEqual(cAll.availableDecades, ['2020s', '2010s', '2000s', '1990s', '1980s', '1970s']);
+
+    const r1970s = await ctx.app.request('/api/awards/chronicle?body=oscars&category=best_picture&decade=1970s');
+    const c1970s = (await r1970s.json()) as any;
+    assert.equal(c1970s.items.length, 10);
+    assert.ok(c1970s.items.every((i: any) => i.ceremonyYear >= 1970 && i.ceremonyYear <= 1979));
 
     const rDec = await ctx.app.request('/api/awards/chronicle?body=oscars&category=best_picture&decade=2020s');
     const cDec = (await rDec.json()) as any;
@@ -244,6 +250,23 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
     try {
       writer = createCineboxApp({ dataDir: roDir });
       importOscarsSeed(writer.db);
+      // Seed a media item with a dead/uncached YouTube key to verify readOnly /media/yt fallback
+      const bdDir = path.join(roDir, 'media', 'backdrop');
+      fs.mkdirSync(bdDir, { recursive: true });
+      const fakeWebp = Buffer.from(
+        'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=',
+        'base64'
+      );
+      fs.writeFileSync(path.join(bdDir, 'anora_test.webp'), fakeWebp);
+      const mRow = writer.db
+        .prepare(
+          `INSERT INTO media_items (tmdb_id, media_type, title_zh, title_original, release_year, backdrop_path, popularity, vote_count)
+           VALUES (1064213, 'movie', '阿诺拉', 'Anora', 2024, 'backdrop/anora_test.webp', 100, 1000)`
+        )
+        .run();
+      writer.db
+        .prepare(`INSERT INTO media_videos (media_id, youtube_key, title, video_type, language) VALUES (?, 'DeadKey1234', 'Dead Trailer', 'Trailer', 'en')`)
+        .run(Number(mRow.lastInsertRowid));
       writer.db.close();
       writer = undefined;
 
@@ -266,6 +289,10 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
         });
         assert.equal(res.status, 403, `expected 403 for ${p}`);
       }
+
+      const ytFallback = await reader.app.request('/media/yt/DeadKey1234.webp');
+      assert.equal(ytFallback.status, 200);
+      assert.equal(ytFallback.headers.get('Content-Type'), 'image/webp');
     } finally {
       writer?.db.close();
       reader?.db.close();
@@ -622,7 +649,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
         .run();
 
       const s1 = importAwardSeed(appCtx.db, 'emmys');
-      assert.equal(s1.ceremoniesUpserted, 31);
+      assert.equal(s1.ceremoniesUpserted, 57);
       assert.ok(s1.awardsInserted >= 3000, `expected >= 3000 emmy rows, got ${s1.awardsInserted}`);
 
       const count1 = (
@@ -643,7 +670,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       const listRes = await appCtx.app.request('/api/awards/ceremonies?body=emmys');
       assert.equal(listRes.status, 200);
       const listJson = (await listRes.json()) as any;
-      assert.equal(listJson.ceremonies.length, 31);
+      assert.equal(listJson.ceremonies.length, 57);
       const c75 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2023);
       const c76 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2024);
       assert.equal(c75?.ceremonyNumber, 75);
@@ -843,25 +870,27 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
         throw new Error('Expand task did not finish in time');
       };
 
-      // Summary starts at awards_oscars and preserves totalTracks === 12
-      assert.equal(appCtx.tmdb.getExpandSummary().nextTrackKey, 'awards_oscars');
+      // Summary keeps totalTracks === 12 and notes pending awards when library is below cap
       assert.equal(appCtx.tmdb.getExpandSummary().totalTracks, 12);
+      assert.ok(appCtx.tmdb.getExpandSummary().nextTrackLabel.includes('三大奖'));
 
-      // Start expand (limit=10): syncs all 4 award items in exact priority order, then falls through to generic tracks
+      // Start expand (limit=10): Phase 1 runs generic tracks first, Phase 2 fills ALL 4 missing award items in priority order
       const start1 = appCtx.tmdb.startExpandLibrary({ limit: 10 });
       assert.equal(start1.started, true);
-      assert.ok(start1.trackLabel?.includes('奥斯卡'));
       await waitIdle();
 
-      assert.deepEqual(syncedCalls.slice(0, 4), [
+      assert.ok(genericRequestCount > 0, 'Phase 1 should run generic tracks first');
+      const awardCalls = syncedCalls.filter((c) => c.startsWith('oscars:') || c.startsWith('golden_globes:') || c.startsWith('emmys:'));
+      assert.deepEqual(awardCalls, [
         'oscars:movie:1002',
         'golden_globes:movie:2001',
         'emmys:tv:3001',
         'oscars:movie:1001',
       ]);
-      assert.ok(genericRequestCount > 0, 'should fall through to generic tracks after awards finish');
+      const firstGenericIdx = syncedCalls.findIndex((c) => !c.startsWith('oscars:') && !c.startsWith('golden_globes:') && !c.startsWith('emmys:'));
+      const firstAwardIdx = syncedCalls.findIndex((c) => c.startsWith('oscars:') || c.startsWith('golden_globes:') || c.startsWith('emmys:'));
+      assert.ok(firstGenericIdx >= 0 && firstGenericIdx < firstAwardIdx, 'generic tracks must run before awards Phase 2');
       assert.ok(!appCtx.tmdb.hasPendingAwardMedia());
-      assert.ok(!appCtx.tmdb.getExpandSummary().nextTrackKey.startsWith('awards_'));
 
       // 3. When library >= maxLibraryItems, missing awards STILL expand while generic tracks are skipped
       const fillerStmt = appCtx.db.prepare(
@@ -1281,7 +1310,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       importAwardSeed(appCtx.db, 'oscars');
       importAwardSeed(appCtx.db, 'emmys');
       const s1 = importAwardSeed(appCtx.db, 'golden_globes');
-      assert.equal(s1.ceremoniesUpserted, 31);
+      assert.equal(s1.ceremoniesUpserted, 57);
       assert.ok(s1.awardsInserted >= 3900, `expected >= 3900 golden_globes rows, got ${s1.awardsInserted}`);
 
       const count1 = (
@@ -1327,7 +1356,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       const listRes = await appCtx.app.request('/api/awards/ceremonies?body=golden_globes');
       assert.equal(listRes.status, 200);
       const listJson = (await listRes.json()) as any;
-      assert.equal(listJson.ceremonies.length, 31);
+      assert.equal(listJson.ceremonies.length, 57);
       const c2025 = listJson.ceremonies.find((c: any) => c.ceremonyYear === 2025);
       assert.equal(c2025?.ceremonyNumber, 82);
       assert.equal(c2025?.bestPicture?.tmdbId, 549509);
@@ -1387,7 +1416,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       const chron = (await (
         await appCtx.app.request('/api/awards/chronicle?body=golden_globes&category=best_motion_picture_drama')
       ).json()) as any;
-      assert.equal(chron.totalCount, 31);
+      assert.equal(chron.totalCount, 57);
       assert.ok(chron.items.every((i: any) => i.mediaType === 'movie'));
 
       // Shared awardsShowcase aggregator wired to both /api/discover and /api/home
@@ -1431,14 +1460,14 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       importAwardSeed(appCtx.db, 'emmys');
       importAwardSeed(appCtx.db, 'golden_globes');
 
-      // 1. Oscars collections mode (31 years; primary = best_picture, 2 distinct backCovers)
+      // 1. Oscars collections mode (57 years; primary = best_picture, 2 distinct backCovers)
       const oscRes = await appCtx.app.request('/api/awards/chronicle?body=oscars&category=all');
       assert.equal(oscRes.status, 200);
       const osc = (await oscRes.json()) as any;
       assert.equal(osc.mode, 'collections');
-      assert.equal(osc.totalCount, 31);
-      assert.equal(osc.collections.length, 31);
-      assert.equal(osc.items.length, 31);
+      assert.equal(osc.totalCount, 57);
+      assert.equal(osc.collections.length, 57);
+      assert.equal(osc.items.length, 57);
       const osc2025 = osc.collections.find((c: any) => c.ceremonyYear === 2025);
       assert.ok(osc2025);
       assert.equal(osc2025.primary.categoryKey, 'best_picture');
@@ -1452,8 +1481,8 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       assert.equal(emRes.status, 200);
       const em = (await emRes.json()) as any;
       assert.equal(em.mode, 'collections');
-      assert.equal(em.totalCount, 31);
-      assert.equal(em.collections.length, 31);
+      assert.equal(em.totalCount, 57);
+      assert.equal(em.collections.length, 57);
       const em2024 = em.collections.find((c: any) => c.ceremonyYear === 2024);
       assert.ok(em2024);
       assert.equal(em2024.primary.categoryKey, 'best_drama_series');
@@ -1470,7 +1499,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       assert.equal(ggRes.status, 200);
       const gg = (await ggRes.json()) as any;
       assert.equal(gg.mode, 'collections');
-      assert.equal(gg.totalCount, 31);
+      assert.equal(gg.totalCount, 57);
       const gg2025 = gg.collections.find((c: any) => c.ceremonyYear === 2025);
       assert.ok(gg2025);
       assert.equal(gg2025.primary.categoryKey, 'best_motion_picture_drama');
@@ -1483,7 +1512,7 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       assert.equal(gg2025.backCovers[0].mediaType, 'tv');
       assert.equal(gg2025.backCovers[1].mediaType, 'movie');
 
-      // 4. Single-year collectionYear drill-down + adjacentYears + edge years (1996 / 2026)
+      // 4. Single-year collectionYear drill-down + adjacentYears + edge years (1970 / 2026)
       const dRes = await appCtx.app.request('/api/awards/chronicle?body=golden_globes&collectionYear=2025');
       assert.equal(dRes.status, 200);
       const det = (await dRes.json()) as any;
@@ -1502,10 +1531,10 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       assert.ok(det.collectionDetail.items.some((i: any) => i.isTopWinner));
       assert.ok(det.collectionDetail.items.some((i: any) => i.winsCount === 0));
 
-      const edge1996 = (await (
-        await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=1996')
+      const edge1970 = (await (
+        await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=1970')
       ).json()) as any;
-      assert.deepEqual(edge1996.collectionDetail.adjacentYears, { prev: null, next: 1997 });
+      assert.deepEqual(edge1970.collectionDetail.adjacentYears, { prev: null, next: 1971 });
 
       const edge2026 = (await (
         await appCtx.app.request('/api/awards/chronicle?body=oscars&collectionYear=2026')
@@ -1525,12 +1554,35 @@ describe('Oscars 30-Year Archive & Sync Integration', () => {
       const winners2023 = catData.items.filter((i: any) => i.ceremonyYear === 2023);
       assert.equal(winners2023.length, 2, 'specific category chronicle must preserve BOTH 2023 tie/split winners');
 
-      // 6. Decade filter scopes collections cleanly
+      // 6. Decade filter scopes collections cleanly (including 1970s)
       const decRes = await appCtx.app.request('/api/awards/chronicle?body=oscars&category=all&decade=2020s');
       assert.equal(decRes.status, 200);
       const dec = (await decRes.json()) as any;
       assert.equal(dec.mode, 'collections');
       assert.ok(dec.collections.length >= 7 && dec.collections.every((c: any) => c.ceremonyYear >= 2020));
+
+      const dec70 = (await (
+        await appCtx.app.request('/api/awards/chronicle?body=oscars&category=all&decade=1970s')
+      ).json()) as any;
+      assert.equal(dec70.collections.length, 10);
+      assert.ok(dec70.collections.every((c: any) => c.ceremonyYear >= 1970 && c.ceremonyYear <= 1979));
+
+      // 7. Robert De Niro 1975/1981 Oscar wins & needsAwardSeedImport upgrade detection
+      const dnRes = appCtx.db
+        .prepare(
+          `SELECT ceremony_year, category_key, is_winner, tmdb_id
+           FROM media_awards
+           WHERE award_body = 'oscars' AND person_tmdb_id = 380 AND is_winner = 1
+           ORDER BY ceremony_year ASC`
+        )
+        .all() as { ceremony_year: number; category_key: string; is_winner: number; tmdb_id: number }[];
+      assert.ok(dnRes.some((r) => r.ceremony_year === 1975 && r.category_key === 'best_supporting_actor' && r.tmdb_id === 240));
+      assert.ok(dnRes.some((r) => r.ceremony_year === 1981 && r.category_key === 'best_actor' && r.tmdb_id === 1578));
+
+      assert.equal(getAwardSeedMinYear('oscars'), 1970);
+      assert.equal(needsAwardSeedImport(appCtx.db, 'oscars'), false);
+      appCtx.db.prepare(`DELETE FROM award_ceremonies WHERE award_body = 'oscars' AND ceremony_year < 1996`).run();
+      assert.equal(needsAwardSeedImport(appCtx.db, 'oscars'), true);
     } finally {
       appCtx?.db.close();
       fs.rmSync(dir, { recursive: true, force: true });

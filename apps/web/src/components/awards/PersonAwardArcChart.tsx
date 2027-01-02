@@ -14,9 +14,35 @@ interface PersonAwardArcChartProps {
 }
 
 /**
- * Champagne-gold 30-year Oscar career trajectory arc (Phase 2 Step 5, ref 04 right card).
- * Connects a creator's nominations/wins across ceremonies with span annotations and click jumps.
+ * Career award trajectory arc connecting a creator's wins and nominations across ceremonies.
+ * Prioritizes all wins + current ceremony + first/latest career nodes so iconic early wins
+ * (e.g., De Niro's 1975/1981 Oscars) are never truncated by later nominations.
  */
+function selectRepresentativeNodes<T extends { ceremonyYear: number; isWinner: boolean }>(
+  nodes: T[],
+  activeYear: number,
+  maxCount = 8
+): T[] {
+  if (nodes.length <= maxCount) return nodes;
+  const keep = new Set<number>();
+  // Always keep first and last
+  keep.add(0);
+  keep.add(nodes.length - 1);
+  // Keep current ceremony year
+  nodes.forEach((n, i) => {
+    if (n.ceremonyYear === activeYear) keep.add(i);
+  });
+  // Keep all wins (most recent first if somehow > maxCount)
+  for (let i = nodes.length - 1; i >= 0 && keep.size < maxCount; i--) {
+    if (nodes[i].isWinner) keep.add(i);
+  }
+  // Fill remaining slots with most recent nominations
+  for (let i = nodes.length - 1; i >= 0 && keep.size < maxCount; i--) {
+    keep.add(i);
+  }
+  return [...keep].sort((a, b) => a - b).map((i) => nodes[i]);
+}
+
 export function PersonAwardArcChart({
   arcs,
   activeYear,
@@ -32,7 +58,7 @@ export function PersonAwardArcChart({
   return (
     <div className={isEditorial ? 'divide-y divide-white/[0.07]' : 'space-y-3'}>
       {arcs.slice(0, maxItems).map((arc) => {
-        const displayNodes = arc.nodes.slice(-6);
+        const displayNodes = selectRepresentativeNodes(arc.nodes, activeYear, 8);
         const count = displayNodes.length;
         // Build clean SVG parabola connecting first to last node
         const xs = displayNodes.map((_, i) => (count === 1 ? 140 : 28 + (i / (count - 1)) * 224));

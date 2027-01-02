@@ -14,6 +14,7 @@ import {
   type UserStatus,
 } from '@cinebox/shared';
 
+export const AWARDS_EXPAND_QUOTA_RESERVE = 60;
 export const AWARD_EXPAND_PRIORITY: readonly AwardBody[] = ['oscars', 'golden_globes', 'emmys'] as const;
 
 export interface AwardExpandTarget {
@@ -1694,6 +1695,140 @@ export class TmdbService {
     }));
   }
 
+  selectUnboundAwardMediaTargets(limit: number): {
+    awardBody: AwardBody;
+    mediaType: MediaType;
+    imdbId: string | null;
+    filmTitleEn: string | null;
+    filmTitleZh: string | null;
+    ceremonyYear: number;
+    hasWin: boolean;
+  }[] {
+    const safeLimit = Math.max(0, Math.round(limit));
+    if (safeLimit === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT
+           MIN(CASE ma.award_body
+             WHEN 'oscars' THEN 0
+             WHEN 'golden_globes' THEN 1
+             WHEN 'emmys' THEN 2
+             ELSE 3
+           END) AS body_rank,
+           ma.media_type,
+           MAX(ma.imdb_id) AS imdb_id,
+           MAX(ma.film_title_en) AS film_title_en,
+           MAX(ma.film_title_zh) AS film_title_zh,
+           MAX(ma.ceremony_year) AS ceremony_year,
+           MAX(ma.is_winner) AS has_win,
+           COUNT(*) AS award_rows
+         FROM media_awards ma
+         WHERE ma.award_body IN ('oscars', 'golden_globes', 'emmys')
+           AND ma.tmdb_id IS NULL
+           AND (
+             (ma.imdb_id IS NOT NULL AND TRIM(ma.imdb_id) != '')
+             OR (ma.film_title_en IS NOT NULL AND TRIM(ma.film_title_en) != '')
+           )
+         GROUP BY ma.media_type, COALESCE(NULLIF(LOWER(TRIM(ma.imdb_id)), ''), LOWER(TRIM(ma.film_title_en)))
+         ORDER BY has_win DESC, (CASE WHEN MAX(ma.imdb_id) IS NOT NULL THEN 0 ELSE 1 END) ASC, body_rank ASC, ceremony_year DESC, award_rows DESC
+         LIMIT ?`
+      )
+      .all(safeLimit) as {
+      body_rank: number;
+      media_type: MediaType;
+      imdb_id: string | null;
+      film_title_en: string | null;
+      film_title_zh: string | null;
+      ceremony_year: number;
+      has_win: number;
+    }[];
+
+    return rows.map((r) => ({
+      awardBody: r.body_rank === 0 ? 'oscars' : r.body_rank === 1 ? 'golden_globes' : 'emmys',
+      mediaType: r.media_type === 'tv' ? 'tv' : 'movie',
+      imdbId: r.imdb_id?.trim().toLowerCase() || null,
+      filmTitleEn: r.film_title_en?.trim() || null,
+      filmTitleZh: r.film_title_zh?.trim() || null,
+      ceremonyYear: Number(r.ceremony_year || 0),
+      hasWin: Boolean(r.has_win),
+    }));
+  }
+
+  private async resolveUnboundAwardTmdbId(target: {
+    mediaType: MediaType;
+    imdbId: string | null;
+    filmTitleEn: string | null;
+    ceremonyYear: number;
+  }): Promise<{ tmdbId: number; mediaType: MediaType } | null> {
+    if (target.imdbId && /^tt\d+$/i.test(target.imdbId)) {
+      const found = await this.request<any>(`/find/${target.imdbId}`, {
+        external_source: 'imdb_id',
+        language: 'zh-CN',
+      });
+      if (target.mediaType === 'tv') {
+        const tvHit = (found.tv_results ?? []).find((x: any) => {
+          const y = x.first_air_date ? Number(String(x.first_air_date).slice(0, 4)) : 0;
+          return !y || !target.ceremonyYear || y <= target.ceremonyYear + 1;
+        });
+        if (tvHit?.id) return { tmdbId: Number(tvHit.id), mediaType: 'tv' };
+      }
+      const movieHit = (found.movie_results ?? []).find((x: any) => {
+        const y = x.release_date ? Number(String(x.release_date).slice(0, 4)) : 0;
+        return !y || !target.ceremonyYear || y <= target.ceremonyYear + 1;
+      });
+      if (movieHit?.id) return { tmdbId: Number(movieHit.id), mediaType: 'movie' };
+      return null;
+    }
+
+    if (!target.filmTitleEn) return null;
+    if (target.mediaType === 'tv') {
+      const sr = await this.request<any>('/search/tv', {
+        query: target.filmTitleEn,
+        language: 'en-US',
+      });
+      const normTitle = target.filmTitleEn.trim().toLowerCase().replace(/\s+/g, ' ');
+      const candidates = (sr.results ?? []).filter((r: any) => {
+        const y = r.first_air_date ? Number(String(r.first_air_date).slice(0, 4)) : 0;
+        return !y || !target.ceremonyYear || y <= target.ceremonyYear + 1;
+      });
+      const exact = candidates.find(
+        (r: any) =>
+          (r.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle ||
+          (r.original_name || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle
+      );
+      if (exact?.id) return { tmdbId: Number(exact.id), mediaType: 'tv' };
+      return null;
+    }
+
+    const sr = await this.request<any>('/search/movie', {
+      query: target.filmTitleEn,
+      language: 'en-US',
+      ...(target.ceremonyYear >= 1920 ? { year: target.ceremonyYear - 1 } : {}),
+    });
+    const normTitle = target.filmTitleEn.trim().toLowerCase().replace(/\s+/g, ' ');
+    let match = (sr.results ?? []).find((r: any) => {
+      const y = r.release_date ? Number(String(r.release_date).slice(0, 4)) : 0;
+      const titleOk =
+        (r.title || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle ||
+        (r.original_title || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle;
+      return titleOk && (!y || !target.ceremonyYear || y <= target.ceremonyYear + 1);
+    });
+    if (!match && target.ceremonyYear >= 1920) {
+      const sr2 = await this.request<any>('/search/movie', {
+        query: target.filmTitleEn,
+        language: 'en-US',
+      });
+      match = (sr2.results ?? []).find((r: any) => {
+        const y = r.release_date ? Number(String(r.release_date).slice(0, 4)) : 0;
+        const titleOk =
+          (r.title || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle ||
+          (r.original_title || '').trim().toLowerCase().replace(/\s+/g, ' ') === normTitle;
+        return titleOk && y > 0 && Math.abs(y - target.ceremonyYear) <= 2;
+      });
+    }
+    return match?.id ? { tmdbId: Number(match.id), mediaType: 'movie' } : null;
+  }
+
   getPendingAwardMediaCounts(): Record<'oscars' | 'golden_globes' | 'emmys', number> {
     const counts: Record<'oscars' | 'golden_globes' | 'emmys', number> = {
       oscars: 0,
@@ -1721,31 +1856,49 @@ export class TmdbService {
     return counts;
   }
 
+  getPendingUnboundAwardCount(): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT ma.media_type || ':' || LOWER(TRIM(ma.imdb_id))) AS cnt
+         FROM media_awards ma
+         WHERE ma.award_body IN ('oscars', 'golden_globes', 'emmys')
+           AND ma.tmdb_id IS NULL
+           AND ma.imdb_id IS NOT NULL AND TRIM(ma.imdb_id) != ''`
+      )
+      .get() as { cnt: number };
+    return Number(row.cnt || 0);
+  }
+
   hasPendingAwardMedia(): boolean {
     const counts = this.getPendingAwardMediaCounts();
-    return counts.oscars + counts.golden_globes + counts.emmys > 0;
+    return counts.oscars + counts.golden_globes + counts.emmys > 0 || this.getPendingUnboundAwardCount() > 0;
   }
 
   getExpandSummary(): ExpandSummary {
     const pendingCounts = this.getPendingAwardMediaCounts();
+    const totalPending = pendingCounts.oscars + pendingCounts.golden_globes + pendingCounts.emmys;
     const firstPending = AWARD_EXPAND_PRIORITY.find((b) => pendingCounts[b] > 0) ?? null;
+    const currentReal = this.getRealMediaCount();
+    const maxLib = this.configManager.get().limits.maxLibraryItems;
     const lastLog = this.db
       .prepare(`SELECT created_at FROM sync_logs WHERE action = 'expand' AND status = 'ok' ORDER BY id DESC LIMIT 1`)
       .get() as { created_at: string } | undefined;
 
-    if (firstPending) {
+    if (currentReal >= maxLib && firstPending) {
       return {
         nextTrackKey: `awards_${firstPending}`,
-        nextTrackLabel: `奖项优先 · ${getAwardBodyMeta(firstPending).nameZh}（待补 ${pendingCounts[firstPending]} 部）`,
+        nextTrackLabel: `剩余额度补齐 · ${getAwardBodyMeta(firstPending).nameZh}（三大奖共待补 ${totalPending} 部）`,
         totalTracks: EXPAND_TRACKS.length,
         lastExpandedAt: lastLog?.created_at ?? null,
       };
     }
 
     const nextTrack = this.getOrderedTracks()[0] ?? EXPAND_TRACKS[0];
+    const awardNote =
+      totalPending > 0 ? ` · 剩余额度补齐三大奖 ${totalPending} 部` : '';
     return {
       nextTrackKey: nextTrack.key,
-      nextTrackLabel: nextTrack.label,
+      nextTrackLabel: `${nextTrack.label}${awardNote}`,
       totalTracks: EXPAND_TRACKS.length,
       lastExpandedAt: lastLog?.created_at ?? null,
     };
@@ -1778,13 +1931,17 @@ export class TmdbService {
     if (this.taskState.running) {
       return { started: false, reason: '已有同步或扩库任务正在运行' };
     }
-    if (!this.quota.isAvailable('tmdb', 4)) {
-      const snap = this.quota.getSnapshot('tmdb');
+    const snap = this.quota.getSnapshot('tmdb');
+    if (snap.blockedUntil) {
       return {
         started: false,
-        reason: snap.blockedUntil
-          ? `TMDB 处于限流冷静期（${snap.lastError || '请稍后再试'}）`
-          : `今日 TMDB 配额不足（${snap.used}/${snap.limit}）`,
+        reason: `TMDB 处于限流冷静期（${snap.lastError || '请稍后再试'}）`,
+      };
+    }
+    if (!this.quota.isAvailable('tmdb', 4)) {
+      return {
+        started: false,
+        reason: `今日 TMDB 配额不足（${snap.used}/${snap.limit}）`,
       };
     }
 
@@ -1792,26 +1949,33 @@ export class TmdbService {
     const currentReal = this.getRealMediaCount();
     const pendingCounts = this.getPendingAwardMediaCounts();
     const firstPendingBody = AWARD_EXPAND_PRIORITY.find((b) => pendingCounts[b] > 0) ?? null;
+    const hasPendingAwards = Boolean(firstPendingBody) || this.getPendingUnboundAwardCount() > 0;
     const remainingCap = Math.max(0, limits.maxLibraryItems - currentReal);
-    const useAwardsPriority = Boolean(firstPendingBody && !opts.trackKey);
+    const awardsOnly = remainingCap <= 0 && hasPendingAwards && !opts.trackKey;
 
-    if (remainingCap <= 0 && !useAwardsPriority) {
+    if (remainingCap <= 0 && !awardsOnly) {
       return {
         started: false,
         reason: `片库已达到目标上限（${currentReal}/${limits.maxLibraryItems}），已自动进入日常追新维护期`,
+      };
+    }
+    if (awardsOnly && snap.remaining <= AWARDS_EXPAND_QUOTA_RESERVE) {
+      return {
+        started: false,
+        reason: `今日 TMDB 剩余配额已进入预留区（剩余 ${snap.remaining} / 预留 ${AWARDS_EXPAND_QUOTA_RESERVE}），明日继续补齐三大奖`,
       };
     }
 
     const defaultLimit = limits.expandBatchSize;
     const rawLimit = opts.limit ?? defaultLimit;
     const requestedLimit = Math.max(10, Math.min(300, Math.round(Number(rawLimit) || defaultLimit)));
-    const targetLimit = useAwardsPriority ? requestedLimit : Math.min(remainingCap, requestedLimit);
+    const genericTargetLimit = Math.min(remainingCap, requestedLimit);
     const nextTrack = this.getOrderedTracks(opts.trackKey)[0];
-    const trackLabel = useAwardsPriority
-      ? `奖项优先 · ${getAwardBodyMeta(firstPendingBody!).nameZh}`
+    const trackLabel = awardsOnly
+      ? `剩余额度补齐 · ${firstPendingBody ? getAwardBodyMeta(firstPendingBody).nameZh : '三大奖历史'}`
       : nextTrack.label;
 
-    void this.runExpandLibrary(targetLimit, opts.trackKey);
+    void this.runExpandLibrary(genericTargetLimit, opts.trackKey);
     return { started: true, trackLabel };
   }
 
@@ -1876,13 +2040,13 @@ export class TmdbService {
     return false;
   }
 
-  private async runExpandLibrary(targetNewCount: number, preferredTrackKey?: string): Promise<void> {
+  private async runExpandLibrary(genericTargetCount: number, preferredTrackKey?: string): Promise<void> {
     this.taskState = {
       running: true,
       taskType: 'expand',
       stage: '准备安全扩库...',
       current: 0,
-      total: targetNewCount,
+      total: Math.max(1, genericTargetCount),
       startedAt: new Date().toISOString(),
       finishedAt: null,
       error: null,
@@ -1899,7 +2063,9 @@ export class TmdbService {
       const initialRealCount = this.getRealMediaCount();
 
       let added = 0;
+      let genericAdded = 0;
       let awardAdded = 0;
+      let awardsBoundResolved = 0;
       const awardBodyAdded: Record<AwardBody, number> = {
         oscars: 0,
         golden_globes: 0,
@@ -1907,38 +2073,11 @@ export class TmdbService {
       };
       let quotaMessage: string | null = null;
 
-      // Phase 0: Prioritize missing Oscars -> Golden Globes -> Emmys titles before regular tracks
-      if (!preferredTrackKey) {
-        const awardTargets = this.selectMissingAwardMediaTargets(targetNewCount + 20);
-        for (const t of awardTargets) {
-          if (added >= targetNewCount || quotaMessage) break;
-          const key = `${t.mediaType}:${t.tmdbId}`;
-          if (existingSet.has(key)) continue;
-
-          this.taskState.stage = `优先扩库「${getAwardBodyMeta(t.awardBody).nameZh}」${added + 1}/${targetNewCount}`;
-          try {
-            await this.syncMediaDetail(t.tmdbId, t.mediaType, t.awardBody, { cacheImages: false });
-            existingSet.add(key);
-            added++;
-            awardAdded++;
-            awardBodyAdded[t.awardBody]++;
-            this.taskState.current = added;
-          } catch (err) {
-            if (err instanceof QuotaLimitError) {
-              quotaMessage = `触及今日 TMDB 安全配额上限，已安全停止（新增 ${added} 部）`;
-              break;
-            }
-            // skip individual item errors
-          }
-        }
-      }
-
-      // Phase 1: Regular 12-track expansion (still bounded by maxLibraryItems)
+      // Phase 1: Regular 12-track expansion first (bounded by genericTargetCount & maxLibraryItems)
       const genericAllowed = Math.max(
         0,
-        Math.min(targetNewCount - added, maxLibraryItems - (initialRealCount + added))
+        Math.min(genericTargetCount, maxLibraryItems - initialRealCount)
       );
-      const genericTargetTotal = added + genericAllowed;
 
       const strategy = limits.expandStrategy ?? 'balanced';
       const weights: Record<ExpandBucket, number> =
@@ -1981,13 +2120,12 @@ export class TmdbService {
       const touchedTracks = new Set<string>();
 
       const runPass = async (respectBucketCaps: boolean) => {
-        // Round-robin tracks across buckets so a batch pulls a rich mix of new & classic titles
         for (let round = 0; round < 20; round++) {
-          if (added >= genericTargetTotal || pagesFetched >= maxPages || quotaMessage) break;
+          if (genericAdded >= genericAllowed || pagesFetched >= maxPages || quotaMessage) break;
           let progressed = false;
 
           for (const bucket of bucketOrder) {
-            if (added >= genericTargetTotal || pagesFetched >= maxPages || quotaMessage) break;
+            if (genericAdded >= genericAllowed || pagesFetched >= maxPages || quotaMessage) break;
             if (respectBucketCaps && bucketAdded[bucket] >= bucketTargets[bucket]) continue;
 
             const bucketTracks = orderedTracks.filter((t) => t.bucket === bucket);
@@ -2011,16 +2149,17 @@ export class TmdbService {
               const nextPage = results.length === 0 || page >= 50 ? 1 : page + 1;
 
               for (const r of results) {
-                if (added >= genericTargetTotal) break;
+                if (genericAdded >= genericAllowed) break;
                 if (respectBucketCaps && bucketAdded[bucket] >= bucketTargets[bucket]) break;
                 const key = `${track.mediaType}:${r.id}`;
                 if (existingSet.has(key)) continue;
 
-                this.taskState.stage = `扩库「${track.label}」${added + 1}/${targetNewCount}`;
+                this.taskState.stage = `常规扩库「${track.label}」${genericAdded + 1}/${genericAllowed}`;
                 try {
                   await this.syncMediaDetail(r.id, track.mediaType, track.sourceTag, { cacheImages: false });
                   existingSet.add(key);
                   added++;
+                  genericAdded++;
                   bucketAdded[bucket]++;
                   trackAdded++;
                   this.taskState.current = added;
@@ -2050,25 +2189,131 @@ export class TmdbService {
 
       if (!quotaMessage && genericAllowed > 0) {
         await runPass(true);
-        if (added < genericTargetTotal && pagesFetched < maxPages && !quotaMessage) {
+        if (genericAdded < genericAllowed && pagesFetched < maxPages && !quotaMessage) {
           await runPass(false);
         }
       }
 
-      const genericAdded = added - awardAdded;
+      // Phase 2: Spend ALL remaining daily TMDB quota (down to AWARDS_EXPAND_QUOTA_RESERVE)
+      // to fill missing Oscars -> Golden Globes -> Emmys titles regardless of expandBatchSize or maxLibraryItems.
+      let awardsReserveHit = false;
+      if (!preferredTrackKey && !quotaMessage) {
+        const triedKeys = new Set<string>();
+        const triedUnboundKeys = new Set<string>();
+        const estRemainingAwards = Math.max(0, Math.floor((this.quota.getSnapshot('tmdb').remaining - AWARDS_EXPAND_QUOTA_RESERVE) / 2));
+        if (estRemainingAwards > 0) {
+          this.taskState.total = Math.max(this.taskState.total, added + estRemainingAwards);
+        }
+
+        // 2A: Sync missing media_awards rows that already have tmdb_id
+        while (!quotaMessage) {
+          const snap = this.quota.getSnapshot('tmdb');
+          if (snap.remaining <= AWARDS_EXPAND_QUOTA_RESERVE || snap.blockedUntil) {
+            awardsReserveHit = true;
+            break;
+          }
+          const batch = this.selectMissingAwardMediaTargets(60).filter(
+            (t) => !existingSet.has(`${t.mediaType}:${t.tmdbId}`) && !triedKeys.has(`${t.mediaType}:${t.tmdbId}`)
+          );
+          if (batch.length === 0) break;
+
+          for (const t of batch) {
+            const curSnap = this.quota.getSnapshot('tmdb');
+            if (curSnap.remaining <= AWARDS_EXPAND_QUOTA_RESERVE || curSnap.blockedUntil) {
+              awardsReserveHit = true;
+              break;
+            }
+            const key = `${t.mediaType}:${t.tmdbId}`;
+            triedKeys.add(key);
+            if (existingSet.has(key)) continue;
+
+            this.taskState.stage = `剩余额度补齐「${getAwardBodyMeta(t.awardBody).nameZh}」· 剩余 ${curSnap.remaining} 次`;
+            try {
+              await this.syncMediaDetail(t.tmdbId, t.mediaType, t.awardBody, { cacheImages: false });
+              existingSet.add(key);
+              added++;
+              awardAdded++;
+              awardBodyAdded[t.awardBody]++;
+              this.taskState.current = added;
+              if (this.taskState.total < added) this.taskState.total = added;
+            } catch (err) {
+              if (err instanceof QuotaLimitError) {
+                quotaMessage = `触及今日 TMDB 安全配额上限，已安全停止（新增 ${added} 部）`;
+                break;
+              }
+              // skip individual item errors
+            }
+          }
+          if (awardsReserveHit || quotaMessage) break;
+        }
+
+        // 2B: Resolve & backfill historical media_awards rows missing tmdb_id (via IMDb ID or strict title+year search)
+        if (!awardsReserveHit && !quotaMessage) {
+          const unbound = this.selectUnboundAwardMediaTargets(80);
+          const updateByImdb = this.db.prepare(
+            `UPDATE media_awards SET tmdb_id = ?, media_type = ? WHERE tmdb_id IS NULL AND media_type = ? AND LOWER(TRIM(imdb_id)) = ?`
+          );
+          const updateByTitle = this.db.prepare(
+            `UPDATE media_awards SET tmdb_id = ?, media_type = ? WHERE tmdb_id IS NULL AND media_type = ? AND LOWER(TRIM(film_title_en)) = ?`
+          );
+
+          for (const u of unbound) {
+            const curSnap = this.quota.getSnapshot('tmdb');
+            if (curSnap.remaining <= AWARDS_EXPAND_QUOTA_RESERVE || curSnap.blockedUntil) {
+              awardsReserveHit = true;
+              break;
+            }
+            const uKey = `${u.mediaType}:${u.imdbId || (u.filmTitleEn || '').toLowerCase()}`;
+            if (triedUnboundKeys.has(uKey)) continue;
+            triedUnboundKeys.add(uKey);
+
+            try {
+              const resolved = await this.resolveUnboundAwardTmdbId(u);
+              if (!resolved) continue;
+              if (u.imdbId) {
+                updateByImdb.run(resolved.tmdbId, resolved.mediaType, u.mediaType, u.imdbId);
+              } else if (u.filmTitleEn) {
+                updateByTitle.run(resolved.tmdbId, resolved.mediaType, u.mediaType, u.filmTitleEn.toLowerCase());
+              }
+              awardsBoundResolved++;
+
+              const mKey = `${resolved.mediaType}:${resolved.tmdbId}`;
+              if (!existingSet.has(mKey)) {
+                this.taskState.stage = `补绑并同步「${getAwardBodyMeta(u.awardBody).nameZh}」· 剩余 ${curSnap.remaining} 次`;
+                await this.syncMediaDetail(resolved.tmdbId, resolved.mediaType, u.awardBody, { cacheImages: false });
+                existingSet.add(mKey);
+                added++;
+                awardAdded++;
+                awardBodyAdded[u.awardBody]++;
+                this.taskState.current = added;
+                if (this.taskState.total < added) this.taskState.total = added;
+              }
+            } catch (err) {
+              if (err instanceof QuotaLimitError) {
+                quotaMessage = `触及今日 TMDB 安全配额上限，已安全停止（新增 ${added} 部）`;
+                break;
+              }
+              // skip individual errors
+            }
+          }
+        }
+      }
+
       const trackSummary = [...touchedTracks].slice(0, 4).join(' / ');
       const awardParts = AWARD_EXPAND_PRIORITY.filter((b) => awardBodyAdded[b] > 0).map(
         (b) => `${getAwardBodyMeta(b).nameZh} ${awardBodyAdded[b]}`
       );
+      const reserveNote = awardsReserveHit ? `（已预留 ${AWARDS_EXPAND_QUOTA_RESERVE} 次交互额度）` : '';
+      const boundNote = awardsBoundResolved > 0 ? `，补绑 ${awardsBoundResolved} 项` : '';
       const stage = quotaMessage
         ? quotaMessage
         : awardAdded > 0
-          ? `安全扩库完成，新增 ${added} 部（${awardParts.join(' / ')}${
+          ? `安全扩库完成，新增 ${added} 部（${
               genericAdded > 0
-                ? ` · 常规 新片 ${bucketAdded.latest} / 经典 ${bucketAdded.classic} / 地区 ${bucketAdded.regional}`
+                ? `常规 新片 ${bucketAdded.latest} / 经典 ${bucketAdded.classic} / 地区 ${bucketAdded.regional} · `
                 : ''
-            }）`
-          : `安全扩库完成，新增 ${added} 部（新片 ${bucketAdded.latest} / 经典 ${bucketAdded.classic} / 地区 ${bucketAdded.regional}${trackSummary ? ` · ${trackSummary}` : ''}）`;
+            }三大奖 ${awardParts.join(' / ')}${boundNote}）${reserveNote}`
+          : `安全扩库完成，新增 ${added} 部（新片 ${bucketAdded.latest} / 经典 ${bucketAdded.classic} / 地区 ${bucketAdded.regional}${trackSummary ? ` · ${trackSummary}` : ''}）${reserveNote}`;
       this.taskState = {
         ...this.taskState,
         running: false,

@@ -583,7 +583,7 @@ export function getPersonAwardSummaries(
        FROM media_awards ma
        LEFT JOIN media_items m ON m.tmdb_id = ma.tmdb_id AND m.media_type = ma.media_type
        WHERE ma.person_tmdb_id = ?
-       ORDER BY ma.ceremony_year DESC, ma.is_winner DESC`
+       ORDER BY ma.is_winner DESC, ma.ceremony_year DESC`
     )
     .all(tmdbPersonId) as {
     award_body: AwardBody;
@@ -1826,19 +1826,23 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       return c.json(payload);
     }
 
-    let minYear = 1900;
-    let maxYear = 2999;
-    if (decade === '2020s') { minYear = 2020; maxYear = 2029; }
-    else if (decade === '2010s') { minYear = 2010; maxYear = 2019; }
-    else if (decade === '2000s') { minYear = 2000; maxYear = 2009; }
-    else if (decade === '1990s') { minYear = 1990; maxYear = 1999; }
-
-    // Fetch highlights for biggest_snub classification
+    // Fetch highlights for biggest_snub classification and compute available decades dynamically
     const cerRows = db
       .prepare(`SELECT ceremony_year, ceremony_number, highlights_json FROM award_ceremonies WHERE award_body = ?`)
       .all(body) as { ceremony_year: number; ceremony_number: number; highlights_json: string | null }[];
     const highlightsMap = new Map(cerRows.map((r) => [r.ceremony_year, parseHighlights(r.highlights_json)]));
     const ceremonyNumberMap = new Map(cerRows.map((r) => [r.ceremony_year, r.ceremony_number]));
+    const availableDecades = [
+      ...new Set(cerRows.map((r) => `${Math.floor(r.ceremony_year / 10) * 10}s`)),
+    ].sort((a, b) => Number(b.slice(0, 4)) - Number(a.slice(0, 4)));
+
+    let minYear = 1800;
+    let maxYear = 2999;
+    const decadeMatch = decade ? decade.match(/^(\d{3})0s$/) : null;
+    if (decadeMatch) {
+      minYear = Number(`${decadeMatch[1]}0`);
+      maxYear = minYear + 9;
+    }
 
     // Fetch ALL awards for selected year range so each film carries accurate winsCount/nominationsCount & curatedTags
     const allRows = db
@@ -1981,6 +1985,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
         category,
         decade,
         tag,
+        availableDecades,
         mode: 'collections',
         collections,
         items,
@@ -1989,7 +1994,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       };
       return c.json(payload);
     } else if (tag !== null) {
-      // Filter films matching the curated tag across 30 years (deduplicated per year+film)
+      // Filter films matching the curated tag across all archived years (deduplicated per year+film)
       const matched: AwardChronicleItem[] = [];
       for (const [k, list] of rowsByYearFilm.entries()) {
         const meta = filmStatsMap.get(k)!;
@@ -2081,6 +2086,7 @@ export function createAwardsRoutes(db: CineboxDb): Hono {
       category,
       decade,
       tag,
+      availableDecades,
       mode: 'category',
       items,
       watchedCount,

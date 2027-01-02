@@ -1328,6 +1328,9 @@ export function AwardsPage() {
           awardBody={awardBody}
           category={urlCategory}
           decade={urlDecade}
+          availableDecades={[
+            ...new Set(ceremonies.map((c) => `${Math.floor(c.ceremonyYear / 10) * 10}s`)),
+          ].sort((a, b) => Number(b.slice(0, 4)) - Number(a.slice(0, 4)))}
           tag={urlTag}
           collectionYear={urlCollectionYear}
           lang={lang}

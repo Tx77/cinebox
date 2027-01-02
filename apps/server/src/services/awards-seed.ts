@@ -149,6 +149,13 @@ export function classifyAwardFilmTags(input: {
   return tags;
 }
 
+function parseSeedRange(filename: string, prefix: string): { start: number; end: number } | null {
+  const re = new RegExp(`^${prefix}-(\\d{4})-(\\d{4})\\.json$`);
+  const m = filename.match(re);
+  if (!m) return null;
+  return { start: Number(m[1]), end: Number(m[2]) };
+}
+
 export function resolveAwardSeedPath(body: AwardBody): string {
   const prefix = body === 'emmys' ? 'emmys-seed' : body === 'golden_globes' ? 'golden-globes-seed' : 'oscars-seed';
   const dirs = [
@@ -156,15 +163,48 @@ export function resolveAwardSeedPath(body: AwardBody): string {
     path.join(WORKSPACE_ROOT, 'apps', 'server', 'dist', 'data'),
   ];
   for (const dir of dirs) {
-    if (body === 'oscars') {
-      const exact = path.join(dir, 'oscars-seed-1996-2026.json');
-      if (fs.existsSync(exact)) return exact;
-    } else if (fs.existsSync(dir)) {
-      const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.json'));
-      if (files.length > 0) return path.join(dir, files.sort().at(-1)!);
-    }
+    if (!fs.existsSync(dir)) continue;
+    const candidates = fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.json'))
+      .map((file) => ({ file, range: parseSeedRange(file, prefix) }));
+    if (candidates.length === 0) continue;
+    candidates.sort((a, b) => {
+      if (a.range && b.range) {
+        // Prefer earliest start year, then latest end year
+        if (a.range.start !== b.range.start) return a.range.start - b.range.start;
+        return b.range.end - a.range.end;
+      }
+      return b.file.localeCompare(a.file);
+    });
+    return path.join(dir, candidates[0].file);
   }
-  return path.join(dirs[0], `${prefix}-1996-2026.json`);
+  return path.join(dirs[0], `${prefix}-1970-2026.json`);
+}
+
+export function getAwardSeedMinYear(body: AwardBody): number | null {
+  const seedPath = resolveAwardSeedPath(body);
+  const prefix = body === 'emmys' ? 'emmys-seed' : body === 'golden_globes' ? 'golden-globes-seed' : 'oscars-seed';
+  const range = parseSeedRange(path.basename(seedPath), prefix);
+  if (range) return range.start;
+  if (!fs.existsSync(seedPath)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(seedPath, 'utf-8')) as Partial<OscarsSeedFile>;
+    const years = (raw.ceremonies ?? []).map((c) => c.ceremonyYear).filter((y) => Number.isFinite(y));
+    return years.length > 0 ? Math.min(...years) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function needsAwardSeedImport(db: CineboxDb, body: AwardBody): boolean {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt, MIN(ceremony_year) AS min_year FROM award_ceremonies WHERE award_body = ?`)
+    .get(body) as { cnt: number; min_year: number | null };
+  if (Number(row.cnt || 0) === 0 || row.min_year == null) return true;
+  const seedMinYear = getAwardSeedMinYear(body);
+  if (seedMinYear != null && row.min_year > seedMinYear) return true;
+  return false;
 }
 
 export function resolveOscarsSeedPath(): string {

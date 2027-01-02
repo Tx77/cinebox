@@ -76,6 +76,7 @@ function DossierBody({
   ) => void;
 }) {
   const { openTrailer } = useApp();
+  const [failedYtKeys, setFailedYtKeys] = useState<Set<string>>(() => new Set());
   const { film, nominations, personArcs, stills } = dossier;
   const awardBody = dossier.awardBody;
   const awardMeta = getAwardBodyMeta(awardBody);
@@ -624,12 +625,33 @@ function DossierBody({
                   }
                   className="group relative flex aspect-video w-full items-end overflow-hidden rounded-xl border border-white/10 bg-zinc-900 text-left"
                 >
-                  <CinemaImage
-                    src={`/media/yt/${v.youtubeKey}.webp`}
-                    alt={v.title}
-                    className="absolute inset-0 h-full w-full"
-                    imgClassName="cinema-img-motion object-cover opacity-100 group-hover:scale-105"
-                  />
+                  {failedYtKeys.has(v.youtubeKey) ? (
+                    film.backdropUrl ? (
+                      <CinemaImage
+                        src={resolveMediaUrl(film.backdropUrl, 680)}
+                        alt={v.title}
+                        blurhash={film.blurhash}
+                        dominantColor={film.dominantColor}
+                        className="absolute inset-0 h-full w-full"
+                        imgClassName="cinema-img-motion object-cover opacity-85 group-hover:scale-105"
+                      />
+                    ) : null
+                  ) : (
+                    <img
+                      src={`/media/yt/${v.youtubeKey}.webp`}
+                      alt={v.title}
+                      loading="lazy"
+                      onError={() =>
+                        setFailedYtKeys((prev) => {
+                          if (prev.has(v.youtubeKey)) return prev;
+                          const next = new Set(prev);
+                          next.add(v.youtubeKey);
+                          return next;
+                        })
+                      }
+                      className="cinema-img-motion absolute inset-0 h-full w-full object-cover opacity-100 group-hover:scale-105"
+                    />
+                  )}
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/15 to-transparent" />
                   <span className="absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-black shadow-xl transition group-hover:scale-110">
                     <Play className="ml-0.5 h-4 w-4 fill-current" />

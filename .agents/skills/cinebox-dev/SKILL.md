@@ -30,7 +30,7 @@ pnpm start       # 生产单端口启动（0.0.0.0:3456 托管 apps/web/dist）
    - 在控制台抽屉设置 `proxyUrl`（支持 `http://`、`https://`、`socks5://`、`socks5h://`）；
    - 仅海外源（TMDB / 图片 / Wikidata SPARQL / Wikipedia）走 `fetchExternal()` 代理（访问 Wikimedia 必须附带合规 `User-Agent`），本地服务与国内 AI API 不走代理。
 5. **每日自动扩库优先级**：
-   - `TmdbService` 在常规扩库前优先补齐 `media_awards` 中本地缺失的条目，顺序固定为 **奥斯卡 → 金球奖 → 艾美奖**（同奖项内获奖优先、新届优先、提名多优先）；缺失奖项补齐不受 `maxLibraryItems` 上限阻断，补齐后自动转入 12 个常规精选维度（仍受 `maxLibraryItems` 约束）。
+   - `TmdbService` 采用两阶段每日扩库：Phase 1 先跑 12 个常规精选维度（受 `expandBatchSize` 与 `maxLibraryItems` 约束），Phase 2 自动用当日剩余 TMDB 额度（保底预留 `AWARDS_EXPAND_QUOTA_RESERVE = 60` 次交互额度）持续补齐 `media_awards` 中缺失的三大奖作品，顺序固定为 **获奖优先 → 奥斯卡 → 金球奖 → 艾美奖 → 新届优先 → 提名多优先**（不受 `expandBatchSize` / `maxLibraryItems` 阻断；`tmdb_id` 已有的先同步，剩余再尝试对有 `imdb_id` / 片名的历史条目进行年代防错配回填绑定）。
    - `awards-sync.ts` 的艾美奖 Wikipedia 兜底搜索统一通过 `pickBestEmmyTvCandidate()` 过滤首播晚于当届年份的未来重拍剧，并保留可选 `seasonNumber`；`/api/awards/*` 按 `tv_seasons` 与官方资格窗口（`(Y-1)-06-01 ~ Y-05-31`）计算艾美奖 `seasonNumber` / `seasonAirYear`；`awards-seed.ts` 的 `ON CONFLICT DO UPDATE` 会同步更新 `category_name_zh`（修正历史译名时可直接幂等重导）。
 6. **验收与云端部署流程**：
    - 先 `pnpm typecheck && pnpm build && pnpm test`（Windows 外层 PS 5.1 请经 `pwsh -NoProfile` 调用）；

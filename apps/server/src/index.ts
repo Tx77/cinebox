@@ -7,10 +7,8 @@ import { createCineboxApp } from './app.js';
 import { WORKSPACE_ROOT } from './config.js';
 import { enforceMediaCacheCap } from './services/media-cache.js';
 import {
-  hasAwardBodySeeded,
-  hasOscarsSeeded,
   importAwardSeed,
-  importOscarsSeed,
+  needsAwardSeedImport,
 } from './services/awards-seed.js';
 import { isInAwardWindow } from './services/awards-sync.js';
 
@@ -77,39 +75,21 @@ if (configManager.readOnly) {
     }
   });
 
-  // Idempotent 1996-2026 Oscars static baseline seed on first writable boot
-  if (!hasOscarsSeeded(db)) {
-    try {
-      const seedSummary = importOscarsSeed(db);
-      console.log(
-        `[Cinebox] Oscars baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
-      );
-    } catch (err) {
-      console.warn('[Cinebox] Oscars baseline seed skipped:', err instanceof Error ? err.message : err);
-    }
-  }
-
-  // Idempotent 1996-2026 Emmys static baseline seed on first writable boot
-  if (!hasAwardBodySeeded(db, 'emmys')) {
-    try {
-      const seedSummary = importAwardSeed(db, 'emmys');
-      console.log(
-        `[Cinebox] Emmys baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
-      );
-    } catch (err) {
-      console.warn('[Cinebox] Emmys baseline seed skipped:', err instanceof Error ? err.message : err);
-    }
-  }
-
-  // Idempotent 1996-2026 Golden Globes static baseline seed on first writable boot
-  if (!hasAwardBodySeeded(db, 'golden_globes')) {
-    try {
-      const seedSummary = importAwardSeed(db, 'golden_globes');
-      console.log(
-        `[Cinebox] Golden Globes baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards`
-      );
-    } catch (err) {
-      console.warn('[Cinebox] Golden Globes baseline seed skipped:', err instanceof Error ? err.message : err);
+  // Idempotent historical static baseline seed (auto-imports earlier ranges when upgraded)
+  for (const [body, label] of [
+    ['oscars', 'Oscars'],
+    ['emmys', 'Emmys'],
+    ['golden_globes', 'Golden Globes'],
+  ] as const) {
+    if (needsAwardSeedImport(db, body)) {
+      try {
+        const seedSummary = importAwardSeed(db, body);
+        console.log(
+          `[Cinebox] ${label} baseline seeded: ${seedSummary.ceremoniesUpserted} ceremonies, ${seedSummary.awardsInserted} awards inserted`
+        );
+      } catch (err) {
+        console.warn(`[Cinebox] ${label} baseline seed skipped:`, err instanceof Error ? err.message : err);
+      }
     }
   }
 

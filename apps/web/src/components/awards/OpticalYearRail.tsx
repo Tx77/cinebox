@@ -51,13 +51,32 @@ export const OpticalYearRail = memo(function OpticalYearRail({
     moved: false,
   });
   const [indexOpen, setIndexOpen] = useState(false);
+  const [indexDecade, setIndexDecade] = useState<string | null>(null);
   const [previewYear, setPreviewYear] = useState<number>(selectedYear);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileDecade, setMobileDecade] = useState<string | null>(null);
 
   const ordered = useMemo(
     () => [...ceremonies].sort((a, b) => b.ceremonyYear - a.ceremonyYear),
     [ceremonies]
   );
+  const availableDecades = useMemo(
+    () =>
+      [...new Set(ordered.map((c) => `${Math.floor(c.ceremonyYear / 10) * 10}s`))].sort(
+        (a, b) => Number(b.slice(0, 4)) - Number(a.slice(0, 4))
+      ),
+    [ordered]
+  );
+  const indexFiltered = useMemo(() => {
+    if (!indexDecade) return ordered;
+    const min = Number(indexDecade.slice(0, 4));
+    return ordered.filter((c) => c.ceremonyYear >= min && c.ceremonyYear <= min + 9);
+  }, [ordered, indexDecade]);
+  const mobileFiltered = useMemo(() => {
+    if (!mobileDecade) return ordered;
+    const min = Number(mobileDecade.slice(0, 4));
+    return ordered.filter((c) => c.ceremonyYear >= min && c.ceremonyYear <= min + 9);
+  }, [ordered, mobileDecade]);
   const activeIdx = Math.max(
     0,
     ordered.findIndex((c) => c.ceremonyYear === selectedYear)
@@ -170,14 +189,14 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                   exit={{ opacity: 0, y: 8, scale: 0.985 }}
                   transition={{ duration: 0.24, ease: CINEMA_EASE }}
                   onClick={(e) => e.stopPropagation()}
-                  className="awards-typography relative w-full max-w-5xl overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0E1015]/96 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+                  className="awards-typography relative flex max-h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0E1015]/96 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
                   style={{
                     backgroundImage:
                       'radial-gradient(ellipse 65% 45% at 50% 0%, var(--award-accent-ambient), transparent 72%)',
                   }}
                 >
                   {/* Top Bar */}
-                  <div className="flex items-center justify-between border-b border-white/[0.07] px-7 py-4">
+                  <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-7 py-4">
                     <div className="flex items-center gap-3">
                       <AwardBodyIcon
                         body={awardBody}
@@ -205,7 +224,7 @@ export const OpticalYearRail = memo(function OpticalYearRail({
 
                   {/* Borderless Live Hover Preview Strip */}
                   {previewCeremony && (
-                    <div className="flex items-center gap-6 border-b border-white/[0.07] px-7 py-4">
+                    <div className="flex shrink-0 items-center gap-6 border-b border-white/[0.07] px-7 py-4">
                       <div className="relative aspect-video w-[184px] shrink-0 overflow-hidden rounded-xl bg-[#151820]">
                         {previewCeremony.bestPicture?.backdropUrl ||
                         previewCeremony.bestPicture?.posterUrl ? (
@@ -308,9 +327,37 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                     </div>
                   )}
 
-                  {/* Borderless 6-Column One-Screen Index Matrix (ZERO Scrollbars!) */}
-                  <div className="grid grid-cols-6 gap-x-5 px-7 pt-3 pb-6">
-                    {ordered.map((c) => {
+                  {/* Optional Decade Quick Jump for multi-decade archives (> 36 editions) */}
+                  {ordered.length > 36 && (
+                    <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] px-7 py-2.5">
+                      {[null, ...availableDecades].map((dk) => {
+                        const active = indexDecade === dk;
+                        return (
+                          <button
+                            key={dk ?? 'all'}
+                            type="button"
+                            onClick={() => setIndexDecade(dk)}
+                            className={`relative h-7 shrink-0 rounded-full px-3 text-[13px] tabular-nums transition ${
+                              active ? 'font-medium text-white' : 'text-zinc-400 hover:text-zinc-100'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="awards-index-decade-pill"
+                                transition={TAB_SPRING}
+                                className="absolute inset-0 rounded-full bg-white/15"
+                              />
+                            )}
+                            <span className="relative z-10">{dk ?? (lang === 'zh' ? '全部' : 'All')}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Borderless 6-Column Index Matrix (scrollable when > 1 screen) */}
+                  <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-6 gap-x-5 overflow-y-auto overscroll-contain px-7 pt-3 pb-6">
+                    {indexFiltered.map((c) => {
                       const active = c.ceremonyYear === selectedYear;
                       const isPreview = c.ceremonyYear === previewYear;
                       const title =
@@ -556,8 +603,34 @@ export const OpticalYearRail = memo(function OpticalYearRail({
                   </span>
                 )}
               </div>
-              <div className="no-scrollbar grid max-h-[62dvh] grid-cols-3 gap-x-3 overflow-y-auto pb-4">
-                {ordered.map((c) => {
+              {ordered.length > 36 && (
+                <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {[null, ...availableDecades].map((dk) => {
+                    const active = mobileDecade === dk;
+                    return (
+                      <button
+                        key={dk ?? 'all'}
+                        type="button"
+                        onClick={() => setMobileDecade(dk)}
+                        className={`relative h-7 shrink-0 rounded-full px-3 text-[13px] tabular-nums transition ${
+                          active ? 'font-medium text-white' : 'text-zinc-400 hover:text-zinc-100'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="awards-mobile-index-decade-pill"
+                            transition={TAB_SPRING}
+                            className="absolute inset-0 rounded-full bg-white/15"
+                          />
+                        )}
+                        <span className="relative z-10">{dk ?? (lang === 'zh' ? '全部' : 'All')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="no-scrollbar grid max-h-[56dvh] grid-cols-3 gap-x-3 overflow-y-auto pb-4">
+                {mobileFiltered.map((c) => {
                   const active = c.ceremonyYear === selectedYear;
                   return (
                     <button

@@ -21,14 +21,6 @@ import { CinemaImage } from '../CinemaImage';
 import { CinemaLoader } from '../CinemaLoader';
 import { AwardBodyIcon } from './AwardBodyIcon';
 
-const DECADE_OPTIONS: { key: string | null; labelZh: string; labelEn: string }[] = [
-  { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
-  { key: '2020s', labelZh: '2020s', labelEn: '2020s' },
-  { key: '2010s', labelZh: '2010s', labelEn: '2010s' },
-  { key: '2000s', labelZh: '2000s', labelEn: '2000s' },
-  { key: '1990s', labelZh: '1990s', labelEn: '1990s' },
-];
-
 const EMMY_FILTER_OPTIONS: { key: 'all' | EmmyTrackKey; zh: string; en: string }[] = [
   { key: 'all', zh: '全部', en: 'All' },
   { key: 'drama', zh: '剧情', en: 'Drama' },
@@ -48,6 +40,7 @@ interface ChronicleFolioViewProps {
   awardBody: AwardBody;
   category: string;
   decade: string | null;
+  availableDecades?: string[];
   tag: AwardCuratedTagKey | null;
   collectionYear: number | null;
   lang: 'zh' | 'en';
@@ -404,6 +397,7 @@ export function ChronicleFolioView({
   awardBody,
   category,
   decade,
+  availableDecades,
   tag,
   collectionYear,
   lang,
@@ -814,33 +808,47 @@ export function ChronicleFolioView({
                   </div>
                 )}
 
-                {/* Decade quick jump */}
-                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
-                  {DECADE_OPTIONS.map((d) => {
-                    const active = (decade ?? null) === d.key;
-                    return (
-                      <button
-                        key={d.key ?? 'all'}
-                        type="button"
-                        onClick={() =>
-                          startTransition(() => onUpdateParams({ decade: d.key, collectionYear: null }))
-                        }
-                        className={`relative h-8 shrink-0 rounded-full px-3 text-[13px] tabular-nums transition ${
-                          active ? 'font-medium text-white' : 'text-zinc-400 hover:text-zinc-100'
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="awards-chronicle-decade-pill"
-                            transition={TAB_SPRING}
-                            className="absolute inset-0 rounded-full bg-white/15"
-                          />
-                        )}
-                        <span className="relative z-10">{lang === 'zh' ? d.labelZh : d.labelEn}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Decade quick jump (dynamically derived from archived years) */}
+                {(() => {
+                  const decList =
+                    outerQuery.data?.availableDecades && outerQuery.data.availableDecades.length > 0
+                      ? outerQuery.data.availableDecades
+                      : availableDecades && availableDecades.length > 0
+                        ? availableDecades
+                        : ['2020s', '2010s', '2000s', '1990s', '1980s', '1970s'];
+                  const decOptions: { key: string | null; labelZh: string; labelEn: string }[] = [
+                    { key: null, labelZh: '全部年代', labelEn: 'All Eras' },
+                    ...decList.map((dk) => ({ key: dk, labelZh: dk, labelEn: dk })),
+                  ];
+                  return (
+                    <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+                      {decOptions.map((d) => {
+                        const active = (decade ?? null) === d.key;
+                        return (
+                          <button
+                            key={d.key ?? 'all'}
+                            type="button"
+                            onClick={() =>
+                              startTransition(() => onUpdateParams({ decade: d.key, collectionYear: null }))
+                            }
+                            className={`relative h-8 shrink-0 rounded-full px-3 text-[13px] tabular-nums transition ${
+                              active ? 'font-medium text-white' : 'text-zinc-400 hover:text-zinc-100'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="awards-chronicle-decade-pill"
+                                transition={TAB_SPRING}
+                                className="absolute inset-0 rounded-full bg-white/15"
+                              />
+                            )}
+                            <span className="relative z-10">{lang === 'zh' ? d.labelZh : d.labelEn}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </>
